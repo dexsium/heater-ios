@@ -14,11 +14,15 @@ struct HeaterStatus: Decodable, Equatable {
     let version: String?
     let radioAgeMs: UInt64?
     let radioValid: Bool?
+    private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
         case caseTemperature = "case"
     }
-    var fresh: Bool { radioValid == true && (radioAgeMs ?? .max) < 30_000 }
+    var fresh: Bool {
+        guard radioValid == true, let age = radioAgeMs, age < 30_000 else { return false }
+        return Double(age) / 1000 + max(0, ProcessInfo.processInfo.systemUptime - receivedAtUptime) < 30
+    }
     var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
     var completeTelemetry: Bool { fresh && version == "V2" }
     var russianError: String? {
@@ -112,6 +116,7 @@ struct SavedDevice: Codable, Identifiable {
     @Published var busy = false
     @Published var message: String?
     private var polling = false
+    private var statusRequests: [String: Task<HeaterStatus, Error>] = [:]
     private let notifications = HeaterNotifications()
     let api: any HeaterAPI
     init(api: any HeaterAPI = DieselPilotAPI()) {
@@ -128,12 +133,21 @@ struct SavedDevice: Codable, Identifiable {
         if let data = UserDefaults.standard.data(forKey: "devices"), let value = try? JSONDecoder().decode([SavedDevice].self, from: data) { devices = value }
     }
     private func save() { if let data = try? JSONEncoder().encode(devices) { UserDefaults.standard.set(data, forKey: "devices") } }
+    func readStatus(host: String) async throws -> HeaterStatus {
+        if let existing = statusRequests[host] { return try await existing.value }
+        let api = self.api
+        let task = Task { try await api.status(host: host) }
+        statusRequests[host] = task
+        defer { statusRequests.removeValue(forKey: host) }
+        return try await task.value
+    }
+    func observe(device: SavedDevice, status: HeaterStatus?) { notifications.observe(device: device, status: status) }
     func refresh(_ device: SavedDevice) async {
         guard !polling, !busy else { return }
         polling = true
         defer { polling = false }
         do {
-            let current = try await api.status(host: device.host)
+            let current = try await readStatus(host: device.host)
             status = current; moduleOnline = true
             notifications.observe(device: device, status: current)
         } catch {
@@ -147,7 +161,7 @@ struct SavedDevice: Codable, Identifiable {
         busy = true
         defer { busy = false }
         do {
-            let current = try await api.status(host: device.host)
+            let current = try await readStatus(host: device.host)
             status = current
             moduleOnline = true
             guard current.fresh, value != "power" || current.stablePower else {
@@ -160,7 +174,7 @@ struct SavedDevice: Codable, Identifiable {
             }
             _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 10)
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            status = try await api.status(host: device.host)
+            status = try await readStatus(host: device.host)
             let confirmed: Bool
             if let next = status, next.fresh {
                 switch value {

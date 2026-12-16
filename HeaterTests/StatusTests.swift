@@ -33,4 +33,9 @@ final class StatusTests: XCTestCase {
             XCTAssertFalse(DieselPilotAPI.allowedHost(value), value)
         }
     }
+    func testFreshnessExpiresWithoutAnotherPoll() async throws {
+        let value = try JSONDecoder().decode(HeaterStatus.self, from: Data(#"{"state":"OFF","radioValid":true,"radioAgeMs":29990}"#.utf8))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertFalse(value.fresh)
+    }
 }

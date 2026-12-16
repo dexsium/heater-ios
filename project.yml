@@ -30,6 +30,8 @@ targets:
     info:
       path: Heater/Info.plist
       properties:
+        CFBundleDevelopmentRegion: ru
+        CFBundleLocalizations: [ru]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSBonjourServices: ['_http._tcp']

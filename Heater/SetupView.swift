@@ -136,7 +136,7 @@ struct SetupView: View {
             // The patched firmware clears radioValid when a new pairing starts.
             for _ in 0..<7 {
                 try Task.checkCancellation()
-                if let status = try? await store.api.status(host: host), status.fresh { error = nil; step = 4; return }
+                if let status = try? await store.readStatus(host: host), status.fresh { error = nil; step = 4; return }
                 try await Task.sleep(nanoseconds: 3_000_000_000)
             }
             error = "Нет актуального ответа отопителя. Проверьте радиосвязь и расширение прошивки."
@@ -145,7 +145,7 @@ struct SetupView: View {
     }
     func verifyRadio() async {
         working = true; defer { working = false }
-        do { let status = try await store.api.status(host: host); if status.fresh { error = nil; step = 4 } else { error = "Нет актуального ответа отопителя." } }
+        do { let status = try await store.readStatus(host: host); if status.fresh { error = nil; step = 4 } else { error = "Нет актуального ответа отопителя." } }
         catch { self.error = "Модуль недоступен." }
     }
 }

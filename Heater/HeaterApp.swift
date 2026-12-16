@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 @main struct HeaterApp: App {
     @StateObject private var store = HeaterStore()
@@ -14,6 +15,8 @@ struct DeviceList: View {
     @EnvironmentObject var store: HeaterStore
     @State private var adding = false
     @State private var showingDemo = false
+    @State private var visible = true
+    @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -25,7 +28,7 @@ struct DeviceList: View {
                     }
                     ForEach(store.devices) { device in
                         NavigationLink { Dashboard(deviceID: device.id) } label: {
-                            HStack { Image(systemName: "heater.vertical").foregroundStyle(amber); Text(device.name).font(.headline); Spacer(); Image(systemName: "chevron.right") }.padding().background(panel, in: RoundedRectangle(cornerRadius: 18))
+                            DeviceRow(device: device, enabled: visible && scenePhase == .active)
                         }.buttonStyle(.plain)
                     }
                     Button("Добавить устройство") { adding = true }.buttonStyle(ActionStyle())
@@ -38,9 +41,50 @@ struct DeviceList: View {
                     }
                 }.padding()
             }.background(Color.black).navigationTitle("Мои устройства")
+                .onAppear { visible = true }
+                .onDisappear { visible = false }
                 .sheet(isPresented: $adding) { SetupView() }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
         }
+    }
+}
+
+private struct DeviceRow: View {
+    @EnvironmentObject private var store: HeaterStore
+    let device: SavedDevice
+    let enabled: Bool
+    @State private var status: HeaterStatus?
+    @State private var connected = false
+    @State private var attempted = false
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "heater.vertical").font(.title2).foregroundStyle(amber)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(device.name).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if status?.completeTelemetry == true, let value = status?.ambient { Text("\(Int(value))°C").foregroundStyle(amber) }
+            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+        }.padding().background(panel, in: RoundedRectangle(cornerRadius: 18))
+        .task(id: enabled) {
+            guard enabled else { return }
+            while !Task.isCancelled {
+                do {
+                    let current = try await store.readStatus(host: device.host)
+                    guard !Task.isCancelled else { return }
+                    status = current; connected = true; attempted = true
+                    store.observe(device: device, status: current)
+                } catch { if !Task.isCancelled { status = nil; connected = false; attempted = true; store.observe(device: device, status: nil) } }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+    private var detail: String {
+        guard attempted else { return "Проверка связи…" }
+        guard connected else { return "Модуль недоступен" }
+        guard let status, status.fresh else { return "Нет ответа отопителя" }
+        switch status.state { case "OFF": return "Выключен"; case "RUNNING": return "Работает"; case "COOLING": return "Охлаждение"; case "STARTUP": return "Запуск"; default: return "Переходное состояние" }
     }
 }
 
@@ -49,10 +93,16 @@ struct ActionStyle: ButtonStyle {
         configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).foregroundStyle(.black).background(amber.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
     }
 }
+struct StopStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).foregroundStyle(.white).background(Color(red: 0.53, green: 0.20, blue: 0.17).opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
 
 struct Dashboard: View {
     @EnvironmentObject var store: HeaterStore
     @Environment(\.scenePhase) var scenePhase
+    @State private var heartbeat = Date()
     let deviceID: UUID
     var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
@@ -66,26 +116,33 @@ struct Dashboard: View {
                             Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 90, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
                             HStack {
-                                Text("Заданная температура")
+                                Text(store.status?.mode == "MANUAL" ? "Уровень мощности" : "Заданная температура")
                                 Spacer()
-                                Button("−") { Task { await store.command("down", device: device) } }.font(.title).frame(width: 44, height: 44)
+                                Button("−") { Task { await store.command("down", device: device) } }.font(.title).frame(width: 44, height: 44).disabled(!canAdjust)
                                 Text(store.status?.completeTelemetry == true && store.status?.mode == "AUTO" ? store.status?.setpoint.map { "\(Int($0)) °C" } ?? "—" : "—").font(.title2.bold()).foregroundStyle(amber)
-                                Button("+") { Task { await store.command("up", device: device) } }.font(.title).frame(width: 44, height: 44)
+                                Button("+") { Task { await store.command("up", device: device) } }.font(.title).frame(width: 44, height: 44).disabled(!canAdjust)
                             }.padding().background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                         }.padding().background(panel, in: RoundedRectangle(cornerRadius: 20))
-                        Button("Режим: \(store.status?.completeTelemetry == true ? (store.status?.mode == "AUTO" ? "по температуре" : "по мощности") : "нет данных")") { Task { await store.command("mode", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.completeTelemetry != true || store.busy)
+                        HStack(spacing: 0) {
+                            modeButton("По температуре", value: "AUTO", device: device)
+                            modeButton("По мощности", value: "MANUAL", device: device)
+                        }.padding(4).background(panel, in: Capsule())
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                             tile("Насос", "Нет данных", "fuelpump")
                             tile("Вентилятор", "Нет данных", "fan")
                             tile("Свеча накала", "Нет данных", "bolt")
-                            tile("Прокачка топлива", "Нет данных", "drop")
-                            tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind")
                         }
-                        Button(store.status?.state == "OFF" ? "Запустить отопитель" : "Остановить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
+                        HStack { tile("Прокачка топлива", "Нет данных", "drop"); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind") }
+                        if store.status?.state == "OFF" {
+                            Button("Запустить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
+                        } else {
+                            Button("Остановить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
+                        }
                         HStack { Text(store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении"); Spacer(); Text(store.status?.russianError ?? "Нет данных об ошибках") }.font(.footnote)
                     }.padding()
                 }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline).toolbar { NavigationLink { SettingsHomeView(deviceID: deviceID) } label: { Image(systemName: "gearshape") } }
+                .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
                     store.status = nil
@@ -99,6 +156,18 @@ struct Dashboard: View {
         guard store.moduleOnline else { return "Модуль недоступен" }
         guard let status = store.status, status.fresh else { return "Нет ответа отопителя" }
         switch status.state { case "OFF": return "Выключен"; case "RUNNING": return "Работает"; case "COOLING": return "Охлаждение"; case "STARTUP": return "Запуск"; default: return "Переходное состояние" }
+    }
+    var canAdjust: Bool { store.status?.completeTelemetry == true && store.status?.mode == "AUTO" && !store.busy }
+    func modeButton(_ label: String, value: String, device: SavedDevice) -> some View {
+        let current = store.status?.completeTelemetry == true ? store.status?.mode : nil
+        let known = current == "AUTO" || current == "MANUAL"
+        return Button {
+            if known && current != value { Task { await store.command("mode", device: device) } }
+        } label: {
+            Text(label).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(current == value ? Color.black : Color.white)
+                .background(current == value ? amber : Color.clear, in: Capsule())
+        }.disabled(!known || store.busy)
     }
     func tile(_ title: String, _ detail: String, _ icon: String) -> some View {
         VStack(spacing: 8) { Image(systemName: icon).font(.title).foregroundStyle(amber); Text(title).font(.headline); Text(detail).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 110).background(panel, in: RoundedRectangle(cornerRadius: 16))

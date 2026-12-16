@@ -97,7 +97,7 @@ private struct RadioDetailsView: View {
             let result = try await store.api.request(host: device.host, path: "/api/pair/auto", query: [URLQueryItem(name: "version", value: version)], timeout: 75)
             guard !(String(data: result, encoding: .utf8) ?? "").lowercased().contains("failed") else { message = "Привязка не выполнена."; return }
             for _ in 0..<7 {
-                if let status = try? await store.api.status(host: device.host), status.fresh {
+                if let status = try? await store.readStatus(host: device.host), status.fresh {
                     store.status = status; message = "Отопитель ответил."; return
                 }
                 try await Task.sleep(nanoseconds: 3_000_000_000)
@@ -185,7 +185,7 @@ private struct ServiceView: View {
         working = true; store.busy = true
         defer { working = false; store.busy = false }
         do {
-            let current = try await store.api.status(host: device.host)
+            let current = try await store.readStatus(host: device.host)
             guard current.fresh, current.state == "OFF" else { message = "Перезагрузка доступна только при подтверждённом выключенном отопителе."; return }
             _ = try await store.api.request(host: device.host, path: "/api/reboot", query: [], timeout: 10)
             message = "Команда перезагрузки отправлена."

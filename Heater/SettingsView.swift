@@ -48,7 +48,7 @@ struct SettingsView: View {
         guard let index else { return }
         let device = store.devices[index]
         do {
-            let current = try await store.api.status(host: device.host)
+            let current = try await store.readStatus(host: device.host)
             guard current.fresh, current.state == "OFF" else { store.message = "Перезагрузка доступна только при подтверждённом выключенном отопителе."; return }
             _ = try await store.api.request(host: device.host, path: "/api/reboot", query: [], timeout: 10)
         }
