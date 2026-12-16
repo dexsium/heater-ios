@@ -62,8 +62,9 @@ struct ReconfigureView: View {
         sending = true
         defer { sending = false; password = "" }
         do {
+            let info = try await store.api.info(host: device.host)
             _ = try await store.api.request(host: device.host, path: "/api/wifi", query: [
-                URLQueryItem(name: "deviceName", value: "DieselPilot"),
+                URLQueryItem(name: "deviceName", value: info.hostname ?? "DieselPilot"),
                 URLQueryItem(name: "ssid", value: ssid),
                 URLQueryItem(name: "pass", value: password)
             ], timeout: 10)

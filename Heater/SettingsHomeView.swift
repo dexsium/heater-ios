@@ -1,0 +1,194 @@
+import SwiftUI
+import UserNotifications
+
+struct SettingsHomeView: View {
+    @EnvironmentObject private var store: HeaterStore
+    let deviceID: UUID
+    private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+    var body: some View {
+        List {
+            if let device {
+                Section {
+                    VStack(spacing: 10) {
+                        Image(systemName: "heater.vertical").font(.largeTitle).foregroundStyle(.orange)
+                        Text(device.name).font(.headline)
+                        Label(store.moduleOnline ? "Связь с ESP32 · Есть" : "Связь с ESP32 · Нет", systemImage: "circle.fill").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
+                        Label(store.status?.fresh == true ? "Отопитель · Отвечает" : "Отопитель · Нет ответа", systemImage: "circle.fill").foregroundStyle(store.status?.fresh == true ? Color.green : Color.secondary)
+                    }.frame(maxWidth: .infinity).padding()
+                }
+                Section {
+                    NavigationLink { DeviceDetailsView(deviceID: deviceID) } label: { Label("Устройство", systemImage: "cpu") }
+                    NavigationLink { ConnectionDetailsView(deviceID: deviceID) } label: { Label("Подключение", systemImage: "wifi") }
+                    NavigationLink { RadioDetailsView(deviceID: deviceID) } label: { Label("Радиосвязь", systemImage: "link") }
+                    NavigationLink { DiagnosticsView() } label: { Label("Диагностика", systemImage: "waveform.path.ecg") }
+                    NavigationLink { NotificationSettingsView(deviceID: deviceID) } label: { Label("Уведомления", systemImage: "bell") }
+                    NavigationLink { ServiceView(deviceID: deviceID) } label: { Label("Обслуживание", systemImage: "wrench") }
+                }
+            } else { Text("Устройство удалено") }
+        }.navigationTitle("Настройки")
+    }
+}
+
+private struct DeviceDetailsView: View {
+    @EnvironmentObject private var store: HeaterStore
+    @Environment(\.dismiss) private var dismiss
+    let deviceID: UUID
+    @State private var draft = ""
+    @State private var version: String?
+    private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+    var body: some View {
+        Form {
+            Section("Имя устройства") { TextField("Название", text: $draft) }
+            Section {
+                LabeledContent("Модуль", value: "Нет данных")
+                LabeledContent("Версия прошивки", value: version ?? "Нет данных")
+            }
+            Button("Сохранить") {
+                guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
+                store.devices[index].name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                dismiss()
+            }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }.navigationTitle("Устройство").task {
+            guard let device else { return }
+            draft = device.name
+            version = try? await store.api.info(host: device.host).version
+        }
+    }
+}
+
+private struct ConnectionDetailsView: View {
+    @EnvironmentObject private var store: HeaterStore
+    let deviceID: UUID
+    private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+    var body: some View {
+        List {
+            LabeledContent("Модуль", value: store.moduleOnline ? "В сети" : "Недоступен")
+            LabeledContent("Сеть Wi‑Fi", value: "Нет данных")
+            LabeledContent("Адрес", value: device?.host ?? "Нет данных")
+            NavigationLink("Изменить адрес") { AddressChangeView(deviceID: deviceID) }
+            NavigationLink("Сменить сеть") { ReconfigureView(deviceID: deviceID) }
+        }.navigationTitle("Подключение")
+    }
+}
+
+private struct RadioDetailsView: View {
+    @EnvironmentObject private var store: HeaterStore
+    let deviceID: UUID
+    @State private var version = "V2"
+    @State private var working = false
+    @State private var message: String?
+    private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+    var body: some View {
+        Form {
+            LabeledContent("Отопитель", value: store.status?.fresh == true ? "Отвечает" : "Нет актуального ответа")
+            LabeledContent("Текущий протокол", value: store.status?.version ?? "Нет данных")
+            Section("Протокол привязки") { Picker("Протокол", selection: $version) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented) }
+            Text("Переведите отопитель в режим привязки на штатном пульте. Во время поиска модуль может оставаться занят до 60 секунд.").font(.footnote).foregroundStyle(.secondary)
+            Button("Привязать заново") { Task { await pair() } }.disabled(working)
+            if working { ProgressView("Ожидание ответа…") }
+            if let message { Text(message).foregroundStyle(.secondary) }
+        }.navigationTitle("Радиосвязь")
+    }
+    private func pair() async {
+        guard let device, !store.busy else { return }
+        working = true; store.busy = true
+        defer { working = false; store.busy = false }
+        do {
+            let result = try await store.api.request(host: device.host, path: "/api/pair/auto", query: [URLQueryItem(name: "version", value: version)], timeout: 75)
+            guard !(String(data: result, encoding: .utf8) ?? "").lowercased().contains("failed") else { message = "Привязка не выполнена."; return }
+            for _ in 0..<7 {
+                if let status = try? await store.api.status(host: device.host), status.fresh {
+                    store.status = status; message = "Отопитель ответил."; return
+                }
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+            message = "Нет актуального ответа отопителя. Проверьте радиосвязь и версию прошивки."
+        } catch { message = "Не удалось завершить привязку." }
+    }
+}
+
+private struct DiagnosticsView: View {
+    @EnvironmentObject private var store: HeaterStore
+    var body: some View {
+        List {
+            LabeledContent("Питание", value: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных" : "Нет данных")
+            LabeledContent("Теплообменник", value: store.status?.completeTelemetry == true ? store.status?.caseTemperature.map { "\(Int($0)) °C" } ?? "Нет данных" : "Нет данных")
+            LabeledContent("Насос", value: "Нет данных")
+            LabeledContent("Вентилятор", value: "Нет данных")
+            LabeledContent("Последний ответ", value: store.status?.fresh == true ? store.status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
+            LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
+        }.navigationTitle("Диагностика")
+    }
+}
+
+private struct NotificationSettingsView: View {
+    let deviceID: UUID
+    @State private var choices: [String: Bool] = [:]
+    @State private var warning: String?
+    var body: some View {
+        Form {
+            Section {
+                ForEach(NoticeKind.allCases, id: \.rawValue) { kind in
+                    Toggle(kind.title, isOn: Binding(get: { choices[kind.rawValue] ?? false }, set: { enabled in
+                        if !enabled {
+                            choices[kind.rawValue] = false
+                            UserDefaults.standard.set(false, forKey: kind.key(for: deviceID))
+                        } else { Task { await enable(kind) } }
+                    }))
+                }
+            }
+            Section {
+                Text("Уведомления формируются только по событиям, полученным при открытом приложении. После закрытия приложения фоновая доставка не настроена.").font(.footnote).foregroundStyle(.secondary)
+                if let warning { Text(warning).foregroundStyle(.orange) }
+            }
+        }.navigationTitle("Уведомления").onAppear {
+            for kind in NoticeKind.allCases { choices[kind.rawValue] = UserDefaults.standard.bool(forKey: kind.key(for: deviceID)) }
+        }
+    }
+    private func enable(_ kind: NoticeKind) async {
+        do {
+            let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            choices[kind.rawValue] = allowed
+            UserDefaults.standard.set(allowed, forKey: kind.key(for: deviceID))
+            warning = allowed ? nil : "Разрешите уведомления в настройках iPhone."
+        } catch { warning = "Не удалось запросить разрешение на уведомления." }
+    }
+}
+
+private struct ServiceView: View {
+    @EnvironmentObject private var store: HeaterStore
+    @Environment(\.dismiss) private var dismiss
+    let deviceID: UUID
+    @State private var confirmDelete = false
+    @State private var confirmReboot = false
+    @State private var working = false
+    @State private var message: String?
+    private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+    var body: some View {
+        List {
+            Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
+            Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
+            Text("Удаление не меняет Wi‑Fi или радиопривязку на ESP32.").font(.footnote).foregroundStyle(.secondary)
+            if let message { Text(message).foregroundStyle(.orange) }
+        }.navigationTitle("Обслуживание")
+            .confirmationDialog("Перезагрузить модуль?", isPresented: $confirmReboot) { Button("Перезагрузить", role: .destructive) { Task { await reboot() } } }
+            .confirmationDialog("Удалить устройство из приложения?", isPresented: $confirmDelete) {
+                Button("Удалить", role: .destructive) {
+                    store.devices.removeAll { $0.id == deviceID }
+                    for kind in NoticeKind.allCases { UserDefaults.standard.removeObject(forKey: kind.key(for: deviceID)) }
+                    dismiss()
+                }
+            }
+    }
+    private func reboot() async {
+        guard let device, !store.busy else { return }
+        working = true; store.busy = true
+        defer { working = false; store.busy = false }
+        do {
+            let current = try await store.api.status(host: device.host)
+            guard current.fresh, current.state == "OFF" else { message = "Перезагрузка доступна только при подтверждённом выключенном отопителе."; return }
+            _ = try await store.api.request(host: device.host, path: "/api/reboot", query: [], timeout: 10)
+            message = "Команда перезагрузки отправлена."
+        } catch { message = "Не удалось подтвердить перезагрузку модуля." }
+    }
+}

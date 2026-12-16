@@ -85,7 +85,7 @@ struct Dashboard: View {
                         Button(store.status?.state == "OFF" ? "Запустить отопитель" : "Остановить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
                         HStack { Text(store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении"); Spacer(); Text(store.status?.russianError ?? "Нет данных об ошибках") }.font(.footnote)
                     }.padding()
-                }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline).toolbar { NavigationLink { SettingsView(deviceID: deviceID) } label: { Image(systemName: "gearshape") } }
+                }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline).toolbar { NavigationLink { SettingsHomeView(deviceID: deviceID) } label: { Image(systemName: "gearshape") } }
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
                     store.status = nil

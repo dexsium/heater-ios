@@ -11,6 +11,8 @@ struct SetupView: View {
     @State private var showPassword = false
     @State private var name = "Отопитель"
     @State private var protocolVersion = "V2"
+    @State private var moduleName = "DieselPilot"
+    @State private var confirmModule = false
     @State private var error: String?
     @State private var working = false
     @State private var pairingTask: Task<Void, Never>?
@@ -44,6 +46,10 @@ struct SetupView: View {
                         Text("Подключите iPhone к домашней сети. Узнайте адрес ESP32 в настройках роутера и введите его ниже. Если модулей несколько, подтвердите адрес нужной платы.")
                         TextField("Адрес модуля", text: $host).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
                         Button("Проверить подключение") { Task { await checkAfterWiFi() } }.buttonStyle(ActionStyle())
+                        if confirmModule {
+                            Text("Модуль ответил. Убедитесь, что это та же плата: прошивка не предоставляет надёжный идентификатор.")
+                            Button("Это мой модуль — продолжить") { step = 3 }.buttonStyle(ActionStyle())
+                        }
                         Button("Изменить параметры сети") { step = 1; error = nil }
                     case 3:
                         Text("Привязка отопителя").font(.title.bold())
@@ -61,6 +67,7 @@ struct SetupView: View {
                 }.padding().disabled(working)
             }.background(Color.black).navigationTitle("Добавить устройство").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { pairingTask?.cancel(); dismiss() } } }
+                .onChange(of: host) { _, _ in confirmModule = false }
         }
     }
     func connectHotspot() {
@@ -68,28 +75,32 @@ struct SetupView: View {
         configuration.joinOnce = true
         NEHotspotConfigurationManager.shared.apply(configuration) { result in
             Task { @MainActor in
-                if result != nil { error = "Не удалось подключиться автоматически. Откройте «Настройки → Wi‑Fi», выберите Diesel-Pilot и вернитесь в приложение." }
+                if let result = result as NSError?, !(result.domain == NEHotspotConfigurationErrorDomain && result.code == NEHotspotConfigurationError.alreadyAssociated.rawValue) {
+                    error = "Не удалось подключиться автоматически. Откройте «Настройки → Wi‑Fi», выберите Diesel-Pilot и вернитесь в приложение."
+                }
             }
         }
     }
     func checkModule() async {
         working = true; defer { working = false }
-        do { _ = try await store.api.info(host: host); error = nil; step = 1 }
+        do { let info = try await store.api.info(host: host); moduleName = info.hostname ?? "DieselPilot"; error = nil; step = 1 }
         catch { self.error = "Модуль не найден. Проверьте адрес и доступ к локальной сети." }
     }
     func sendWiFi() async {
         working = true; defer { working = false; password = "" }
         do {
-            _ = try await store.api.request(host: host, path: "/api/wifi", query: [URLQueryItem(name: "deviceName", value: "DieselPilot"), URLQueryItem(name: "ssid", value: ssid), URLQueryItem(name: "pass", value: password)], timeout: 10)
+            _ = try await store.api.request(host: host, path: "/api/wifi", query: [URLQueryItem(name: "deviceName", value: moduleName), URLQueryItem(name: "ssid", value: ssid), URLQueryItem(name: "pass", value: password)], timeout: 10)
             error = nil; step = 2
         } catch { self.error = "Не удалось подтвердить отправку. Модуль мог перезагрузиться; проверьте его в домашней сети."; step = 2 }
     }
     func checkAfterWiFi() async {
         working = true; defer { working = false }
+        let candidate = host
         do {
-            let info = try await store.api.info(host: host)
+            let info = try await store.api.info(host: candidate)
+            guard candidate == host else { return }
             guard info.wifiMode == "STA" else { error = "Модуль пока не подключён к домашней сети."; return }
-            error = nil; step = 3
+            error = nil; confirmModule = true
         }
         catch { self.error = "Модуль не найден. Проверьте сеть и адрес. При неверном пароле вернитесь к настройке Wi‑Fi." }
     }

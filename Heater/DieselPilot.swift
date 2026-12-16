@@ -96,6 +96,7 @@ struct SavedDevice: Codable, Identifiable {
     @Published var busy = false
     @Published var message: String?
     private var polling = false
+    private let notifications = HeaterNotifications()
     let api: any HeaterAPI
     init(api: any HeaterAPI = DieselPilotAPI()) {
         self.api = api
@@ -112,14 +113,21 @@ struct SavedDevice: Codable, Identifiable {
     }
     private func save() { if let data = try? JSONEncoder().encode(devices) { UserDefaults.standard.set(data, forKey: "devices") } }
     func refresh(_ device: SavedDevice) async {
-        guard !polling else { return }
+        guard !polling, !busy else { return }
         polling = true
         defer { polling = false }
-        do { status = try await api.status(host: device.host); moduleOnline = true }
-        catch { status = nil; moduleOnline = false }
+        do {
+            let current = try await api.status(host: device.host)
+            status = current; moduleOnline = true
+            notifications.observe(device: device, status: current)
+        } catch {
+            guard !Task.isCancelled else { return }
+            status = nil; moduleOnline = false
+            notifications.observe(device: device, status: nil)
+        }
     }
     func command(_ value: String, device: SavedDevice) async {
-        guard !busy else { return }
+        guard !busy, !polling else { return }
         busy = true
         defer { busy = false }
         do {
