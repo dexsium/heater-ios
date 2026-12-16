@@ -20,6 +20,25 @@ struct HeaterStatus: Decodable, Equatable {
     }
     var fresh: Bool { radioValid == true && (radioAgeMs ?? .max) < 30_000 }
     var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
+    var completeTelemetry: Bool { fresh && version == "V2" }
+    var russianError: String? {
+        guard completeTelemetry, let name = errorName else { return nil }
+        switch name {
+        case "NORMAL": return "Нет ошибок"
+        case "UNDERVOLTAGE": return "Низкое напряжение"
+        case "OVERVOLTAGE": return "Высокое напряжение"
+        case "SPARK PLUG": return "Ошибка свечи накала"
+        case "OIL PUMP": return "Ошибка топливного насоса"
+        case "OVERHEAT": return "Перегрев"
+        case "MOTOR": return "Ошибка двигателя"
+        case "DISCONNECT": return "Ошибка подключения"
+        case "EXTINGUISHED": return "Пламя погасло"
+        case "SENSOR": return "Ошибка датчика"
+        case "IGNITION": return "Ошибка розжига"
+        case "STANDBY": return "Ожидание"
+        default: return nil
+        }
+    }
 }
 
 struct ModuleInfo: Decodable {
@@ -111,15 +130,19 @@ struct SavedDevice: Codable, Identifiable {
                 message = "Нет актуального подтверждения состояния отопителя."
                 return
             }
+            guard ["power", "up", "down", "mode"].contains(value), value == "power" || current.completeTelemetry else {
+                message = "Нет подтверждённых данных для изменения настройки."
+                return
+            }
             _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 10)
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             status = try await api.status(host: device.host)
             let confirmed: Bool
             if let next = status, next.fresh {
                 switch value {
-                case "power": confirmed = current.state == "OFF" ? next.state != "OFF" : next.state != "RUNNING"
-                case "mode": confirmed = current.mode != next.mode
-                case "up", "down": confirmed = current.setpoint != next.setpoint || current.pump != next.pump
+                case "power": confirmed = current.state == "OFF" ? ["STARTUP", "WARMING", "WARM WAIT", "PRE-RUN", "RUNNING"].contains(next.state) : ["SHUTDOWN", "SHUTTING", "COOLING", "OFF"].contains(next.state)
+                case "mode": confirmed = current.mode != nil && next.mode != nil && current.mode != next.mode
+                case "up", "down": confirmed = current.setpoint != nil && next.setpoint != nil && current.setpoint != next.setpoint
                 default: confirmed = false
                 }
             } else { confirmed = false }

@@ -16,17 +16,19 @@ struct SettingsView: View {
                     LabeledContent("Отопитель", value: store.status?.fresh == true ? "Есть ответ" : "Нет актуального ответа")
                 }
                 Section("Подключение") {
-                    TextField("IP или имя .local", text: $store.devices[index].host).textInputAutocapitalization(.never)
-                    Text("Для смены сети заново добавьте модуль. Радиопривязка на модуле при этом не удаляется.").font(.footnote).foregroundStyle(.secondary)
+                    LabeledContent("Адрес", value: store.devices[index].host)
+                    NavigationLink("Изменить адрес") { AddressChangeView(deviceID: deviceID) }
+                    NavigationLink("Сменить сеть") { ReconfigureView(deviceID: deviceID) }
+                    Text("Смена сети не удаляет радиопривязку.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Радиосвязь") {
                     LabeledContent("Протокол", value: store.status?.version ?? "Нет данных")
                     Text("Повторная привязка доступна при добавлении устройства.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Диагностика") {
-                    LabeledContent("Теплообменник", value: store.status?.fresh == true ? store.status?.caseTemperature.map { "\(Int($0)) °C" } ?? "Нет данных" : "Нет данных")
+                    LabeledContent("Теплообменник", value: store.status?.completeTelemetry == true ? store.status?.caseTemperature.map { "\(Int($0)) °C" } ?? "Нет данных" : "Нет данных")
                     LabeledContent("Вентилятор", value: "Нет данных")
-                    LabeledContent("Ошибки", value: "Нет данных об ошибках")
+                    LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
                 }
                 Section("Уведомления") { Text("Фоновые уведомления не настроены. Проверяйте состояние в открытом приложении.").font(.footnote) }
                 Section("Обслуживание") {
@@ -45,9 +47,11 @@ struct SettingsView: View {
     func reboot() async {
         guard let index else { return }
         let device = store.devices[index]
-        await store.refresh(device)
-        guard store.status?.fresh == true, store.status?.state == "OFF" else { store.message = "Перезагрузка доступна только при подтверждённом выключенном отопителе."; return }
-        do { _ = try await store.api.request(host: device.host, path: "/api/reboot", query: [], timeout: 10) }
+        do {
+            let current = try await store.api.status(host: device.host)
+            guard current.fresh, current.state == "OFF" else { store.message = "Перезагрузка доступна только при подтверждённом выключенном отопителе."; return }
+            _ = try await store.api.request(host: device.host, path: "/api/reboot", query: [], timeout: 10)
+        }
         catch { store.message = "Не удалось подтвердить перезагрузку модуля." }
     }
 }

@@ -16,6 +16,7 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
           xcrun simctl list devices available
+          python3 scripts/test-version.py
       - name: Установка XcodeGen
         run: |
           git clone https://github.com/yonaskolb/XcodeGen.git "$RUNNER_TEMP/XcodeGen"
@@ -29,7 +30,7 @@ jobs:
       - name: Проверка deployment target
         run: xcodebuild -showBuildSettings -scheme Heater | grep 'IPHONEOS_DEPLOYMENT_TARGET = 27.0'
       - name: Сборка и тестирование
-        run: xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
       - name: Подготовка приложения для симулятора
         if: success()
         run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Heater.app Heater-simulator.app.zip

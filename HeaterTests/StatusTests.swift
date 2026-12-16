@@ -16,4 +16,13 @@ final class StatusTests: XCTestCase {
         let status = try JSONDecoder().decode(HeaterStatus.self, from: Data(#"{"state":"COOLING","radioValid":true,"radioAgeMs":1}"#.utf8))
         XCTAssertFalse(status.stablePower)
     }
+    func testUnknownAndStaleErrorsNeverBecomeNoError() throws {
+        let decoder = JSONDecoder()
+        let unknown = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"OFF","version":"V2","radioValid":true,"radioAgeMs":1,"errorName":"FUTURE_ERROR"}"#.utf8))
+        XCTAssertNil(unknown.russianError)
+        let normal = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"OFF","version":"V2","radioValid":true,"radioAgeMs":1,"errorName":"NORMAL"}"#.utf8))
+        XCTAssertEqual(normal.russianError, "Нет ошибок")
+        let stale = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"OFF","version":"V2","radioValid":true,"radioAgeMs":30000,"errorName":"NORMAL"}"#.utf8))
+        XCTAssertNil(stale.russianError)
+    }
 }

@@ -1,0 +1,85 @@
+import SwiftUI
+
+struct ReconfigureView: View {
+    @EnvironmentObject private var store: HeaterStore
+    @Environment(\.dismiss) private var dismiss
+    let deviceID: UUID
+    @State private var ssid = ""
+    @State private var password = ""
+    @State private var showPassword = false
+    @State private var newHost = ""
+    @State private var sending = false
+    @State private var sent = false
+    @State private var matched = false
+    @State private var issue: String?
+    private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+
+    var body: some View {
+        Form {
+            if !sent {
+                Section("Домашняя сеть 2,4 ГГц") {
+                    TextField("Имя сети Wi‑Fi", text: $ssid).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    HStack {
+                        Group {
+                            if showPassword { TextField("Пароль", text: $password) }
+                            else { SecureField("Пароль", text: $password) }
+                        }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
+                            .accessibilityLabel(showPassword ? "Скрыть пароль" : "Показать пароль")
+                    }
+                }
+                Section {
+                    Text("Модуль передаёт пароль по открытому HTTP. Используйте доверенную локальную сеть.").font(.footnote).foregroundStyle(.secondary)
+                    Button("Передать настройки") { Task { await send() } }.disabled(ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                }
+            } else {
+                Section("Проверьте модуль") {
+                    Text("Подключите iPhone к новой сети и укажите адрес платы из настроек роутера. Запрос мог оборваться во время перезагрузки.")
+                    TextField("IP или имя .local", text: $newHost).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Проверить адрес") { Task { await check() } }.disabled(newHost.isEmpty || sending)
+                }
+                if matched {
+                    Section {
+                        Text("Модуль ответил. Убедитесь, что это та же плата: прошивка не предоставляет надёжный идентификатор.")
+                        Button("Это мой модуль — сохранить адрес") {
+                            guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
+                            store.devices[index].host = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.status = nil
+                            store.moduleOnline = false
+                            dismiss()
+                        }
+                    }
+                }
+                Button("Изменить параметры сети") { sent = false; matched = false; issue = nil }
+            }
+            if sending { ProgressView("Ожидание ответа…") }
+            if let issue { Text(issue).foregroundStyle(.orange) }
+        }.navigationTitle("Сменить сеть")
+            .onChange(of: newHost) { _, _ in matched = false }
+    }
+    private func send() async {
+        guard let device else { return }
+        sending = true
+        defer { sending = false; password = "" }
+        do {
+            _ = try await store.api.request(host: device.host, path: "/api/wifi", query: [
+                URLQueryItem(name: "deviceName", value: "DieselPilot"),
+                URLQueryItem(name: "ssid", value: ssid),
+                URLQueryItem(name: "pass", value: password)
+            ], timeout: 10)
+            issue = nil
+        } catch { issue = "Не удалось подтвердить отправку. Проверьте модуль в новой сети." }
+        newHost = ""
+        sent = true
+    }
+    private func check() async {
+        sending = true; defer { sending = false }
+        let candidate = newHost
+        do {
+            let info = try await store.api.info(host: candidate)
+            guard candidate == newHost else { return }
+            guard info.wifiMode == "STA" else { matched = false; issue = "Модуль пока не подключён к домашней сети."; return }
+            matched = true; issue = nil
+        } catch { matched = false; issue = "Модуль не найден. Проверьте адрес и подключение к сети." }
+    }
+}

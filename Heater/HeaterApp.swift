@@ -63,17 +63,17 @@ struct Dashboard: View {
                         VStack(spacing: 8) {
                             Text(title).font(.title2.bold())
                             Text(store.moduleOnline ? "Модуль в сети" : "Модуль недоступен").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
-                            Text(store.status?.fresh == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 90, weight: .bold)).foregroundStyle(amber)
+                            Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 90, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
                             HStack {
                                 Text("Заданная температура")
                                 Spacer()
                                 Button("−") { Task { await store.command("down", device: device) } }.font(.title).frame(width: 44, height: 44)
-                                Text(store.status?.fresh == true ? store.status?.setpoint.map { "\(Int($0)) °C" } ?? "—" : "—").font(.title2.bold()).foregroundStyle(amber)
+                                Text(store.status?.completeTelemetry == true && store.status?.mode == "AUTO" ? store.status?.setpoint.map { "\(Int($0)) °C" } ?? "—" : "—").font(.title2.bold()).foregroundStyle(amber)
                                 Button("+") { Task { await store.command("up", device: device) } }.font(.title).frame(width: 44, height: 44)
                             }.padding().background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                         }.padding().background(panel, in: RoundedRectangle(cornerRadius: 20))
-                        Button("Режим: \(store.status?.mode == "AUTO" ? "по температуре" : "по мощности")") { Task { await store.command("mode", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.fresh != true || store.busy)
+                        Button("Режим: \(store.status?.completeTelemetry == true ? (store.status?.mode == "AUTO" ? "по температуре" : "по мощности") : "нет данных")") { Task { await store.command("mode", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.completeTelemetry != true || store.busy)
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                             tile("Насос", "Нет данных", "fuelpump")
@@ -83,7 +83,7 @@ struct Dashboard: View {
                             tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind")
                         }
                         Button(store.status?.state == "OFF" ? "Запустить отопитель" : "Остановить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
-                        HStack { Text(store.status?.fresh == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении"); Spacer(); Text("Нет данных об ошибках") }.font(.footnote)
+                        HStack { Text(store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении"); Spacer(); Text(store.status?.russianError ?? "Нет данных об ошибках") }.font(.footnote)
                     }.padding()
                 }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline).toolbar { NavigationLink { SettingsView(deviceID: deviceID) } label: { Image(systemName: "gearshape") } }
                 .task(id: scenePhase) {

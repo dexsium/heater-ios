@@ -1,19 +1,60 @@
 --- a/src/DieselPilot_V1_3-FS.ino
 +++ b/src/DieselPilot_V1_3-FS.ino
-@@ -372,6 +372,7 @@
+@@ -150,6 +150,10 @@
+     uint8_t errorCode = 0;
+     unsigned long lastUpdate = 0;
+ } heaterStatus;
++
++// Age only a frame that actually reports heater state.
++unsigned long radioStateUpdate = 0;
++bool radioStateValid = false;
+ 
+ // Error History
+ struct ErrorHistoryEntry {
+@@ -372,7 +376,12 @@
      } else if(cmd == 0x31 && sub == 0xA0) {
          heaterStatus.caseTemp = b7 * 2;
      }
 +    else { return; }
      heaterStatus.lastUpdate = millis();
++    if ((cmd == 0x32 && sub == 0x20) || (cmd == 0x31 && (sub == 0x60 || sub == 0x00 || sub == 0x20))) {
++        radioStateUpdate = millis();
++        radioStateValid = true;
++    }
  }
  
-@@ -655,6 +656,8 @@
+ void updateHeaterStatus_V1() {
+@@ -493,6 +502,8 @@
+             heaterStatus.pumpFreq = buf[15];
+             heaterStatus.rssi = (buf[23] - (buf[23] >= 128 ? 256 : 0)) / 2 - 74;
+             heaterStatus.lastUpdate = millis();
++            radioStateUpdate = millis();
++            radioStateValid = true;
+             addErrorToHistory(heaterStatus.errorCode);
+             if(mqttEnabled && mqtt.connected()) publishMQTT();
+         }
+@@ -655,6 +666,8 @@
  
  void handleAPI_Status() {
      String json = "{";
-+    json += "\"radioValid\":" + String(heaterStatus.lastUpdate > 0 ? "true" : "false") + ",";
-+    json += "\"radioAgeMs\":" + String(heaterStatus.lastUpdate > 0 ? (uint32_t)(millis() - heaterStatus.lastUpdate) : 0) + ",";
++    json += "\"radioValid\":" + String(radioStateValid ? "true" : "false") + ",";
++    json += "\"radioAgeMs\":" + String(radioStateValid ? (uint32_t)(millis() - radioStateUpdate) : 0) + ",";
      json += "\"state\":\"" + String(getStateName(heaterStatus.state)) + "\",";
      json += "\"voltage\":" + String(heaterStatus.voltage / 10.0, 1) + ",";
      json += "\"ambient\":" + String(heaterStatus.ambientTemp) + ",";
+@@ -708,6 +721,7 @@
+ }
+ 
+ void handleAPI_PairAuto() {
++    radioStateValid = false;
+     String ver = server.arg("version");
+     String customFreqStr = server.arg("customFreq");
+     if(ver.length() == 0) ver = "V2";
+@@ -742,6 +756,7 @@
+ }
+ 
+ void handleAPI_PairManual() {
++    radioStateValid = false;
+     String addrStr = server.arg("addr");
+     String ver = server.arg("version");
+     String customFreqStr = server.arg("customFreq");

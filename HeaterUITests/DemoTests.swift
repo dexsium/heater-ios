@@ -11,8 +11,11 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Работает"].exists)
         app.buttons["Все экраны демо"].tap()
-        XCTAssertTrue(app.buttons["Уведомления"].waitForExistence(timeout: 5))
-        app.buttons["Уведомления"].tap()
+        let target = app.buttons["Уведомления"]
+        for _ in 0..<6 where !target.exists { app.swipeUp() }
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        guard target.exists else { return }
+        target.tap()
         XCTAssertTrue(app.switches["Запуск подтверждён"].waitForExistence(timeout: 5))
     }
 
