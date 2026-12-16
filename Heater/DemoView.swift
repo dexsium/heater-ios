@@ -1,0 +1,264 @@
+import SwiftUI
+
+// Демонстрация полностью изолирована от HeaterStore и DieselPilotAPI.
+private enum DemoPage: Int, CaseIterable, Identifiable {
+    case welcome = 1, search, found, wifi, connecting, pair, waiting, added, devices
+    case running, starting, stopping, settings, device, connection, radio, diagnostics, notifications, service
+    case noResponse, off, power, notFound, wifiError
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .welcome: return "Первый вход"
+        case .search: return "Поиск устройства"
+        case .found: return "Модуль найден"
+        case .wifi: return "Домашняя сеть"
+        case .connecting: return "Подключение модуля"
+        case .pair: return "Привязка отопителя"
+        case .waiting: return "Ожидание ответа"
+        case .added: return "Устройство добавлено"
+        case .devices: return "Список устройств"
+        case .running: return "Работает"
+        case .starting: return "Запуск"
+        case .stopping: return "Остановка"
+        case .settings: return "Настройки"
+        case .device: return "Устройство"
+        case .connection: return "Подключение"
+        case .radio: return "Радиосвязь"
+        case .diagnostics: return "Диагностика"
+        case .notifications: return "Уведомления"
+        case .service: return "Обслуживание"
+        case .noResponse: return "Нет ответа отопителя"
+        case .off: return "Отопитель выключен"
+        case .power: return "Режим мощности"
+        case .notFound: return "Модуль не найден"
+        case .wifiError: return "Ошибка подключения"
+        }
+    }
+    var dashboard: Bool { [.running, .starting, .stopping, .noResponse, .off, .power].contains(self) }
+}
+
+struct DemoView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var page: DemoPage = .running
+    @State private var showPages = false
+    @State private var temperature = 35
+    @State private var level = 3
+    @State private var name = "Отопитель в гараже"
+    @State private var ssid = "Гараж"
+    @State private var password = ""
+    @State private var version = "V2"
+    @State private var startNotice = true
+    @State private var errorNotice = true
+    @State private var connectionNotice = false
+    private let accent = Color(red: 1, green: 0.70, blue: 0.41)
+    private let card = Color(white: 0.12)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Text("ДЕМО · данные и действия условные")
+                        .font(.caption.bold()).foregroundStyle(accent)
+                        .frame(maxWidth: .infinity).padding(10)
+                        .background(card, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityIdentifier("demoBanner")
+                    if page.dashboard { dashboard } else { pageContent }
+                }.padding()
+            }
+            .background(Color.black)
+            .navigationTitle(page.dashboard ? name : page.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(page == .running ? "Закрыть" : "Назад") {
+                        if page == .running { dismiss() } else { page = previous(page) }
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if page.dashboard { Button { page = .settings } label: { Image(systemName: "gearshape") }.accessibilityLabel("Настройки") }
+                    Button { showPages = true } label: { Image(systemName: "square.grid.2x2") }.accessibilityLabel("Все экраны демо")
+                }
+            }
+            .sheet(isPresented: $showPages) {
+                NavigationStack {
+                    List(DemoPage.allCases) { item in
+                        Button(item.title) { page = item; showPages = false }
+                    }.navigationTitle("Экраны демо")
+                        .toolbar { Button("Готово") { showPages = false } }
+                }.preferredColorScheme(.dark)
+            }
+        }.preferredColorScheme(.dark)
+    }
+
+    private var dashboard: some View {
+        VStack(spacing: 16) {
+            VStack(spacing: 8) {
+                HStack { Circle().fill(page == .noResponse || page == .off ? Color.gray : Color.green).frame(width: 11, height: 11); Text(dashboardStatus).font(.title2.bold()) }
+                Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
+                Text(page == .noResponse ? "—°" : "9°").font(.system(size: 90, weight: .bold)).foregroundStyle(accent)
+                Text("В помещении").foregroundStyle(.secondary)
+                if page != .noResponse {
+                    HStack {
+                        Text(page == .power ? "Уровень мощности" : "Заданная температура")
+                        Spacer()
+                        Button("−") { change(-1) }.font(.title).frame(width: 44, height: 44)
+                        Text(page == .power ? "\(level) из 6" : "\(temperature) °C").font(.title2.bold()).foregroundStyle(accent)
+                        Button("+") { change(1) }.font(.title).frame(width: 44, height: 44)
+                    }.padding(12).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                }
+            }.padding().background(card, in: RoundedRectangle(cornerRadius: 20))
+            if page == .noResponse {
+                action("Проверить связь") { page = .running }
+                Text("Управление недоступно · Нет данных об ошибках").foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 0) {
+                    modeButton("По температуре", selected: page != .power) { page = .running }
+                    modeButton("По мощности", selected: page == .power) { page = .power }
+                }.padding(4).background(card, in: Capsule())
+                Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    tile("Насос", "Нет данных", "fuelpump")
+                    tile("Вентилятор", "Нет данных", "fan")
+                    tile("Свеча накала", "Нет данных", "bolt")
+                }
+                HStack { tile("Прокачка топлива", "Нет данных", "drop"); tile("Продувка", page == .stopping ? "Охлаждение" : "Нет данных", "wind") }
+                action(page == .off ? "Запустить отопитель" : "Остановить отопитель", destructive: page != .off) {
+                    page = page == .off ? .starting : .stopping
+                }
+                if page == .starting { action("Показать работу") { page = .running } }
+                if page == .stopping { action("Показать выключенное состояние") { page = .off } }
+                HStack { Text("12,6 В"); Spacer(); Text("Нет ошибок") }.foregroundStyle(.secondary).padding(.horizontal)
+            }
+        }
+    }
+    private var dashboardStatus: String {
+        switch page { case .off: return "Выключен"; case .starting: return "Запуск"; case .stopping: return "Остановка"; case .noResponse: return "Нет ответа отопителя"; default: return "Работает" }
+    }
+    private func change(_ by: Int) { if page == .power { level = min(6, max(1, level + by)) } else { temperature = min(35, max(5, temperature + by)) } }
+    private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
+    }
+    private func tile(_ title: String, _ detail: String, _ symbol: String) -> some View {
+        VStack(spacing: 8) { Image(systemName: symbol).font(.title2).foregroundStyle(accent); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }
+            .frame(maxWidth: .infinity, minHeight: 110).background(card, in: RoundedRectangle(cornerRadius: 16))
+    }
+    private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) { Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(destructive ? .white : .black).background(destructive ? Color(red: 0.54, green: 0.22, blue: 0.18) : accent, in: RoundedRectangle(cornerRadius: 14)) }
+    }
+    private func row(_ title: String, _ value: String, symbol: String = "circle") -> some View {
+        HStack { Image(systemName: symbol).foregroundStyle(accent).frame(width: 28); Text(title); Spacer(); Text(value).foregroundStyle(.secondary) }.padding().frame(minHeight: 54).background(card, in: RoundedRectangle(cornerRadius: 14))
+    }
+    private func nextRow(_ title: String, _ symbol: String, _ next: DemoPage) -> some View {
+        Button { page = next } label: { HStack { Image(systemName: symbol).foregroundStyle(accent).frame(width: 28); Text(title); Spacer(); Image(systemName: "chevron.right") }.padding().frame(minHeight: 54).background(card, in: RoundedRectangle(cornerRadius: 14)) }.buttonStyle(.plain)
+    }
+    @ViewBuilder private var pageContent: some View {
+        switch page {
+        case .welcome:
+            hero("heater.vertical", "Добавьте отопитель", "")
+            action("Добавить устройство") { page = .search }
+        case .search:
+            hero("magnifyingglass", "Ищем модуль рядом", "Подайте питание на ESP32")
+            action("Модуль найден") { page = .found }
+            Button("Показать отсутствие результата") { page = .notFound }
+        case .found:
+            row("Модуль отопителя", "ESP32 обнаружен", symbol: "cpu")
+            action("Подключиться") { page = .wifi }
+        case .wifi, .wifiError:
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Сеть Wi‑Fi"); TextField("Название сети", text: $ssid).textFieldStyle(.roundedBorder)
+                Text("Пароль сети"); SecureField("Пароль", text: $password).textFieldStyle(.roundedBorder)
+            }.padding().background(card, in: RoundedRectangle(cornerRadius: 16))
+            if page == .wifiError { Text("Не удалось подключиться к Wi‑Fi").foregroundStyle(.red) }
+            action(page == .wifiError ? "Попробовать снова" : "Подключить к Wi‑Fi") { page = .connecting }
+            if page == .wifi { Button("Показать ошибку подключения") { page = .wifiError } }
+        case .connecting:
+            hero("wifi", "Подключаем ESP32…", "Демонстрация этапов подключения")
+            row("Модуль найден", "Готово", symbol: "checkmark.circle")
+            row("Подключение к роутеру", "Ожидание", symbol: "wifi")
+            row("Проверка связи с модулем", "Ожидание", symbol: "network")
+            action("Продолжить") { page = .pair }
+        case .pair:
+            hero("antenna.radiowaves.left.and.right", "ESP32 в сети", "Включите режим привязки на штатном пульте")
+            action("Начать привязку") { page = .waiting }
+            nextRow("Параметры протокола", "gearshape", .radio)
+        case .waiting:
+            hero("clock", "Ожидаем ответ отопителя…", "Демонстрационное ожидание")
+            row("Связь с ESP32", "Есть", symbol: "checkmark.circle")
+            row("Ответ отопителя", "Ожидаем", symbol: "clock")
+            action("Показать ответ") { page = .added }
+            action("Отменить", destructive: true) { page = .pair }
+        case .added:
+            hero("checkmark.circle", "Отопитель отвечает", "")
+            TextField("Имя устройства", text: $name).textFieldStyle(.roundedBorder)
+            action("Готово") { page = .devices }
+        case .devices:
+            nextRow(name, "heater.vertical", .running)
+            action("Добавить устройство") { page = .search }
+        case .settings:
+            hero("heater.vertical", name, "Связь с ESP32 · Есть\nОтопитель · Отвечает")
+            nextRow("Устройство", "cpu", .device)
+            nextRow("Подключение", "wifi", .connection)
+            nextRow("Радиосвязь", "link", .radio)
+            nextRow("Диагностика", "waveform.path.ecg", .diagnostics)
+            nextRow("Уведомления", "bell", .notifications)
+            nextRow("Обслуживание", "wrench", .service)
+        case .device:
+            TextField("Имя устройства", text: $name).textFieldStyle(.roundedBorder)
+            row("Модуль", "ESP32", symbol: "cpu")
+            row("Версия прошивки", "1.3", symbol: "info.circle")
+            action("Сохранить") { page = .settings }
+        case .connection:
+            row("Модуль в сети", "Есть", symbol: "checkmark.circle")
+            row("Сеть Wi‑Fi", ssid, symbol: "wifi")
+            row("Частота", "2,4 ГГц", symbol: "antenna.radiowaves.left.and.right")
+            row("IP-адрес", "192.168.1.45", symbol: "network")
+            action("Сменить сеть") { page = .wifi }
+        case .radio:
+            row("Отопитель отвечает", "Есть", symbol: "checkmark.circle")
+            row("Протокол", version, symbol: "link")
+            Picker("Протокол", selection: $version) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented)
+            action("Привязать заново") { page = .pair }
+        case .diagnostics:
+            row("Питание", "12,6 В", symbol: "battery.100")
+            row("Теплообменник", "126 °C", symbol: "thermometer.medium")
+            row("Насос", "3,2 Гц", symbol: "fuelpump")
+            row("Вентилятор", "Нет данных", symbol: "fan")
+            row("Последний ответ", "Только что", symbol: "clock")
+            row("Ошибки", "Нет", symbol: "exclamationmark.triangle")
+        case .notifications:
+            VStack { Toggle("Запуск подтверждён", isOn: $startNotice); Divider(); Toggle("Ошибка отопителя", isOn: $errorNotice); Divider(); Toggle("Потеря связи", isOn: $connectionNotice) }.tint(accent).padding().background(card, in: RoundedRectangle(cornerRadius: 16))
+            Text("Демонстрация не отправляет уведомления. Фоновые уведомления требуют отдельной настройки.").font(.footnote).foregroundStyle(.secondary)
+        case .service:
+            action("Перезагрузить модуль") { page = .settings }
+            action("Удалить из приложения", destructive: true) { page = .welcome }
+            Text("В деморежиме эти действия ничего не изменяют на устройстве.").font(.footnote).foregroundStyle(.secondary)
+        case .notFound:
+            hero("cpu", "Модуль не найден", "Убедитесь, что ESP32 включена и находится рядом")
+            action("Повторить поиск") { page = .search }
+            Button("Ручное подключение") { page = .found }
+        default: EmptyView()
+        }
+    }
+    private func hero(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        VStack(spacing: 18) {
+            Image(systemName: symbol).font(.system(size: 52)).foregroundStyle(accent)
+            Text(title).font(.title2.bold()).multilineTextAlignment(.center)
+            if !detail.isEmpty { Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+        }.frame(maxWidth: .infinity, minHeight: 210).padding().background(card, in: RoundedRectangle(cornerRadius: 20))
+    }
+    private func previous(_ page: DemoPage) -> DemoPage {
+        switch page {
+        case .device, .connection, .radio, .diagnostics, .notifications, .service: return .settings
+        case .settings, .starting, .stopping, .noResponse, .off, .power: return .running
+        case .search, .notFound: return .welcome
+        case .found: return .search
+        case .wifi, .wifiError: return .found
+        case .connecting: return .wifi
+        case .pair: return .connecting
+        case .waiting: return .pair
+        case .added: return .waiting
+        case .devices: return .added
+        default: return .running
+        }
+    }
+}

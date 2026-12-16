@@ -1,0 +1,123 @@
+import Foundation
+import Combine
+
+struct HeaterStatus: Decodable, Equatable {
+    let state: String
+    let voltage: Double?
+    let ambient: Double?
+    let caseTemperature: Double?
+    let setpoint: Double?
+    let pump: Double?
+    let mode: String?
+    let errorName: String?
+    let addr: String?
+    let version: String?
+    let radioAgeMs: UInt64?
+    let radioValid: Bool?
+    enum CodingKeys: String, CodingKey {
+        case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
+        case caseTemperature = "case"
+    }
+    var fresh: Bool { radioValid == true && (radioAgeMs ?? .max) < 30_000 }
+    var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
+}
+
+struct ModuleInfo: Decodable {
+    let hostname: String?
+    let wifiMode: String?
+    let ip: String?
+    let version: String?
+}
+
+protocol HeaterAPI {
+    func info(host: String) async throws -> ModuleInfo
+    func status(host: String) async throws -> HeaterStatus
+    func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data
+}
+
+struct DieselPilotAPI: HeaterAPI {
+    enum Failure: Error { case invalidAddress, response }
+    func request(host: String, path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 10) async throws -> Data {
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, !host.contains("/"), !host.contains("@"), !host.contains(":"), !host.contains("?") else { throw Failure.invalidAddress }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.path = path
+        components.queryItems = query.isEmpty ? nil : query
+        guard let url = components.url else { throw Failure.invalidAddress }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { throw Failure.response }
+        return data
+    }
+    func info(host: String) async throws -> ModuleInfo {
+        try JSONDecoder().decode(ModuleInfo.self, from: await request(host: host, path: "/api/info", query: [], timeout: 10))
+    }
+    func status(host: String) async throws -> HeaterStatus {
+        try JSONDecoder().decode(HeaterStatus.self, from: await request(host: host, path: "/api/status", query: [], timeout: 10))
+    }
+}
+
+struct SavedDevice: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var host: String
+}
+
+@MainActor final class HeaterStore: ObservableObject {
+    @Published var devices: [SavedDevice] = [] { didSet { save() } }
+    @Published var status: HeaterStatus?
+    @Published var moduleOnline = false
+    @Published var busy = false
+    @Published var message: String?
+    private var polling = false
+    let api: any HeaterAPI
+    init(api: any HeaterAPI = DieselPilotAPI()) {
+        self.api = api
+        if let data = UserDefaults.standard.data(forKey: "devices"), let value = try? JSONDecoder().decode([SavedDevice].self, from: data) { devices = value }
+    }
+    private func save() { if let data = try? JSONEncoder().encode(devices) { UserDefaults.standard.set(data, forKey: "devices") } }
+    func refresh(_ device: SavedDevice) async {
+        guard !polling else { return }
+        polling = true
+        defer { polling = false }
+        do { status = try await api.status(host: device.host); moduleOnline = true }
+        catch { status = nil; moduleOnline = false }
+    }
+    func command(_ value: String, device: SavedDevice) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let current = try await api.status(host: device.host)
+            status = current
+            moduleOnline = true
+            guard current.fresh, value != "power" || current.stablePower else {
+                message = "Нет актуального подтверждения состояния отопителя."
+                return
+            }
+            _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 10)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            status = try await api.status(host: device.host)
+            let confirmed: Bool
+            if let next = status, next.fresh {
+                switch value {
+                case "power": confirmed = current.state == "OFF" ? next.state != "OFF" : next.state != "RUNNING"
+                case "mode": confirmed = current.mode != next.mode
+                case "up", "down": confirmed = current.setpoint != next.setpoint || current.pump != next.pump
+                default: confirmed = false
+                }
+            } else { confirmed = false }
+            if !confirmed { message = "Команда не подтверждена. Проверьте состояние отопителя." }
+        } catch {
+            await refresh(device)
+            message = "Команда не подтверждена. Проверьте состояние отопителя."
+        }
+    }
+}

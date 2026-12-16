@@ -1,0 +1,19 @@
+--- a/src/DieselPilot_V1_3-FS.ino
++++ b/src/DieselPilot_V1_3-FS.ino
+@@ -372,6 +372,7 @@
+     } else if(cmd == 0x31 && sub == 0xA0) {
+         heaterStatus.caseTemp = b7 * 2;
+     }
++    else { return; }
+     heaterStatus.lastUpdate = millis();
+ }
+ 
+@@ -655,6 +656,8 @@
+ 
+ void handleAPI_Status() {
+     String json = "{";
++    json += "\"radioValid\":" + String(heaterStatus.lastUpdate > 0 ? "true" : "false") + ",";
++    json += "\"radioAgeMs\":" + String(heaterStatus.lastUpdate > 0 ? (uint32_t)(millis() - heaterStatus.lastUpdate) : 0) + ",";
+     json += "\"state\":\"" + String(getStateName(heaterStatus.state)) + "\",";
+     json += "\"voltage\":" + String(heaterStatus.voltage / 10.0, 1) + ",";
+     json += "\"ambient\":" + String(heaterStatus.ambientTemp) + ",";

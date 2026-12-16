@@ -1,0 +1,96 @@
+import SwiftUI
+import NetworkExtension
+
+struct SetupView: View {
+    @EnvironmentObject var store: HeaterStore
+    @Environment(\.dismiss) var dismiss
+    @State private var step = 0
+    @State private var host = "192.168.4.1"
+    @State private var ssid = ""
+    @State private var password = ""
+    @State private var name = "Отопитель"
+    @State private var protocolVersion = "V2"
+    @State private var error: String?
+    @State private var working = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    switch step {
+                    case 0:
+                        Text("Подключите модуль").font(.title.bold())
+                        Text("Подключитесь к сети Diesel-Pilot в настройках Wi‑Fi или укажите адрес модуля, уже подключённого к вашей сети.")
+                        Button("Подключиться к Diesel-Pilot") { connectHotspot() }.buttonStyle(ActionStyle())
+                        TextField("IP или имя .local", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                        Button("Проверить модуль") { Task { await checkModule() } }.buttonStyle(ActionStyle())
+                    case 1:
+                        Text("Домашняя сеть").font(.title.bold())
+                        Text("Введите имя сети 2,4 ГГц. Пароль передаётся модулю по открытому HTTP только в доверенной сети.")
+                        TextField("Имя сети Wi‑Fi", text: $ssid).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
+                        SecureField("Пароль", text: $password).textFieldStyle(.roundedBorder)
+                        Button("Передать настройки") { Task { await sendWiFi() } }.buttonStyle(ActionStyle()).disabled(ssid.isEmpty)
+                        Button("Модуль уже в домашней сети") { step = 3 }
+                    case 2:
+                        Text("Подключение модуля").font(.title.bold())
+                        Text("Подключите iPhone к домашней сети. Узнайте адрес ESP32 в настройках роутера и введите его ниже. Если модулей несколько, подтвердите адрес нужной платы.")
+                        TextField("Адрес модуля", text: $host).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
+                        Button("Проверить подключение") { Task { await checkAfterWiFi() } }.buttonStyle(ActionStyle())
+                    case 3:
+                        Text("Привязка отопителя").font(.title.bold())
+                        Text("Переведите отопитель в режим привязки штатным пультом или панелью. Дождитесь актуального ответа отопителя. Команда запуска не отправляется.")
+                        Picker("Протокол", selection: $protocolVersion) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented)
+                        Button("Начать привязку") { Task { await pair() } }.buttonStyle(ActionStyle())
+                        Button("Проверить существующую привязку") { Task { await verifyRadio() } }
+                    default:
+                        Text("Устройство добавлено").font(.title.bold())
+                        TextField("Название", text: $name).textFieldStyle(.roundedBorder)
+                        Button("Сохранить") { store.devices.append(SavedDevice(name: name, host: host)); dismiss() }.buttonStyle(ActionStyle())
+                    }
+                    if working { ProgressView("Ожидание ответа…") }
+                    if let error { Text(error).foregroundStyle(.orange) }
+                }.padding().disabled(working)
+            }.background(Color.black).navigationTitle("Добавить устройство").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } } }
+        }
+    }
+    func connectHotspot() {
+        let configuration = NEHotspotConfiguration(ssid: "Diesel-Pilot", passphrase: "12345678", isWEP: false)
+        configuration.joinOnce = true
+        NEHotspotConfigurationManager.shared.apply(configuration) { result in
+            Task { @MainActor in
+                if result != nil { error = "Не удалось подключиться автоматически. Откройте «Настройки → Wi‑Fi», выберите Diesel-Pilot и вернитесь в приложение." }
+            }
+        }
+    }
+    func checkModule() async {
+        working = true; defer { working = false }
+        do { _ = try await store.api.info(host: host); error = nil; step = 1 }
+        catch { self.error = "Модуль не найден. Проверьте адрес и доступ к локальной сети." }
+    }
+    func sendWiFi() async {
+        working = true; defer { working = false; password = "" }
+        do {
+            _ = try await store.api.request(host: host, path: "/api/wifi", query: [URLQueryItem(name: "deviceName", value: "DieselPilot"), URLQueryItem(name: "ssid", value: ssid), URLQueryItem(name: "pass", value: password)], timeout: 10)
+            error = nil; step = 2
+        } catch { self.error = "Не удалось подтвердить отправку. Модуль мог перезагрузиться; проверьте его в домашней сети."; step = 2 }
+    }
+    func checkAfterWiFi() async {
+        working = true; defer { working = false }
+        do { _ = try await store.api.info(host: host); error = nil; step = 3 }
+        catch { self.error = "Модуль не найден. Проверьте сеть и адрес. При неверном пароле вернитесь к настройке Wi‑Fi." }
+    }
+    func pair() async {
+        working = true; defer { working = false }
+        do {
+            let data = try await store.api.request(host: host, path: "/api/pair/auto", query: [URLQueryItem(name: "version", value: protocolVersion)], timeout: 75)
+            guard !(String(data: data, encoding: .utf8) ?? "").lowercased().contains("failed") else { error = "Привязка не выполнена. Повторите попытку."; return }
+            let status = try await store.api.status(host: host)
+            if status.fresh { error = nil; step = 4 } else { error = "Нет актуального ответа отопителя. Проверьте радиосвязь и расширение прошивки." }
+        } catch { self.error = "Не удалось завершить привязку. Проверьте модуль и повторите попытку." }
+    }
+    func verifyRadio() async {
+        working = true; defer { working = false }
+        do { let status = try await store.api.status(host: host); if status.fresh { error = nil; step = 4 } else { error = "Нет актуального ответа отопителя." } }
+        catch { self.error = "Модуль недоступен." }
+    }
+}
