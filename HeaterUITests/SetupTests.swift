@@ -58,4 +58,15 @@ final class SetupTests: XCTestCase {
         app.buttons["Изменить параметры сети"].tap()
         XCTAssertEqual(app.textFields["Имя сети Wi‑Fi"].value as? String, "Garage")
     }
+    func testPairingTimeoutDoesNotAddDevice() {
+        let app = app(extra: ["-ui-mock-already-network", "-ui-mock-pair-timeout"])
+        app.buttons["Добавить устройство"].tap()
+        app.buttons["Проверить модуль"].tap()
+        let connect = app.buttons["Подключиться"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 10))
+        connect.tap()
+        app.buttons["Начать привязку"].tap()
+        XCTAssertTrue(app.staticTexts["Нет актуального ответа отопителя. Проверьте радиосвязь и расширение прошивки."].waitForExistence(timeout: 35))
+        XCTAssertFalse(app.buttons["Сохранить"].exists)
+    }
 }

@@ -58,6 +58,12 @@ protocol HeaterAPI {
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data
 }
 
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 struct DieselPilotAPI: HeaterAPI {
     enum Failure: Error { case invalidAddress, response }
     static func allowedHost(_ host: String) -> Bool {
@@ -89,7 +95,10 @@ struct DieselPilotAPI: HeaterAPI {
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
-        let session = URLSession(configuration: config)
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { throw Failure.response }

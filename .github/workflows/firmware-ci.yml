@@ -1,0 +1,26 @@
+name: DieselPilot firmware patch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['firmware/**', '.github/workflows/firmware-ci.yml']
+  pull_request:
+    paths: ['firmware/**', '.github/workflows/firmware-ci.yml']
+permissions:
+  contents: read
+jobs:
+  esp32:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Подготовка закреплённой версии DieselPilot
+        run: |
+          git clone https://github.com/PPTG/DieselPilot.git "$RUNNER_TEMP/DieselPilot"
+          git -C "$RUNNER_TEMP/DieselPilot" checkout 74d55dc87a22f26e2990503ccf9b533bb50a538e
+          git -C "$RUNNER_TEMP/DieselPilot" apply "$GITHUB_WORKSPACE/firmware/radio-age.patch"
+          cp firmware/platformio.ini "$RUNNER_TEMP/DieselPilot/platformio.ini"
+      - name: Сборка прошивки ESP32
+        run: |
+          python3 -m pip install platformio==6.1.18
+          cd "$RUNNER_TEMP/DieselPilot"
+          python3 -m platformio run -e esp32dev
