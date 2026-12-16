@@ -5,14 +5,17 @@ private actor FakeAPI: HeaterAPI {
     let response: HeaterStatus
     var commands = 0
     let loseResponse: Bool
-    init(_ json: String, loseResponse: Bool = false) throws {
+    let delay: UInt64
+    init(_ json: String, loseResponse: Bool = false, delay: UInt64 = 0) throws {
         response = try JSONDecoder().decode(HeaterStatus.self, from: Data(json.utf8))
         self.loseResponse = loseResponse
+        self.delay = delay
     }
     func info(host: String) async throws -> ModuleInfo { throw URLError(.cannotConnectToHost) }
     func status(host: String) async throws -> HeaterStatus { response }
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data {
         commands += 1
+        if delay > 0 { try await Task.sleep(nanoseconds: delay) }
         if loseResponse { throw URLError(.timedOut) }
         return Data("OK".utf8)
     }
@@ -34,5 +37,16 @@ final class CommandTests: XCTestCase {
         let count = await api.count()
         XCTAssertEqual(count, 1)
         XCTAssertNotNil(store.message)
+    }
+    @MainActor func testSecondTapIsIgnoredWhilePowerIsPending() async throws {
+        let api = try FakeAPI(#"{"state":"OFF","radioValid":true,"radioAgeMs":100}"#, loseResponse: true, delay: 300_000_000)
+        let store = HeaterStore(api: api)
+        let device = SavedDevice(name: "Тест", host: "192.0.2.1")
+        let first = Task { await store.command("power", device: device) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await store.command("power", device: device)
+        await first.value
+        let count = await api.count()
+        XCTAssertEqual(count, 1)
     }
 }

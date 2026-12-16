@@ -1,0 +1,29 @@
+name: iOS unsigned IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Подготовка проекта
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          git clone https://github.com/yonaskolb/XcodeGen.git "$RUNNER_TEMP/XcodeGen"
+          git -C "$RUNNER_TEMP/XcodeGen" checkout 21ac9944b0ab546a07422dbed86f33dd2ebd76f8
+          swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --product xcodegen
+          "$RUNNER_TEMP/XcodeGen/.build/release/xcodegen" generate
+      - name: Сборка без подписи для iPhone
+        run: |
+          xcodebuild build -scheme Heater -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Heater.app Payload/
+          zip -qry Heater-unsigned.ipa Payload
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Heater-unsigned-device-ipa-not-installable
+          path: Heater-unsigned.ipa
+          if-no-files-found: error
