@@ -13,6 +13,7 @@ struct SetupView: View {
     @State private var protocolVersion = "V2"
     @State private var moduleName = "DieselPilot"
     @State private var confirmModule = false
+    @State private var foundInHomeNetwork = false
     @State private var error: String?
     @State private var working = false
     @State private var pairingTask: Task<Void, Never>?
@@ -51,16 +52,34 @@ struct SetupView: View {
                             Button("Это мой модуль — продолжить") { step = 3 }.buttonStyle(ActionStyle())
                         }
                         Button("Изменить параметры сети") { step = 1; error = nil }
+                        if error != nil { Button("Не удалось подключиться к Wi‑Fi") { step = 7; error = nil } }
                     case 3:
                         Text("Привязка отопителя").font(.title.bold())
                         Text("Переведите отопитель в режим привязки штатным пультом или панелью. Дождитесь актуального ответа отопителя. Команда запуска не отправляется.")
                         Picker("Протокол", selection: $protocolVersion) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented)
                         Button("Начать привязку") { pairingTask = Task { await pair() } }.buttonStyle(ActionStyle())
                         Button("Проверить существующую привязку") { Task { await verifyRadio() } }
-                    default:
+                    case 4:
                         Text("Устройство добавлено").font(.title.bold())
                         TextField("Название", text: $name).textFieldStyle(.roundedBorder)
                         Button("Сохранить") { store.devices.append(SavedDevice(name: name, host: host)); dismiss() }.buttonStyle(ActionStyle())
+                    case 5:
+                        Image(systemName: "cpu").font(.system(size: 48)).foregroundStyle(.orange)
+                        Text("Модуль найден").font(.title.bold())
+                        Text(moduleName).font(.headline)
+                        Text(foundInHomeNetwork ? "ESP32 уже подключена к сети." : "ESP32 обнаружена. Продолжите настройку домашней сети.").foregroundStyle(.secondary)
+                        Button("Подключиться") { step = foundInHomeNetwork ? 3 : 1 }.buttonStyle(ActionStyle())
+                        if foundInHomeNetwork { Button("Настроить другую сеть") { step = 1 } }
+                    case 6:
+                        Image(systemName: "cpu").font(.system(size: 48)).foregroundStyle(.secondary)
+                        Text("Модуль не найден").font(.title.bold())
+                        Text("Проверьте питание ESP32, доступ к локальной сети и указанный адрес.").foregroundStyle(.secondary)
+                        Button("Повторить поиск") { Task { await checkModule() } }.buttonStyle(ActionStyle())
+                        Button("Изменить адрес или подключение") { step = 0; error = nil }
+                    default:
+                        Text("Не удалось подключиться к Wi‑Fi").font(.title.bold())
+                        Text("Проверьте имя сети и пароль. Выберите сеть 2,4 ГГц и повторите настройку.").foregroundStyle(.secondary)
+                        Button("Изменить параметры сети") { step = 1; error = nil }.buttonStyle(ActionStyle())
                     }
                     if working { ProgressView("Ожидание ответа…") }
                     if let error { Text(error).foregroundStyle(.orange) }
@@ -83,8 +102,12 @@ struct SetupView: View {
     }
     func checkModule() async {
         working = true; defer { working = false }
-        do { let info = try await store.api.info(host: host); moduleName = info.hostname ?? "DieselPilot"; error = nil; step = 1 }
-        catch { self.error = "Модуль не найден. Проверьте адрес и доступ к локальной сети." }
+        do {
+            let info = try await store.api.info(host: host)
+            moduleName = info.hostname ?? "DieselPilot"
+            foundInHomeNetwork = info.wifiMode == "STA"
+            error = nil; step = 5
+        } catch { self.error = nil; step = 6 }
     }
     func sendWiFi() async {
         working = true; defer { working = false; password = "" }

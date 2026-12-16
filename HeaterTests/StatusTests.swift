@@ -25,4 +25,12 @@ final class StatusTests: XCTestCase {
         let stale = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"OFF","version":"V2","radioValid":true,"radioAgeMs":30000,"errorName":"NORMAL"}"#.utf8))
         XCTAssertNil(stale.russianError)
     }
+    func testOnlyLocalAddressesAccepted() {
+        for value in ["192.168.4.1", "10.1.2.3", "172.31.0.4", "100.64.0.1", "heater.local"] {
+            XCTAssertTrue(DieselPilotAPI.allowedHost(value), value)
+        }
+        for value in ["8.8.8.8", "172.32.0.1", "example.com", "heater.local.evil.com", "010.1.2.3", "192.168.1.1:80", "user@heater.local"] {
+            XCTAssertFalse(DieselPilotAPI.allowedHost(value), value)
+        }
+    }
 }

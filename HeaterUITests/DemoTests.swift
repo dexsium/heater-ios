@@ -26,4 +26,22 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Тестовый отопитель"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["openDemo"].exists)
     }
+
+    func testCaptureDemoScreens() {
+        let app = XCUIApplication()
+        for page in 1...24 {
+            app.launchArguments = ["-ui-test-empty", "-ui-demo-page", String(page)]
+            app.launch()
+            let demo = app.buttons["openDemo"]
+            XCTAssertTrue(demo.waitForExistence(timeout: 10), "Не открывается экран \(page)")
+            guard demo.exists else { app.terminate(); continue }
+            demo.tap()
+            XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10))
+            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screenshot.name = String(format: "%02d-demo", page)
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            app.terminate()
+        }
+    }
 }

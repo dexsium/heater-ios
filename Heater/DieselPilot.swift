@@ -56,9 +56,25 @@ protocol HeaterAPI {
 
 struct DieselPilotAPI: HeaterAPI {
     enum Failure: Error { case invalidAddress, response }
+    static func allowedHost(_ host: String) -> Bool {
+        let value = host.lowercased()
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }) {
+            guard parts.allSatisfy({ ($0.count == 1 || $0.first != "0") && (Int($0) ?? 256) <= 255 }) else { return false }
+            let octets = parts.map { Int($0)! }
+            return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
+                (octets[0] == 192 && octets[1] == 168) || (octets[0] == 169 && octets[1] == 254) ||
+                (octets[0] == 100 && (64...127).contains(octets[1]))
+        }
+        guard parts.count >= 2, parts.last == "local", value.count <= 253 else { return false }
+        return parts.dropLast().allSatisfy { label in
+            !label.isEmpty && label.count <= 63 && label.first != "-" && label.last != "-" &&
+            label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+    }
     func request(host: String, path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 10) async throws -> Data {
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !host.isEmpty, !host.contains("/"), !host.contains("@"), !host.contains(":"), !host.contains("?") else { throw Failure.invalidAddress }
+        guard Self.allowedHost(host) else { throw Failure.invalidAddress }
         var components = URLComponents()
         components.scheme = "http"
         components.host = host

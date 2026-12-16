@@ -39,7 +39,7 @@ private enum DemoPage: Int, CaseIterable, Identifiable {
 
 struct DemoView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var page: DemoPage = .running
+    @State private var page: DemoPage
     @State private var showPages = false
     @State private var temperature = 35
     @State private var level = 3
@@ -52,6 +52,18 @@ struct DemoView: View {
     @State private var connectionNotice = false
     private let accent = Color(red: 1, green: 0.70, blue: 0.41)
     private let card = Color(white: 0.12)
+
+    init() {
+        var initial = DemoPage.running
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let position = arguments.firstIndex(of: "-ui-demo-page"), arguments.indices.contains(position + 1),
+           let number = Int(arguments[position + 1]), let selected = DemoPage(rawValue: number) {
+            initial = selected
+        }
+        #endif
+        _page = State(initialValue: initial)
+    }
 
     var body: some View {
         NavigationStack {

@@ -34,6 +34,13 @@ jobs:
       - name: Подготовка приложения для симулятора
         if: success()
         run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Heater.app Heater-simulator.app.zip
+      - name: Экспорт снимков из результатов тестирования
+        if: always()
+        run: |
+          if [ -d TestResults.xcresult ]; then
+            mkdir -p Screenshots
+            xcrun xcresulttool export attachments --path TestResults.xcresult --output-path Screenshots || true
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -41,4 +48,5 @@ jobs:
           path: |
             Heater-simulator.app.zip
             TestResults.xcresult
+            Screenshots
           if-no-files-found: warn
