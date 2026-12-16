@@ -19,6 +19,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ru.heater.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: '1'
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Отопитель
@@ -32,6 +33,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: ru
         CFBundleLocalizations: [ru]
+        CFBundleShortVersionString: '$(MARKETING_VERSION)'
+        CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSBonjourServices: ['_http._tcp']
