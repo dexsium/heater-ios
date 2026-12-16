@@ -2,7 +2,16 @@ import SwiftUI
 import Combine
 
 @main struct HeaterApp: App {
-    @StateObject private var store = HeaterStore()
+    @StateObject private var store: HeaterStore
+    init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-mock-api") {
+            _store = StateObject(wrappedValue: HeaterStore(api: FixtureHeaterAPI()))
+            return
+        }
+        #endif
+        _store = StateObject(wrappedValue: HeaterStore())
+    }
     var body: some Scene {
         WindowGroup { DeviceList().environmentObject(store).preferredColorScheme(.dark) }
     }
