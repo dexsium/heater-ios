@@ -80,6 +80,15 @@ struct SavedDevice: Codable, Identifiable {
     let api: any HeaterAPI
     init(api: any HeaterAPI = DieselPilotAPI()) {
         self.api = api
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-test-empty") {
+            UserDefaults.standard.removeObject(forKey: "devices")
+        }
+        if ProcessInfo.processInfo.arguments.contains("-ui-test-device") {
+            let fixture = [SavedDevice(name: "Тестовый отопитель", host: "192.0.2.1")]
+            if let data = try? JSONEncoder().encode(fixture) { UserDefaults.standard.set(data, forKey: "devices") }
+        }
+        #endif
         if let data = UserDefaults.standard.data(forKey: "devices"), let value = try? JSONDecoder().decode([SavedDevice].self, from: data) { devices = value }
     }
     private func save() { if let data = try? JSONEncoder().encode(devices) { UserDefaults.standard.set(data, forKey: "devices") } }

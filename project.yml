@@ -36,11 +36,21 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ru.heater.ios.tests
+  HeaterUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [HeaterUITests]
+    dependencies:
+      - target: Heater
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.heater.ios.uitests
 schemes:
   Heater:
     build:
       targets:
         Heater: all
         HeaterTests: [test]
+        HeaterUITests: [test]
     test:
-      targets: [HeaterTests]
+      targets: [HeaterTests, HeaterUITests]
