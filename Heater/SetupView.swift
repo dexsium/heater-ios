@@ -22,6 +22,7 @@ struct SetupView: View {
     @State private var working = false
     @State private var pairingTask: Task<Void, Never>?
     @State private var pairingModuleOnline = false
+    @State private var attemptedAutomaticPairing = false
     @State private var cloudAddress = "https://162.35.229.162:10443"
     @State private var cloudToken = ""
     @State private var cloudRegistration: CloudDeviceRegistration?
@@ -84,7 +85,7 @@ struct SetupView: View {
                         if error != nil { Button("Не удалось подключиться к Wi‑Fi") { step = 7; error = nil } }
                     case 3:
                         Text("Привязка отопителя").font(.title.bold())
-                        Text("Переведите отопитель в режим привязки штатным пультом или панелью. Дождитесь актуального ответа отопителя. Команда запуска не отправляется.")
+                        Text("Приложение ищет сигнал отопителя. Команда запуска не отправляется. Если сигнал не найден, проверьте радиосвязь и выберите нужный протокол.")
                         Picker("Протокол", selection: $protocolVersion) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented)
                         Button("Начать привязку") { step = 8; pairingTask = Task { await pair() } }.buttonStyle(ActionStyle())
                         Button("Проверить существующую привязку") { Task { await verifyRadio() } }
@@ -137,6 +138,16 @@ struct SetupView: View {
                     if step == 2 { Task { await matchDiscoveredModule() } }
                 }
                 .task(id: step) {
+                    if step == 3 && !attemptedAutomaticPairing {
+                        attemptedAutomaticPairing = true
+                        if let status = try? await store.readStatus(host: host), status.fresh {
+                            error = nil; step = 4
+                        } else {
+                            step = 8
+                            pairingTask = Task { await pair() }
+                        }
+                        return
+                    }
                     while step == 2 && !Task.isCancelled {
                         if !discovery.searching { discovery.start() }
                         try? await Task.sleep(nanoseconds: 12_000_000_000)
