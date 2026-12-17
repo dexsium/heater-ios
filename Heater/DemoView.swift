@@ -50,6 +50,7 @@ struct DemoView: View {
     @State private var startNotice = true
     @State private var errorNotice = true
     @State private var connectionNotice = false
+    @State private var demoPriming = false
     private let accent = Color(red: 1, green: 0.70, blue: 0.41)
     private let card = Color(white: 0.12)
 
@@ -139,7 +140,12 @@ struct DemoView: View {
                     tile("Вентилятор", page == .off ? "Остановлен" : "Работает", "fan", active: page != .off, spinning: page != .off)
                     tile("Свеча накала", page == .starting ? "Работает" : "Выключена", "bolt", active: page == .starting)
                 }
-                HStack { tile("Прокачка топлива", "Выключена", "drop"); tile("Продувка", page == .stopping ? "Охлаждение" : "Выключена", "wind", active: page == .stopping) }
+                HStack {
+                    Button { demoPriming.toggle() } label: {
+                        tile("Прокачка топлива", demoPriming ? "Демо · работает" : "Демо · выключена", "priming", active: demoPriming, spinning: demoPriming)
+                    }.buttonStyle(.plain).accessibilityLabel("Прокачка топлива").accessibilityValue(demoPriming ? "Демо · работает" : "Демо · выключена").accessibilityIdentifier("demoPriming").accessibilityHint("Переключить анимацию прокачки в демо")
+                    tile("Продувка", page == .stopping ? "Охлаждение" : "Выключена", "wind", active: page == .stopping)
+                }
                 action(page == .off ? "Запустить отопитель" : "Остановить отопитель", destructive: page != .off) {
                     page = page == .off ? .starting : .stopping
                 }
@@ -157,7 +163,13 @@ struct DemoView: View {
         Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
     }
     private func tile(_ title: String, _ detail: String, _ symbol: String, active: Bool = false, spinning: Bool = false) -> some View {
-        VStack(spacing: 8) { Group { if symbol == "fan" { FanIcon(spinning: spinning) } else { Image(systemName: symbol) } }.font(.title2).foregroundStyle(active ? accent : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }
+        VStack(spacing: 8) { Group {
+            if symbol == "fan" { FanIcon(spinning: spinning) }
+            else if symbol == "fuelpump" { ComponentIcon(kind: .pump) }
+            else if symbol == "priming" { ComponentIcon(kind: .pump, pulsing: spinning) }
+            else if symbol == "bolt" { ComponentIcon(kind: .glowPlug) }
+            else { Image(systemName: symbol) }
+        }.font(.title2).foregroundStyle(active ? accent : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }
             .frame(maxWidth: .infinity, minHeight: 80).background(card, in: RoundedRectangle(cornerRadius: 16))
     }
     private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {

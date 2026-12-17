@@ -44,4 +44,18 @@ final class DemoTests: XCTestCase {
             app.terminate()
         }
     }
+    func testDemoPrimingToggle() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty"]
+        app.launch()
+        app.buttons["openDemo"].tap()
+        let priming = app.buttons["demoPriming"]
+        XCTAssertTrue(priming.waitForExistence(timeout: 10))
+        XCTAssertEqual(priming.value as? String, "Демо · выключена")
+        priming.tap()
+        XCTAssertEqual(priming.value as? String, "Демо · работает")
+        priming.tap()
+        XCTAssertEqual(priming.value as? String, "Демо · выключена")
+    }
+
 }

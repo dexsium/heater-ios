@@ -2816,7 +2816,39 @@
           }
         }
       }
+    },
+    "Демо · работает": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Демо · работает"
+          }
+        }
+      }
+    },
+    "Демо · выключена": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Демо · выключена"
+          }
+        }
+      }
+    },
+    "Переключить анимацию прокачки в демо": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переключить анимацию прокачки в демо"
+          }
+        }
+      }
     }
   },
-  "version": "1.0"
-}
+  "v
