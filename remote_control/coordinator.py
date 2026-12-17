@@ -44,6 +44,19 @@ class Coordinator:
             if session and session.session_id == session_id:
                 del self._sessions[device_id]
 
+    def snapshot(self, device_id, now):
+        """Return only a fresh confirmed radio state, never cached stale data."""
+        with self._lock:
+            session = self._sessions.get(device_id)
+            if not session:
+                return {'online': False, 'state': None}
+            status = session.status
+            decision = decide_power(desired_on=True, status=status, now=now,
+                                    device_connected=True, command_in_flight=False)
+            if decision == Decision.REJECT:
+                return {'online': True, 'state': None}
+            return {'online': True, 'state': status.state}
+
     def observe(self, device_id, session_id, status):
         with self._lock:
             session = self._sessions.get(device_id)

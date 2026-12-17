@@ -55,3 +55,9 @@ class Bridge:
                 raise AccessDenied('device not owned by user')
             outcome, session = self.coordinator.request_power(device_id, command_id, desired_on, self.clock())
             return outcome, session
+
+    def snapshot(self, owner_id, device_id):
+        with self._lock:
+            if not self.enrollment.is_owner(device_id, owner_id):
+                raise AccessDenied('device not owned by user')
+            return self.coordinator.snapshot(device_id, self.clock())
