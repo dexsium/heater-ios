@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AddressChangeView: View {
     @EnvironmentObject private var store: HeaterStore
+    @StateObject private var discovery = ModuleDiscovery()
     @Environment(\.dismiss) private var dismiss
     let deviceID: UUID
     @State private var address = ""
@@ -13,6 +14,15 @@ struct AddressChangeView: View {
             Section("Новый адрес") {
                 TextField("IP или имя .local", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Проверить модуль") { Task { await check() } }.disabled(checking || address.isEmpty)
+                Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
+                    if discovery.searching { discovery.stop() } else { discovery.start() }
+                }.disabled(checking)
+                if let message = discovery.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                ForEach(discovery.candidates) { candidate in
+                    Button { address = candidate.host; discovery.stop(); Task { await check() } } label: {
+                        Label(candidate.name, systemImage: "wifi")
+                    }.disabled(checking)
+                }
                 if checking { ProgressView() }
                 if let message { Text(message).foregroundStyle(.orange) }
             }
@@ -28,6 +38,7 @@ struct AddressChangeView: View {
                 }
             }
         }.navigationTitle("Адрес модуля").onChange(of: address) { _, _ in checked = false }
+            .onDisappear { discovery.stop() }
     }
     private func check() async {
         checking = true; defer { checking = false }
