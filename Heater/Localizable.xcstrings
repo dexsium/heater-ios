@@ -419,13 +419,13 @@
         }
       }
     },
-    "Закрыть": {
+    "Закрыть демо": {
       "extractionState": "manual",
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Закрыть"
+            "value": "Закрыть демо"
           }
         }
       }
@@ -650,6 +650,17 @@
         }
       }
     },
+    "Модуль обнаружен": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модуль обнаружен"
+          }
+        }
+      }
+    },
     "Модуль ответил. Убедитесь, что это ваша плата: прошивка не предоставляет надёжный идентификатор.": {
       "extractionState": "manual",
       "localizations": {
@@ -789,6 +800,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настройки"
+          }
+        }
+      }
+    },
+    "Настройки переданы": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настройки переданы"
           }
         }
       }
@@ -1097,6 +1119,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ожидаем"
+          }
+        }
+      }
+    },
+    "Ожидаем обнаружение модуля": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидаем обнаружение модуля"
           }
         }
       }
@@ -1486,6 +1519,17 @@
         }
       }
     },
+    "Передача настроек не подтверждена": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Передача настроек не подтверждена"
+          }
+        }
+      }
+    },
     "Перезагрузить": {
       "extractionState": "manual",
       "localizations": {
@@ -1658,6 +1702,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Подключение модуля"
+          }
+        }
+      }
+    },
+    "Подключите iPhone к домашней сети": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключите iPhone к домашней сети"
           }
         }
       }

@@ -58,3 +58,12 @@
      String addrStr = server.arg("addr");
      String ver = server.arg("version");
      String customFreqStr = server.arg("customFreq");
+@@ -950,6 +965,8 @@
+     static unsigned long lastDisplayUpdate = 0;
+ 
+     yield();
++    // Expire before timer rollover can make an old state appear fresh again.
++    if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
+     server.handleClient();
+     // MQTT
+     if(mqttEnabled && !mqtt.connected()) {

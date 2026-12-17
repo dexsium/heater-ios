@@ -14,6 +14,7 @@ struct SetupView: View {
     @State private var moduleName = "DieselPilot"
     @State private var confirmModule = false
     @State private var foundInHomeNetwork = false
+    @State private var deliveryConfirmed = false
     @State private var error: String?
     @State private var working = false
     @State private var pairingTask: Task<Void, Never>?
@@ -44,6 +45,11 @@ struct SetupView: View {
                         Button("Модуль уже в домашней сети") { step = 3 }
                     case 2:
                         Text("Подключение модуля").font(.title.bold())
+                        Label(deliveryConfirmed ? "Настройки переданы" : "Передача настроек не подтверждена", systemImage: deliveryConfirmed ? "checkmark.circle" : "questionmark.circle")
+                            .foregroundStyle(deliveryConfirmed ? Color.green : Color.secondary)
+                        Label("Подключите iPhone к домашней сети", systemImage: "wifi")
+                        Label(confirmModule ? "Модуль обнаружен" : "Ожидаем обнаружение модуля", systemImage: confirmModule ? "checkmark.circle" : "magnifyingglass")
+                            .foregroundStyle(confirmModule ? Color.green : Color.secondary)
                         Text("Подключите iPhone к домашней сети. Узнайте адрес ESP32 в настройках роутера и введите его ниже. Если модулей несколько, подтвердите адрес нужной платы.")
                         TextField("Адрес модуля", text: $host).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
                         Button("Проверить подключение") { Task { await checkAfterWiFi() } }.buttonStyle(ActionStyle())
@@ -85,7 +91,12 @@ struct SetupView: View {
                     if let error { Text(error).foregroundStyle(.orange) }
                 }.padding().disabled(working)
             }.background(Color.black).navigationTitle("Добавить устройство").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { pairingTask?.cancel(); dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Отмена") { pairingTask?.cancel(); dismiss() } }
+                    if step != 0 && !working {
+                        ToolbarItem(placement: .topBarTrailing) { Button("Назад") { previousStep() } }
+                    }
+                }
                 .onChange(of: host) { _, _ in confirmModule = false }
         }
     }
@@ -113,8 +124,8 @@ struct SetupView: View {
         working = true; defer { working = false; password = "" }
         do {
             _ = try await store.api.request(host: host, path: "/api/wifi", query: [URLQueryItem(name: "deviceName", value: moduleName), URLQueryItem(name: "ssid", value: ssid), URLQueryItem(name: "pass", value: password)], timeout: 10)
-            error = nil; step = 2
-        } catch { self.error = "Не удалось подтвердить отправку. Модуль мог перезагрузиться; проверьте его в домашней сети."; step = 2 }
+            deliveryConfirmed = true; error = nil; step = 2
+        } catch { deliveryConfirmed = false; self.error = "Не удалось подтвердить отправку. Модуль мог перезагрузиться; проверьте его в домашней сети."; step = 2 }
     }
     func checkAfterWiFi() async {
         working = true; defer { working = false }
@@ -147,5 +158,16 @@ struct SetupView: View {
         working = true; defer { working = false }
         do { let status = try await store.readStatus(host: host); if status.fresh { error = nil; step = 4 } else { error = "Нет актуального ответа отопителя." } }
         catch { self.error = "Модуль недоступен." }
+    }
+    private func previousStep() {
+        error = nil
+        switch step {
+        case 5, 6: step = 0
+        case 1: step = 5
+        case 2, 7: step = 1
+        case 3: step = foundInHomeNetwork ? 5 : 2
+        case 4: step = 3
+        default: step = 0
+        }
     }
 }

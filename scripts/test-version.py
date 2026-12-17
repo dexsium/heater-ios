@@ -21,6 +21,11 @@ class VersionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.increment("MARKETING_VERSION: '1.0.0'\n", "patch")
 
+    def test_project_has_single_version_definition(self):
+        source = (module.ROOT / "project.yml").read_text(encoding="utf-8")
+        result = module.increment(source, "build")
+        self.assertIn("MARKETING_VERSION:", result)
+
 
 if __name__ == "__main__":
     unittest.main()
