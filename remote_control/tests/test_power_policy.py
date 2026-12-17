@@ -30,6 +30,12 @@ class PowerPolicyTests(unittest.TestCase):
                                       device_connected=True, command_in_flight=False),
                          Decision.REJECT)
 
+    def test_non_finite_timestamps_are_rejected(self):
+        for kwargs in ({'now': float('nan')}, {'now': float('inf')},
+                       {'age': float('nan')}, {'received': float('nan')}):
+            with self.subTest(kwargs=kwargs):
+                self.assertEqual(self.decide(**kwargs), Decision.REJECT)
+
 
 if __name__ == "__main__":
     unittest.main()

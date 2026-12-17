@@ -32,6 +32,16 @@ class CommandLedger:
                     ON commands(device_id) WHERE status = 'reserved';
             """)
 
+    def lookup(self, command_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute('SELECT device_id, desired_on, status FROM commands WHERE command_id = ?',
+                              (command_id,)).fetchone()
+
+    def unresolved(self, device_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute("SELECT 1 FROM commands WHERE device_id = ? AND status = 'reserved'",
+                              (device_id,)).fetchone() is not None
+
     def reserve_dispatch(self, command_id, device_id, desired_on):
         """Return True once only; False for the same request replayed.
 
