@@ -6,14 +6,19 @@ actor FixtureHeaterAPI: HeaterAPI {
     private var configured = ProcessInfo.processInfo.arguments.contains("-ui-mock-already-network")
     private let failSearch = ProcessInfo.processInfo.arguments.contains("-ui-mock-no-module")
     private let pairTimeout = ProcessInfo.processInfo.arguments.contains("-ui-mock-pair-timeout")
+    private let noModule = ProcessInfo.processInfo.arguments.contains("-ui-mock-offline")
     func info(host: String) async throws -> ModuleInfo {
         if failSearch { throw URLError(.notConnectedToInternet) }
         let mode = configured ? "STA" : "AP"
         return try JSONDecoder().decode(ModuleInfo.self, from: Data("{\"hostname\":\"ESP32\",\"wifiMode\":\"\(mode)\"}".utf8))
     }
     func status(host: String) async throws -> HeaterStatus {
-        let valid = pairTimeout ? "false" : "true"
-        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"OFF\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"AUTO\"}".utf8))
+        if noModule { throw URLError(.notConnectedToInternet) }
+        let arguments = ProcessInfo.processInfo.arguments
+        let valid = pairTimeout || arguments.contains("-ui-mock-stale") ? "false" : "true"
+        let state = arguments.contains("-ui-mock-running") ? "RUNNING" : arguments.contains("-ui-mock-cooling") ? "COOLING" : arguments.contains("-ui-mock-starting") ? "STARTUP" : "OFF"
+        let mode = arguments.contains("-ui-mock-power-mode") ? "MANUAL" : "AUTO"
+        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":126,\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"}".utf8))
     }
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data {
         if path == "/api/wifi" { configured = query.first(where: { $0.name == "pass" })?.value == "correct-password" }
