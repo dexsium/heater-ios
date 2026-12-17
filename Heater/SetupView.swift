@@ -33,6 +33,7 @@ struct SetupView: View {
                         Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
                             if discovery.searching { discovery.stop() } else { discovery.start() }
                         }
+                        if let message = discovery.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
                         ForEach(discovery.candidates) { candidate in
                             Button { host = candidate.host; discovery.stop(); Task { await checkModule() } } label: {
                                 Label(candidate.name, systemImage: "wifi").frame(maxWidth: .infinity, alignment: .leading)
@@ -66,6 +67,7 @@ struct SetupView: View {
                         Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
                             if discovery.searching { discovery.stop() } else { discovery.start() }
                         }
+                        if let message = discovery.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
                         ForEach(discovery.candidates) { candidate in
                             Button { host = candidate.host; discovery.stop(); Task { await checkAfterWiFi() } } label: {
                                 Label(candidate.name, systemImage: "wifi").frame(maxWidth: .infinity, alignment: .leading)

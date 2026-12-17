@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ReconfigureView: View {
     @EnvironmentObject private var store: HeaterStore
+    @StateObject private var discovery = ModuleDiscovery()
     @Environment(\.dismiss) private var dismiss
     let deviceID: UUID
     @State private var ssid = ""
@@ -37,6 +38,15 @@ struct ReconfigureView: View {
                     Text("Подключите iPhone к новой сети и укажите адрес платы из настроек роутера. Запрос мог оборваться во время перезагрузки.")
                     TextField("IP или имя .local", text: $newHost).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Проверить адрес") { Task { await check() } }.disabled(newHost.isEmpty || sending)
+                    Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
+                        if discovery.searching { discovery.stop() } else { discovery.start() }
+                    }.disabled(sending)
+                    if let message = discovery.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                    ForEach(discovery.candidates) { candidate in
+                        Button { newHost = candidate.host; discovery.stop(); Task { await check() } } label: {
+                            Label(candidate.name, systemImage: "wifi")
+                        }.disabled(sending)
+                    }
                 }
                 if matched {
                     Section {
@@ -56,6 +66,7 @@ struct ReconfigureView: View {
             if let issue { Text(issue).foregroundStyle(.orange) }
         }.navigationTitle("Сменить сеть")
             .onChange(of: newHost) { _, _ in matched = false }
+            .onDisappear { discovery.stop() }
     }
     private func send() async {
         guard let device else { return }
