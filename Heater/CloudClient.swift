@@ -1,9 +1,8 @@
 import Foundation
 import Security
 
-// Cloud transport is not yet wired into the product flow. Do not treat a
-// successful request as confirmation that a physical heater changed state.
-struct CloudDeviceRegistration: Decodable {
+// Transport success alone does not confirm a physical state change.
+struct CloudDeviceRegistration: Codable {
     let deviceID: String
     let deviceKey: String
     enum CodingKeys: String, CodingKey {
@@ -201,5 +200,35 @@ enum CloudTokenStore {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }
         return value
+    }
+
+    static func remove(account: String) throws {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "ru.heater.cloud.owner",
+                                    kSecAttrAccount as String: account]
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+    }
+}
+
+// Retain the one-time device key until setup is recorded locally. This permits
+// recovery after the app is interrupted between registration and provisioning.
+enum PendingCloudRegistrationStore {
+    private static func account(address: String, moduleID: String) -> String {
+        "pending:\(address):\(moduleID)"
+    }
+    static func save(_ value: CloudDeviceRegistration, address: String, moduleID: String) throws {
+        let data = try JSONEncoder().encode(value)
+        guard let text = String(data: data, encoding: .utf8) else { throw CloudClient.Failure.response }
+        try CloudTokenStore.save(text, account: account(address: address, moduleID: moduleID))
+    }
+    static func load(address: String, moduleID: String) throws -> CloudDeviceRegistration? {
+        guard let text = try CloudTokenStore.load(account: account(address: address, moduleID: moduleID)) else { return nil }
+        return try JSONDecoder().decode(CloudDeviceRegistration.self, from: Data(text.utf8))
+    }
+    static func remove(address: String, moduleID: String) throws {
+        try CloudTokenStore.remove(account: account(address: address, moduleID: moduleID))
     }
 }
