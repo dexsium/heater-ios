@@ -7,6 +7,7 @@
 #include <esp_websocket_client.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include "cloud_frame_assembler.h"
 
 enum class CloudAction : uint8_t { Power, Up, Down, ModeAuto, ModeManual, Reconcile };
 
@@ -51,4 +52,5 @@ private:
     esp_websocket_client_handle_t client_ = nullptr;
     std::atomic<uint32_t> generation_{0};
     std::atomic<bool> connected_{false};
+    CloudFrameAssembler frames_;
 };

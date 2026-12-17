@@ -47,23 +47,24 @@ bool CloudChannel::begin(const String& host, uint16_t port, const String& device
 void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eventData) {
     auto* self = static_cast<CloudChannel*>(arg);
     if (eventID == WEBSOCKET_EVENT_CONNECTED) {
+        self->frames_.reset();
         self->generation_.fetch_add(1);
         self->connected_.store(true);
         return;
     }
     if (eventID == WEBSOCKET_EVENT_DISCONNECTED || eventID == WEBSOCKET_EVENT_CLOSED || eventID == WEBSOCKET_EVENT_ERROR) {
+        self->frames_.reset();
         self->connected_.store(false);
         self->generation_.fetch_add(1);
         return;
     }
     if (eventID != WEBSOCKET_EVENT_DATA || !self->connected_.load()) return;
     auto* data = static_cast<esp_websocket_event_data_t*>(eventData);
-    if (data->op_code != 1 || data->payload_offset != 0 || data->data_len != data->payload_len ||
-        data->data_len <= 0 || data->data_len > 511) return;
-    char buffer[512];
-    memcpy(buffer, data->data_ptr, data->data_len);
-    buffer[data->data_len] = '\0';
-    cJSON* root = cJSON_ParseWithLength(buffer, data->data_len);
+    if (data->payload_offset < 0 || data->payload_len < 0 || data->data_len < 0 ||
+        !self->frames_.feed(data->op_code, static_cast<size_t>(data->payload_offset),
+                            static_cast<size_t>(data->payload_len), data->data_ptr,
+                            static_cast<size_t>(data->data_len))) return;
+    cJSON* root = cJSON_ParseWithLength(self->frames_.data(), self->frames_.size());
     if (!root || !cJSON_IsObject(root)) { cJSON_Delete(root); return; }
     cJSON* type = cJSON_GetObjectItemCaseSensitive(root, "type");
     cJSON* id = cJSON_GetObjectItemCaseSensitive(root, "id");
