@@ -161,6 +161,21 @@ static void cloudSavePairing() {
 }
 
 static void cloudProvisionRoutes() {
+    server.on("/api/cloud/info", HTTP_GET, []() {
+        Preferences settings;
+        String deviceID;
+        if (settings.begin("heater-cloudcfg", true)) {
+            String saved = settings.getString("config", "");
+            settings.end();
+            cJSON* root = cJSON_Parse(saved.c_str());
+            cJSON* id = root ? cJSON_GetObjectItemCaseSensitive(root, "device_id") : nullptr;
+            if (cJSON_IsString(id) && cloudSafeField(id->valuestring, 16, 128, false)) deviceID = id->valuestring;
+            cJSON_Delete(root);
+        }
+        server.sendHeader("Cache-Control", "no-store");
+        if (deviceID.isEmpty()) server.send(200, "application/json", "{}");
+        else server.send(200, "application/json", String("{\"device_id\":\"") + deviceID + "\"}");
+    });
     server.on("/api/cloud/start", HTTP_POST, cloudStartPairing);
     server.on("/api/cloud/setup", HTTP_POST, cloudSavePairing);
 }

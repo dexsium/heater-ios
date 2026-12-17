@@ -100,6 +100,20 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
                                           json={'command_id': 'abcdefgh01234567', 'desired_on': True})
         self.assertEqual(response.status, 404)
 
+    async def test_module_can_be_found_again_only_by_same_owner(self):
+        module_id = 'ABCDEF012345'
+        response = await self.client.post('/v1/devices', headers=self.headers, json={'module_id': module_id})
+        self.assertEqual(response.status, 200)
+        device = await response.json()
+        response = await self.client.get('/v1/modules/' + module_id, headers=self.headers)
+        self.assertEqual((await response.json())['device_id'], device['device_id'])
+        response = await self.client.post('/v1/devices', headers=self.headers, json={'module_id': module_id})
+        self.assertEqual(response.status, 409)
+        account = await self.client.post('/v1/accounts')
+        other = {'Authorization': 'Bearer ' + (await account.json())['owner_token']}
+        response = await self.client.get('/v1/modules/' + module_id, headers=other)
+        self.assertEqual(response.status, 404)
+
     async def test_repeated_frame_does_not_refresh_radio_age(self):
         import asyncio
         device = await self.register()

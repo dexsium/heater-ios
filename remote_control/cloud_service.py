@@ -8,6 +8,7 @@ command outcome reconciliation, full telemetry and hardware validation.
 import asyncio
 import math
 import secrets
+import sqlite3
 import time
 from collections import deque
 
@@ -38,6 +39,7 @@ class CloudService:
         app.add_routes([
             web.post('/v1/accounts', self.create_account),
             web.post('/v1/devices', self.create_device),
+            web.get('/v1/modules/{module_id}', self.find_module),
             web.get('/v1/devices/{device_id}/status', self.status),
             web.post('/v1/devices/{device_id}/power', self.power),
             web.post('/v1/devices/{device_id}/adjustment', self.adjustment),
@@ -81,12 +83,34 @@ class CloudService:
 
     async def create_device(self, request):
         owner_id = self.require_owner(request)
+        module_id = None
+        if request.can_read_body:
+            body = await self.json_object(request)
+            module_id = body.get('module_id')
+            if not isinstance(module_id, str) or len(module_id) != 12 or any(c not in '0123456789ABCDEF' for c in module_id):
+                raise web.HTTPBadRequest()
+            if self.enrollment.find_module(owner_id, module_id):
+                raise web.HTTPConflict()
         device_id = secrets.token_urlsafe(24)
-        key, claim = self.enrollment.provision(device_id, self.wall())
-        self.enrollment.claim(device_id, claim, owner_id, self.wall())
+        key, claim = self.enrollment.provision(device_id, self.wall(), module_id=module_id)
+        try:
+            self.enrollment.claim(device_id, claim, owner_id, self.wall())
+        except sqlite3.IntegrityError:
+            self.enrollment.discard_unclaimed(device_id)
+            raise web.HTTPConflict()
         # Returned only over TLS to the authenticated owner. No URL or logs.
         return web.json_response({'device_id': device_id, 'device_key': key},
                                  headers={'Cache-Control': 'no-store'})
+
+    async def find_module(self, request):
+        owner_id = self.require_owner(request)
+        module_id = request.match_info['module_id']
+        if len(module_id) != 12 or any(c not in '0123456789ABCDEF' for c in module_id):
+            raise web.HTTPBadRequest()
+        device_id = self.enrollment.find_module(owner_id, module_id)
+        if device_id is None:
+            raise web.HTTPNotFound()
+        return web.json_response({'device_id': device_id}, headers={'Cache-Control': 'no-store'})
 
     async def status(self, request):
         owner_id = self.require_owner(request)

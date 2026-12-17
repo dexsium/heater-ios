@@ -40,9 +40,13 @@ private struct CloudAccount: Decodable {
     let ownerToken: String
     enum CodingKeys: String, CodingKey { case ownerToken = "owner_token" }
 }
+private struct CloudDeviceLookup: Decodable {
+    let deviceID: String
+    enum CodingKeys: String, CodingKey { case deviceID = "device_id" }
+}
 
 final class CloudClient {
-    enum Failure: Error { case invalidURL, invalidDevice, invalidToken, response }
+    enum Failure: Error { case invalidURL, invalidDevice, invalidToken, notFound, response }
     private let baseURL: URL
     private let ownerToken: String
     private let session: URLSession
@@ -86,8 +90,16 @@ final class CloudClient {
         self.session = session
     }
 
-    func registerDevice() async throws -> CloudDeviceRegistration {
-        try await request(path: "/v1/devices", method: "POST", body: nil)
+    func registerDevice(moduleID: String) async throws -> CloudDeviceRegistration {
+        let body = try JSONSerialization.data(withJSONObject: ["module_id": try validModuleID(moduleID)])
+        return try await request(path: "/v1/devices", method: "POST", body: body)
+    }
+
+    func existingDeviceID(moduleID: String) async throws -> String? {
+        do {
+            let result: CloudDeviceLookup = try await request(path: "/v1/modules/\(try validModuleID(moduleID))", method: "GET", body: nil)
+            return result.deviceID
+        } catch Failure.notFound { return nil }
     }
 
     func status(deviceID: String) async throws -> CloudDeviceStatus {
@@ -123,6 +135,13 @@ final class CloudClient {
         return value
     }
 
+    private func validModuleID(_ value: String) throws -> String {
+        guard value.utf8.count == 12, value.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) else {
+            throw Failure.invalidDevice
+        }
+        return value
+    }
+
     private func request<T: Decodable>(path: String, method: String, body: Data?) async throws -> T {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { throw Failure.invalidURL }
         components.path = path
@@ -133,7 +152,9 @@ final class CloudClient {
         request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await session.data(for: request, delegate: CloudNoRedirect())
-        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode), data.count <= 16_384 else {
+        guard let response = response as? HTTPURLResponse else { throw Failure.response }
+        if response.statusCode == 404 { throw Failure.notFound }
+        guard (200..<300).contains(response.statusCode), data.count <= 16_384 else {
             throw Failure.response
         }
         return try JSONDecoder().decode(T.self, from: data)

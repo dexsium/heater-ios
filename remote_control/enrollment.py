@@ -32,8 +32,12 @@ class EnrollmentStore:
                     claim_expires REAL
                 );
             ''')
+            columns = {row[1] for row in db.execute('PRAGMA table_info(enrolled_devices)')}
+            if 'module_id' not in columns:
+                db.execute('ALTER TABLE enrolled_devices ADD COLUMN module_id TEXT')
+            db.execute('CREATE UNIQUE INDEX IF NOT EXISTS unique_owner_module ON enrolled_devices(owner_id, module_id) WHERE owner_id IS NOT NULL AND module_id IS NOT NULL')
 
-    def provision(self, device_id, now, lifetime_seconds=300):
+    def provision(self, device_id, now, lifetime_seconds=300, module_id=None):
         """Create new device credentials and one-time code, returned once.
 
         The code is high entropy, not suitable for manual entry. A future UI
@@ -44,8 +48,8 @@ class EnrollmentStore:
         key, claim = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         try:
             with closing(sqlite3.connect(self.path)) as db, db:
-                db.execute('INSERT INTO enrolled_devices VALUES (?, ?, NULL, ?, ?)',
-                           (device_id, _digest(key), _digest(claim), now + lifetime_seconds))
+                db.execute('INSERT INTO enrolled_devices (device_id, device_key_hash, owner_id, claim_hash, claim_expires, module_id) VALUES (?, ?, NULL, ?, ?, ?)',
+                           (device_id, _digest(key), _digest(claim), now + lifetime_seconds, module_id))
         except sqlite3.IntegrityError as exc:
             raise EnrollmentError('device already provisioned') from exc
         return key, claim
@@ -82,3 +86,13 @@ class EnrollmentStore:
         with closing(sqlite3.connect(self.path)) as db:
             row = db.execute('SELECT owner_id FROM enrolled_devices WHERE device_id = ?', (device_id,)).fetchone()
             return bool(row and row[0] is not None and row[0] == owner_id)
+
+    def find_module(self, owner_id, module_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute('SELECT device_id FROM enrolled_devices WHERE owner_id = ? AND module_id = ?',
+                             (owner_id, module_id)).fetchone()
+            return row[0] if row else None
+
+    def discard_unclaimed(self, device_id):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('DELETE FROM enrolled_devices WHERE device_id = ? AND owner_id IS NULL', (device_id,))

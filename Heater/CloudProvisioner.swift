@@ -9,16 +9,25 @@ enum CloudProvisioner {
         let sessionID: String
         enum CodingKeys: String, CodingKey { case publicKey = "public_key", sessionID = "session_id" }
     }
+    private struct ModuleCloudInfo: Decodable {
+        let deviceID: String?
+        enum CodingKeys: String, CodingKey { case deviceID = "device_id" }
+    }
 
     static func start(moduleHost: String) async throws -> PairSession {
-        let data = try await post(moduleHost: moduleHost, path: "/api/cloud/start", body: Data())
+        let data = try await request(moduleHost: moduleHost, path: "/api/cloud/start", method: "POST", body: Data())
         return try JSONDecoder().decode(PairSession.self, from: data)
     }
 
     static func configure(moduleHost: String, serverURL: URL, registration: CloudDeviceRegistration,
                           pairSession: PairSession) async throws {
         let body = try envelope(serverURL: serverURL, registration: registration, pairSession: pairSession)
-        _ = try await post(moduleHost: moduleHost, path: "/api/cloud/setup", body: body)
+        _ = try await request(moduleHost: moduleHost, path: "/api/cloud/setup", method: "POST", body: body)
+    }
+
+    static func configuredDeviceID(moduleHost: String) async throws -> String? {
+        let data = try await request(moduleHost: moduleHost, path: "/api/cloud/info", method: "GET", body: nil)
+        return try JSONDecoder().decode(ModuleCloudInfo.self, from: data).deviceID
     }
 
     static func envelope(serverURL: URL, registration: CloudDeviceRegistration, pairSession: PairSession) throws -> Data {
@@ -42,7 +51,7 @@ enum CloudProvisioner {
             "client_key": clientPrivate.publicKey.x963Representation.base64EncodedString(), "session_id": pairSession.sessionID])
     }
 
-    private static func post(moduleHost: String, path: String, body: Data) async throws -> Data {
+    private static func request(moduleHost: String, path: String, method: String, body: Data?) async throws -> Data {
         let host = moduleHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard DieselPilotAPI.allowedHost(host) else { throw Failure.invalidModule }
         var components = URLComponents()
@@ -51,9 +60,9 @@ enum CloudProvisioner {
         components.path = path
         guard let url = components.url else { throw Failure.invalidModule }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil

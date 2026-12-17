@@ -43,3 +43,14 @@ jobs:
           git -C "$RUNNER_TEMP/DieselPilot" apply "$GITHUB_WORKSPACE/firmware/cloud-runtime.patch"
           cp firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_runtime.h firmware/cloud_pairing_v2.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/cloud_adjustment_executor.h firmware/remote_power_guard.h firmware/isrg_root.h "$RUNNER_TEMP/DieselPilot/src/"
           python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev
+          python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev -t buildfs
+          mkdir -p "$RUNNER_TEMP/Heater-ESP32"
+          cp "$RUNNER_TEMP/DieselPilot/.pio/build/esp32dev/"{bootloader.bin,partitions.bin,firmware.bin,littlefs.bin} "$RUNNER_TEMP/Heater-ESP32/"
+          cp firmware/FLASHING.md "$RUNNER_TEMP/Heater-ESP32/"
+          cd "$RUNNER_TEMP/Heater-ESP32"
+          sha256sum bootloader.bin partitions.bin firmware.bin littlefs.bin > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Heater-ESP32-experimental
+          path: ${{ runner.temp }}/Heater-ESP32/
+          if-no-files-found: error

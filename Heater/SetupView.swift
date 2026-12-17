@@ -246,10 +246,18 @@ struct SetupView: View {
                 }
             }
             let client = try CloudClient(baseURL: url, ownerToken: cloudToken)
+            guard let moduleID = expectedModuleID else { throw CloudClient.Failure.invalidDevice }
+            if cloudRegistration == nil, let existing = try await client.existingDeviceID(moduleID: moduleID) {
+                guard try await CloudProvisioner.configuredDeviceID(moduleHost: host) == existing else {
+                    throw CloudProvisioner.Failure.response
+                }
+                saveCloudDevice(id: existing)
+                return
+            }
             let pairSession = try await CloudProvisioner.start(moduleHost: host)
             let registration: CloudDeviceRegistration
             if let existing = cloudRegistration { registration = existing }
-            else { registration = try await client.registerDevice(); cloudRegistration = registration }
+            else { registration = try await client.registerDevice(moduleID: moduleID); cloudRegistration = registration }
             try CloudTokenStore.save(cloudToken, account: cloudAddress)
             do {
                 try await CloudProvisioner.configure(moduleHost: host, serverURL: url,
@@ -268,7 +276,10 @@ struct SetupView: View {
     }
     func saveCloudDevice() {
         guard let registration = cloudRegistration else { return }
-        store.devices.append(SavedDevice(name: name, host: host, cloudDeviceID: registration.deviceID, cloudBaseURL: cloudAddress))
+        saveCloudDevice(id: registration.deviceID)
+    }
+    func saveCloudDevice(id: String) {
+        store.devices.append(SavedDevice(name: name, host: host, cloudDeviceID: id, cloudBaseURL: cloudAddress))
         cloudToken = ""; cloudRegistration = nil
         dismiss()
     }
