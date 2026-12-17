@@ -1,0 +1,29 @@
+--- a/src/DieselPilot_V1_3-FS.ino
++++ b/src/DieselPilot_V1_3-FS.ino
+@@ -28,6 +28,7 @@
+  */
+ 
+ #include <WiFi.h>
++#include <ESPmDNS.h>
+ #include <WebServer.h>
+ #include <Preferences.h>
+ #include <PubSubClient.h>
+@@ -929,6 +930,18 @@
+         displayLine3 = WiFi.softAPIP().toString();
+     }
+ 
++    // A module-specific hostname avoids collisions when multiple boards are present.
++    // Bonjour advertises discovery only; clients must still verify the API response.
++    if (!useAP) {
++        char mdnsName[32];
++        snprintf(mdnsName, sizeof(mdnsName), "dieselpilot-%08lx",
++                 (unsigned long)(ESP.getEfuseMac() & 0xffffffffUL));
++        if (MDNS.begin(mdnsName)) {
++            MDNS.addService("dieselpilot", "tcp", 80);
++            MDNS.addServiceTxt("dieselpilot", "tcp", "api", "1");
++        }
++    }
++
+     displayLine4 = heaterPaired ? (heaterVersion + " Paired!") : (heaterVersion + " Not paired");
+     updateDisplay();
+ 

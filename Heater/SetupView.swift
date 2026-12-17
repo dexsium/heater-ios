@@ -3,6 +3,7 @@ import NetworkExtension
 
 struct SetupView: View {
     @EnvironmentObject var store: HeaterStore
+    @StateObject private var discovery = ModuleDiscovery()
     @Environment(\.dismiss) var dismiss
     @State private var step = 0
     @State private var host = "192.168.4.1"
@@ -29,6 +30,15 @@ struct SetupView: View {
                         Button("Подключиться к Diesel-Pilot") { connectHotspot() }.buttonStyle(ActionStyle())
                         TextField("IP или имя .local", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                         Button("Проверить модуль") { Task { await checkModule() } }.buttonStyle(ActionStyle())
+                        Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
+                            if discovery.searching { discovery.stop() } else { discovery.start() }
+                        }
+                        ForEach(discovery.candidates) { candidate in
+                            Button { host = candidate.host; discovery.stop(); Task { await checkModule() } } label: {
+                                Label(candidate.name, systemImage: "wifi").frame(maxWidth: .infinity, alignment: .leading)
+                            }.accessibilityHint("Проверить найденный модуль")
+                        }
+                        Text("Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную.").font(.footnote).foregroundStyle(.secondary)
                     case 1:
                         Text("Домашняя сеть").font(.title.bold())
                         Text("Введите имя сети 2,4 ГГц. Пароль передаётся модулю по открытому HTTP только в доверенной сети.")
@@ -98,6 +108,7 @@ struct SetupView: View {
                     }
                 }
                 .onChange(of: host) { _, _ in confirmModule = false }
+                .onDisappear { discovery.stop() }
         }
     }
     func connectHotspot() {

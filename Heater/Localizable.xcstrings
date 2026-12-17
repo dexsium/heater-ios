@@ -2596,6 +2596,50 @@
           }
         }
       }
+    },
+    "Остановить поиск": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить поиск"
+          }
+        }
+      }
+    },
+    "Найти модули в сети": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Найти модули в сети"
+          }
+        }
+      }
+    },
+    "Проверить найденный модуль": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить найденный модуль"
+          }
+        }
+      }
+    },
+    "Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -6,8 +6,8 @@ settings:
   base:
     SWIFT_VERSION: '5.0'
     IPHONEOS_DEPLOYMENT_TARGET: '27.0'
-    MARKETING_VERSION: '0.2.0'
-    CURRENT_PROJECT_VERSION: '3'
+    MARKETING_VERSION: '0.3.0'
+    CURRENT_PROJECT_VERSION: '4'
 targets:
   Heater:
     type: application
@@ -34,7 +34,7 @@ targets:
         CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSBonjourServices: ['_http._tcp']
+        NSBonjourServices: ['_dieselpilot._tcp']
   HeaterTests:
     type: bundle.unit-test
     platform: iOS
