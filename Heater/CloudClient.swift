@@ -1,0 +1,124 @@
+import Foundation
+import Security
+
+// Cloud transport is not yet wired into the product flow. Do not treat a
+// successful request as confirmation that a physical heater changed state.
+struct CloudDeviceRegistration: Decodable {
+    let deviceID: String
+    let deviceKey: String
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case deviceKey = "device_key"
+    }
+}
+
+struct CloudDeviceStatus: Decodable {
+    let online: Bool
+    let state: String?
+}
+
+struct CloudPowerResponse: Decodable {
+    let result: String
+}
+
+final class CloudClient {
+    enum Failure: Error { case invalidURL, invalidDevice, invalidToken, response }
+    private let baseURL: URL
+    private let ownerToken: String
+    private let session: URLSession
+
+    init(baseURL: URL, ownerToken: String, session: URLSession = .shared) throws {
+        guard let components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https", components.host != nil,
+              components.user == nil, components.password == nil, components.query == nil,
+              components.fragment == nil, components.path.isEmpty || components.path == "/" else {
+            throw Failure.invalidURL
+        }
+        guard ownerToken.utf8.count >= 43, ownerToken.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw Failure.invalidToken
+        }
+        self.baseURL = baseURL
+        self.ownerToken = ownerToken
+        self.session = session
+    }
+
+    func registerDevice() async throws -> CloudDeviceRegistration {
+        try await request(path: "/v1/devices", method: "POST", body: nil)
+    }
+
+    func status(deviceID: String) async throws -> CloudDeviceStatus {
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
+    }
+
+    func requestPower(deviceID: String, commandID: UUID, desiredOn: Bool) async throws -> CloudPowerResponse {
+        let body = try JSONSerialization.data(withJSONObject: ["command_id": commandID.uuidString, "desired_on": desiredOn])
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/power", method: "POST", body: body)
+    }
+
+    private func validDeviceID(_ value: String) throws -> String {
+        guard !value.isEmpty, value.utf8.count <= 128,
+              value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {
+            throw Failure.invalidDevice
+        }
+        return value
+    }
+
+    private func request<T: Decodable>(path: String, method: String, body: Data?) async throws -> T {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { throw Failure.invalidURL }
+        components.path = path
+        guard let url = components.url else { throw Failure.invalidURL }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+        request.httpMethod = method
+        request.httpBody = body
+        request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
+        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await session.data(for: request, delegate: CloudNoRedirect())
+        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode), data.count <= 16_384 else {
+            throw Failure.response
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+private final class CloudNoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+enum CloudTokenStore {
+    static func save(_ token: String, account: String) throws {
+        let data = Data(token.utf8)
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "ru.heater.cloud.owner",
+                                    kSecAttrAccount as String: account]
+        let attributes: [String: Any] = [kSecValueData as String: data,
+                                         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            attributes.forEach { item[$0.key] = $0.value }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            guard added == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(added)) }
+        } else if status != errSecSuccess {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+    }
+
+    static func load(account: String) throws -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "ru.heater.cloud.owner",
+                                    kSecAttrAccount as String: account,
+                                    kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        return value
+    }
+}
