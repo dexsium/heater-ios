@@ -136,7 +136,7 @@ struct DemoView: View {
                 Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     tile("Насос", "Нет данных", "fuelpump")
-                    tile("Вентилятор", "Нет данных", "fan")
+                    tile("Вентилятор", page == .off ? "Остановлен" : "Работает", "fan", spinning: page != .off)
                     tile("Свеча накала", "Нет данных", "bolt")
                 }
                 HStack { tile("Прокачка топлива", "Нет данных", "drop"); tile("Продувка", page == .stopping ? "Охлаждение" : "Нет данных", "wind") }
@@ -156,8 +156,8 @@ struct DemoView: View {
     private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
     }
-    private func tile(_ title: String, _ detail: String, _ symbol: String) -> some View {
-        VStack(spacing: 8) { Image(systemName: symbol).font(.title2).foregroundStyle(accent); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }
+    private func tile(_ title: String, _ detail: String, _ symbol: String, spinning: Bool = false) -> some View {
+        VStack(spacing: 8) { Group { if symbol == "fan" { FanIcon(spinning: spinning) } else { Image(systemName: symbol) } }.font(.title2).foregroundStyle(accent); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }
             .frame(maxWidth: .infinity, minHeight: 80).background(card, in: RoundedRectangle(cornerRadius: 16))
     }
     private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {

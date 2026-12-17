@@ -164,7 +164,7 @@ struct Dashboard: View {
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                             tile("Насос", "Нет данных", "fuelpump")
-                            tile("Вентилятор", "Нет данных", "fan")
+                            tile("Вентилятор", "Нет данных", "fan", spinning: store.status?.fresh == true && store.status?.state == "RUNNING")
                             tile("Свеча накала", "Нет данных", "bolt")
                         }
                         HStack { tile("Прокачка топлива", "Нет данных", "drop"); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind") }
@@ -203,7 +203,7 @@ struct Dashboard: View {
                 .background(current == value ? amber : Color.clear, in: Capsule())
         }.disabled(!known || store.busy)
     }
-    func tile(_ title: String, _ detail: String, _ icon: String) -> some View {
-        VStack(spacing: 6) { Image(systemName: icon).font(.title2).foregroundStyle(amber); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
+    func tile(_ title: String, _ detail: String, _ icon: String, spinning: Bool = false) -> some View {
+        VStack(spacing: 6) { Group { if icon == "fan" { FanIcon(spinning: spinning) } else { Image(systemName: icon) } }.font(.title2).foregroundStyle(amber); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
     }
 }
