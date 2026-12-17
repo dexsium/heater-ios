@@ -166,7 +166,7 @@ struct DemoView: View {
     }
     private func change(_ by: Int) { if page == .power { level = min(6, max(1, level + by)) } else { temperature = min(35, max(5, temperature + by)) } }
     private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
+        Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
     }
     private func tile(_ title: String, _ detail: String, _ symbol: String, active: Bool = false, spinning: Bool = false, horizontal: Bool = false) -> some View {
         IndicatorTile(title: title, detail: detail, symbol: symbol, accent: accent, background: card, active: active, spinning: spinning, horizontal: horizontal)

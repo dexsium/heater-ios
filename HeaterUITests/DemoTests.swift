@@ -1,6 +1,26 @@
 import XCTest
 
 final class DemoTests: XCTestCase {
+    func testDemoOpensWhenTappingEitherSideOfButton() {
+        let app = XCUIApplication()
+        for side in [0, 1] {
+            app.launchArguments = ["-ui-test-empty"]
+            app.launch()
+            let demo = app.buttons["openDemo"]
+            let add = app.buttons["Добавить устройство"]
+            XCTAssertTrue(demo.waitForExistence(timeout: 10))
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+            guard demo.exists, add.exists else { app.terminate(); continue }
+            let buttonArea = add.frame
+            let x = side == 0 ? buttonArea.minX + 16 : buttonArea.maxX - 16
+            let point = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                .withOffset(CGVector(dx: x, dy: demo.frame.midY))
+            point.tap()
+            XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10), "Не сработало нажатие у края кнопки")
+            app.terminate()
+        }
+    }
+
     func testDemoStartsAtDashboardAndOpensOtherScreens() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-empty"]

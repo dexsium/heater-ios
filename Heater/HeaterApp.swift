@@ -46,11 +46,15 @@ struct DeviceList: View {
                     VStack(spacing: 10) {
                         Button("Добавить устройство") { adding = true }.buttonStyle(ActionStyle())
                         if store.devices.isEmpty {
-                            Button("Демо") { showingDemo = true }
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .foregroundStyle(amber)
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(amber))
-                                .accessibilityIdentifier("openDemo")
+                            Button { showingDemo = true } label: {
+                                Text("Демо")
+                                    .frame(maxWidth: .infinity, minHeight: 50)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(amber)
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(amber).allowsHitTesting(false))
+                            .accessibilityIdentifier("openDemo")
                         }
                     }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
                 }
@@ -124,12 +128,12 @@ private struct DeviceRow: View {
 
 struct ActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).foregroundStyle(.black).background(amber.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
+        configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).contentShape(Rectangle()).foregroundStyle(.black).background(amber.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
     }
 }
 struct StopStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).foregroundStyle(.white).background(Color(red: 0.53, green: 0.20, blue: 0.17).opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
+        configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).contentShape(Rectangle()).foregroundStyle(.white).background(Color(red: 0.53, green: 0.20, blue: 0.17).opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -216,6 +220,7 @@ struct Dashboard: View {
             if known && current != value { Task { await store.command("mode", device: device, desiredMode: value) } }
         } label: {
             Text(label).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
                 .foregroundStyle(current == value ? Color.black : Color.white)
                 .background(current == value ? amber : Color.clear, in: Capsule())
         }.disabled(!known || store.busy)
