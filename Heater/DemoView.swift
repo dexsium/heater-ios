@@ -68,23 +68,29 @@ struct DemoView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 10) {
                     Text("ДЕМО · данные и действия условные")
                         .font(.caption.bold()).foregroundStyle(accent)
-                        .frame(maxWidth: .infinity).padding(10)
+                        .frame(maxWidth: .infinity).padding(5)
                         .background(card, in: RoundedRectangle(cornerRadius: 12))
                         .accessibilityIdentifier("demoBanner")
                     if page.dashboard { dashboard } else { pageContent }
                 }.padding()
             }
             .background(Color.black)
+            .safeAreaInset(edge: .bottom) {
+                if let title = dockedTitle {
+                    action(title) { advanceDocked() }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
+                }
+            }
             .navigationTitle(page.dashboard ? name : page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(page == .running ? "Закрыть" : "Назад") {
+                    Button {
                         if page == .running { dismiss() } else { page = previous(page) }
-                    }
+                    } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel(page == .running ? "Закрыть демо" : "Назад")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if page.dashboard { Button { page = .settings } label: { Image(systemName: "gearshape") }.accessibilityLabel("Настройки") }
@@ -99,15 +105,15 @@ struct DemoView: View {
                         .toolbar { Button("Готово") { showPages = false } }
                 }.preferredColorScheme(.dark)
             }
-        }.preferredColorScheme(.dark)
+        }.preferredColorScheme(.dark).tint(accent)
     }
 
     private var dashboard: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 10) {
             VStack(spacing: 8) {
                 HStack { Circle().fill(page == .noResponse || page == .off ? Color.gray : Color.green).frame(width: 11, height: 11); Text(dashboardStatus).font(.title2.bold()) }
                 Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
-                Text(page == .noResponse ? "—°" : "9°").font(.system(size: 90, weight: .bold)).foregroundStyle(accent)
+                Text(page == .noResponse ? "—°" : "9°").font(.system(size: 76, weight: .bold)).foregroundStyle(accent)
                 Text("В помещении").foregroundStyle(.secondary)
                 if page != .noResponse {
                     HStack {
@@ -118,7 +124,7 @@ struct DemoView: View {
                         Button("+") { change(1) }.font(.title).frame(width: 44, height: 44)
                     }.padding(12).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                 }
-            }.padding().background(card, in: RoundedRectangle(cornerRadius: 20))
+            }.padding(12).background(card, in: RoundedRectangle(cornerRadius: 20))
             if page == .noResponse {
                 action("Проверить связь") { page = .running }
                 Text("Управление недоступно · Нет данных об ошибках").foregroundStyle(.secondary)
@@ -152,7 +158,7 @@ struct DemoView: View {
     }
     private func tile(_ title: String, _ detail: String, _ symbol: String) -> some View {
         VStack(spacing: 8) { Image(systemName: symbol).font(.title2).foregroundStyle(accent); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }
-            .frame(maxWidth: .infinity, minHeight: 110).background(card, in: RoundedRectangle(cornerRadius: 16))
+            .frame(maxWidth: .infinity, minHeight: 80).background(card, in: RoundedRectangle(cornerRadius: 16))
     }
     private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {
         Button(action: perform) { Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(destructive ? .white : .black).background(destructive ? Color(red: 0.54, green: 0.22, blue: 0.18) : accent, in: RoundedRectangle(cornerRadius: 14)) }
@@ -167,21 +173,19 @@ struct DemoView: View {
         switch page {
         case .welcome:
             hero("heater.vertical", "Добавьте отопитель", "")
-            action("Добавить устройство") { page = .search }
         case .search:
             hero("magnifyingglass", "Ищем модуль рядом", "Подайте питание на ESP32")
             action("Модуль найден") { page = .found }
             Button("Показать отсутствие результата") { page = .notFound }
         case .found:
             row("Модуль отопителя", "ESP32 обнаружен", symbol: "cpu")
-            action("Подключиться") { page = .wifi }
         case .wifi, .wifiError:
             VStack(alignment: .leading, spacing: 12) {
                 Text("Сеть Wi‑Fi"); TextField("Название сети", text: $ssid).textFieldStyle(.roundedBorder)
                 Text("Пароль сети"); SecureField("Пароль", text: $password).textFieldStyle(.roundedBorder)
             }.padding().background(card, in: RoundedRectangle(cornerRadius: 16))
             if page == .wifiError { Text("Не удалось подключиться к Wi‑Fi").foregroundStyle(.red) }
-            action(page == .wifiError ? "Попробовать снова" : "Подключить к Wi‑Fi") { page = .connecting }
+            if page == .wifiError { action("Попробовать снова") { page = .connecting } }
             if page == .wifi { Button("Показать ошибку подключения") { page = .wifiError } }
         case .connecting:
             hero("wifi", "Подключаем ESP32…", "Демонстрация этапов подключения")
@@ -202,10 +206,8 @@ struct DemoView: View {
         case .added:
             hero("checkmark.circle", "Отопитель отвечает", "")
             TextField("Имя устройства", text: $name).textFieldStyle(.roundedBorder)
-            action("Готово") { page = .devices }
         case .devices:
             nextRow(name, "heater.vertical", .running)
-            action("Добавить устройство") { page = .search }
         case .settings:
             hero("heater.vertical", name, "Связь с ESP32 · Есть\nОтопитель · Отвечает")
             nextRow("Устройство", "cpu", .device)
@@ -253,10 +255,29 @@ struct DemoView: View {
     }
     private func hero(_ symbol: String, _ title: String, _ detail: String) -> some View {
         VStack(spacing: 18) {
-            Image(systemName: symbol).font(.system(size: 52)).foregroundStyle(accent)
+            if symbol == "heater.vertical" { HeaterGlyph().frame(width: 80, height: 80) }
+            else { Image(systemName: symbol).font(.system(size: 52)).foregroundStyle(accent) }
             Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             if !detail.isEmpty { Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center) }
         }.frame(maxWidth: .infinity, minHeight: 210).padding().background(card, in: RoundedRectangle(cornerRadius: 20))
+    }
+    private var dockedTitle: String? {
+        switch page {
+        case .welcome, .devices: return "Добавить устройство"
+        case .found: return "Подключиться"
+        case .wifi: return "Подключить к Wi‑Fi"
+        case .added: return "Готово"
+        default: return nil
+        }
+    }
+    private func advanceDocked() {
+        switch page {
+        case .welcome, .devices: page = .search
+        case .found: page = .wifi
+        case .wifi: page = .connecting
+        case .added: page = .devices
+        default: break
+        }
     }
     private func previous(_ page: DemoPage) -> DemoPage {
         switch page {

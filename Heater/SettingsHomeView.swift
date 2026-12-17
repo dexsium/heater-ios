@@ -10,7 +10,7 @@ struct SettingsHomeView: View {
             if let device {
                 Section {
                     VStack(spacing: 10) {
-                        Image(systemName: "heater.vertical").font(.largeTitle).foregroundStyle(.orange)
+                        HeaterGlyph().frame(width: 75, height: 75)
                         Text(device.name).font(.headline)
                         Label(store.moduleOnline ? "Связь с ESP32 · Есть" : "Связь с ESP32 · Нет", systemImage: "circle.fill").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
                         Label(store.status?.fresh == true ? "Отопитель · Отвечает" : "Отопитель · Нет ответа", systemImage: "circle.fill").foregroundStyle(store.status?.fresh == true ? Color.green : Color.secondary)

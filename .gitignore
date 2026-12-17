@@ -11,4 +11,6 @@ DerivedData/
 *.ipa
 _upstream/
 reference/
+inspection/
+simulator-results.zip
 Heater.xcodeproj/

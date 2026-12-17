@@ -13,7 +13,7 @@ import Combine
         _store = StateObject(wrappedValue: HeaterStore())
     }
     var body: some Scene {
-        WindowGroup { DeviceList().environmentObject(store).preferredColorScheme(.dark) }
+        WindowGroup { DeviceList().environmentObject(store).preferredColorScheme(.dark).tint(amber) }
     }
 }
 
@@ -31,7 +31,7 @@ struct DeviceList: View {
             ScrollView {
                 VStack(spacing: 16) {
                     if store.devices.isEmpty {
-                        Image(systemName: "heater.vertical").font(.system(size: 62)).foregroundStyle(amber).padding(.top, 70)
+                        HeaterGlyph().frame(width: 92, height: 92).padding(.top, 70)
                         Text("Добавьте отопитель").font(.title2.bold())
                         Text("Подключите модуль ESP32, чтобы управлять отопителем.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
@@ -40,21 +40,46 @@ struct DeviceList: View {
                             DeviceRow(device: device, enabled: visible && scenePhase == .active)
                         }.buttonStyle(.plain)
                     }
-                    Button("Добавить устройство") { adding = true }.buttonStyle(ActionStyle())
-                    if store.devices.isEmpty {
-                        Button("Демо") { showingDemo = true }
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .foregroundStyle(amber)
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(amber))
-                            .accessibilityIdentifier("openDemo")
-                    }
                 }.padding()
             }.background(Color.black).navigationTitle("Мои устройства")
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 10) {
+                        Button("Добавить устройство") { adding = true }.buttonStyle(ActionStyle())
+                        if store.devices.isEmpty {
+                            Button("Демо") { showingDemo = true }
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .foregroundStyle(amber)
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(amber))
+                                .accessibilityIdentifier("openDemo")
+                        }
+                    }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
+                }
                 .onAppear { visible = true }
                 .onDisappear { visible = false }
                 .sheet(isPresented: $adding) { SetupView() }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
         }
+    }
+}
+
+struct HeaterGlyph: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let size = min(geometry.size.width, geometry.size.height)
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.1)
+                    .stroke(amber, style: StrokeStyle(lineWidth: size * 0.045, lineCap: .round))
+                    .frame(width: size * 0.78, height: size * 0.34).offset(y: size * 0.18)
+                Path { path in
+                    path.move(to: CGPoint(x: size * 0.19, y: size * 0.68))
+                    path.addLine(to: CGPoint(x: size * 0.81, y: size * 0.68))
+                    for x in [CGFloat(0.35), 0.5, 0.65] {
+                        path.move(to: CGPoint(x: size * x, y: size * 0.43))
+                        path.addCurve(to: CGPoint(x: size * x, y: size * 0.08), control1: CGPoint(x: size * (x - 0.10), y: size * 0.32), control2: CGPoint(x: size * (x + 0.10), y: size * 0.2))
+                    }
+                }.stroke(amber, style: StrokeStyle(lineWidth: size * 0.04, lineCap: .round))
+            }.frame(width: size, height: size)
+        }.accessibilityHidden(true)
     }
 }
 
@@ -118,11 +143,11 @@ struct Dashboard: View {
         Group {
             if let device {
                 ScrollView {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 10) {
                         VStack(spacing: 8) {
                             Text(title).font(.title2.bold())
                             Text(store.moduleOnline ? "Модуль в сети" : "Модуль недоступен").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
-                            Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 90, weight: .bold)).foregroundStyle(amber)
+                            Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
                             HStack {
                                 Text(store.status?.mode == "MANUAL" ? "Уровень мощности" : "Заданная температура")
@@ -131,7 +156,7 @@ struct Dashboard: View {
                                 Text(store.status?.completeTelemetry == true && store.status?.mode == "AUTO" ? store.status?.setpoint.map { "\(Int($0)) °C" } ?? "—" : "—").font(.title2.bold()).foregroundStyle(amber)
                                 Button("+") { Task { await store.command("up", device: device) } }.font(.title).frame(width: 44, height: 44).disabled(!canAdjust)
                             }.padding().background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                        }.padding().background(panel, in: RoundedRectangle(cornerRadius: 20))
+                        }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 20))
                         HStack(spacing: 0) {
                             modeButton("По температуре", value: "AUTO", device: device)
                             modeButton("По мощности", value: "MANUAL", device: device)
@@ -179,6 +204,6 @@ struct Dashboard: View {
         }.disabled(!known || store.busy)
     }
     func tile(_ title: String, _ detail: String, _ icon: String) -> some View {
-        VStack(spacing: 8) { Image(systemName: icon).font(.title).foregroundStyle(amber); Text(title).font(.headline); Text(detail).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 110).background(panel, in: RoundedRectangle(cornerRadius: 16))
+        VStack(spacing: 6) { Image(systemName: icon).font(.title2).foregroundStyle(amber); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
     }
 }
