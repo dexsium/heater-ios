@@ -167,7 +167,7 @@ struct Dashboard: View {
                             tile("Вентилятор", "Нет данных", "fan", spinning: store.status?.fresh == true && store.status?.state == "RUNNING")
                             tile("Свеча накала", "Нет данных", "bolt")
                         }
-                        HStack { tile("Прокачка топлива", "Нет данных", "drop"); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind") }
+                        HStack { tile("Прокачка топлива", "Нет данных", "drop"); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING") }
                         if store.status?.state == "OFF" {
                             Button("Запустить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
                         } else {
@@ -203,7 +203,7 @@ struct Dashboard: View {
                 .background(current == value ? amber : Color.clear, in: Capsule())
         }.disabled(!known || store.busy)
     }
-    func tile(_ title: String, _ detail: String, _ icon: String, spinning: Bool = false) -> some View {
-        VStack(spacing: 6) { Group { if icon == "fan" { FanIcon(spinning: spinning) } else { Image(systemName: icon) } }.font(.title2).foregroundStyle(amber); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
+    func tile(_ title: String, _ detail: String, _ icon: String, active: Bool = false, spinning: Bool = false) -> some View {
+        VStack(spacing: 6) { Group { if icon == "fan" { FanIcon(spinning: spinning) } else { Image(systemName: icon) } }.font(.title2).foregroundStyle(active ? amber : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
     }
 }
