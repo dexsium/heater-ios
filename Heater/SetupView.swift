@@ -126,7 +126,7 @@ struct SetupView: View {
                     }
                 }
                 .onChange(of: host) { _, _ in confirmModule = false }
-                .onDisappear { discovery.stop() }
+                .onDisappear { discovery.stop(); pairingTask?.cancel() }
         }
     }
     func connectHotspot() {
