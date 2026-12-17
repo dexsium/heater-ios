@@ -142,19 +142,22 @@ struct Dashboard: View {
     var body: some View {
         Group {
             if let device {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        VStack(spacing: 8) {
-                            Text(title).font(.title2.bold())
+                AdaptiveVerticalScroll {
+                    VStack(spacing: 8) {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 8) {
+                                Circle().fill(store.status?.fresh == true ? Color.green : Color.gray).frame(width: 11, height: 11)
+                                Text(title).font(.title2.bold())
+                            }
                             Text(store.moduleOnline ? "Модуль в сети" : "Модуль недоступен").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
                             Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
                             HStack {
                                 Text(store.status?.mode == "MANUAL" ? "Уровень мощности" : "Заданная температура")
                                 Spacer()
-                                Button("−") { Task { await store.command("down", device: device) } }.font(.title).frame(width: 44, height: 44).disabled(!canAdjust)
+                                Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust)
                                 Text(store.status?.completeTelemetry == true && store.status?.mode == "AUTO" ? store.status?.setpoint.map { "\(Int($0)) °C" } ?? "—" : "—").font(.title2.bold()).foregroundStyle(amber)
-                                Button("+") { Task { await store.command("up", device: device) } }.font(.title).frame(width: 44, height: 44).disabled(!canAdjust)
+                                Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust)
                             }.padding().background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                         }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 20))
                         HStack(spacing: 0) {
@@ -167,14 +170,14 @@ struct Dashboard: View {
                             tile("Вентилятор", "Нет данных", "fan", spinning: store.status?.fresh == true && store.status?.state == "RUNNING")
                             tile("Свеча накала", "Нет данных", "bolt")
                         }
-                        HStack { tile("Прокачка топлива", "Нет данных", "priming"); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING") }
+                        HStack { tile("Прокачка топлива", "Нет данных", "priming", horizontal: true); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING", horizontal: true) }
                         if store.status?.state == "OFF" {
                             Button("Запустить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
                         } else {
                             Button("Остановить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
                         }
                         HStack { Text(store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении"); Spacer(); Text(store.status?.russianError ?? "Нет данных об ошибках") }.font(.footnote)
-                    }.padding()
+                    }.padding(.horizontal, 12).padding(.vertical, 6)
                 }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline).toolbar { NavigationLink { SettingsHomeView(deviceID: deviceID) } label: { Image(systemName: "gearshape") } }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
                 .task(id: scenePhase) {
@@ -203,15 +206,7 @@ struct Dashboard: View {
                 .background(current == value ? amber : Color.clear, in: Capsule())
         }.disabled(!known || store.busy)
     }
-    func tile(_ title: String, _ detail: String, _ icon: String, active: Bool = false, spinning: Bool = false) -> some View {
-        let symbolName = icon
-        return VStack(spacing: 6) { Group {
-            if symbolName == "fan" { ComponentIcon(kind: .fan, active: spinning) }
-            else if symbolName == "fuelpump" { ComponentIcon(kind: .pump, active: active) }
-            else if symbolName == "priming" { ComponentIcon(kind: .priming, active: active) }
-            else if symbolName == "bolt" { ComponentIcon(kind: .glowPlug, active: active) }
-            else if symbolName == "wind" { ComponentIcon(kind: .purge, active: active) }
-            else { Image(systemName: symbolName) }
-        }.font(.title2).foregroundStyle(active ? amber : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(active ? amber : Color.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
+    func tile(_ title: String, _ detail: String, _ icon: String, active: Bool = false, spinning: Bool = false, horizontal: Bool = false) -> some View {
+        IndicatorTile(title: title, detail: detail, symbol: icon, accent: amber, background: panel, active: active, spinning: spinning, horizontal: horizontal)
     }
 }

@@ -68,7 +68,7 @@ struct DemoView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            AdaptiveVerticalScroll {
                 VStack(spacing: 10) {
                     Text("ДЕМО · данные и действия условные")
                         .font(.caption.bold()).foregroundStyle(accent)
@@ -76,7 +76,7 @@ struct DemoView: View {
                         .background(card, in: RoundedRectangle(cornerRadius: 12))
                         .accessibilityIdentifier("demoBanner")
                     if page.dashboard { dashboard } else { pageContent }
-                }.padding()
+                }.padding(.horizontal, 12).padding(.vertical, 6)
             }
             .background(Color.black)
             .safeAreaInset(edge: .bottom) {
@@ -110,8 +110,8 @@ struct DemoView: View {
     }
 
     private var dashboard: some View {
-        VStack(spacing: 10) {
-            VStack(spacing: 8) {
+        VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 HStack { Circle().fill(page == .noResponse || page == .off ? Color.gray : Color.green).frame(width: 11, height: 11); Text(dashboardStatus).font(.title2.bold()) }
                 Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
                 Text(page == .noResponse ? "—°" : "9°").font(.system(size: 76, weight: .bold)).foregroundStyle(accent)
@@ -120,9 +120,9 @@ struct DemoView: View {
                     HStack {
                         Text(page == .power ? "Уровень мощности" : "Заданная температура")
                         Spacer()
-                        Button("−") { change(-1) }.font(.title).frame(width: 44, height: 44)
+                        Button("−") { change(-1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить")
                         Text(page == .power ? "\(level) из 6" : "\(temperature) °C").font(.title2.bold()).foregroundStyle(accent)
-                        Button("+") { change(1) }.font(.title).frame(width: 44, height: 44)
+                        Button("+") { change(1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить")
                     }.padding(12).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                 }
             }.padding(12).background(card, in: RoundedRectangle(cornerRadius: 20))
@@ -136,15 +136,15 @@ struct DemoView: View {
                 }.padding(4).background(card, in: Capsule())
                 Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    tile("Насос", page == .running || page == .power ? "Работает" : "Остановлен", "fuelpump", active: page == .running || page == .power)
+                    tile("Насос", page == .running || page == .power ? "Подача топлива" : "Остановлен", "fuelpump", active: page == .running || page == .power)
                     tile("Вентилятор", page == .off ? "Остановлен" : "Работает", "fan", active: page != .off, spinning: page != .off)
                     tile("Свеча накала", page == .starting ? "Работает" : "Выключена", "bolt", active: page == .starting)
                 }
                 HStack {
                     Button { demoPriming.toggle() } label: {
-                        tile("Прокачка топлива", demoPriming ? "Демо · работает" : "Демо · выключена", "priming", active: demoPriming, spinning: demoPriming)
-                    }.buttonStyle(.plain).accessibilityLabel("Прокачка топлива").accessibilityValue(demoPriming ? "Демо · работает" : "Демо · выключена").accessibilityIdentifier("demoPriming").accessibilityHint("Переключить анимацию прокачки в демо")
-                    tile("Продувка", page == .stopping ? "Охлаждение" : "Выключена", "wind", active: page == .stopping)
+                        tile("Прокачка топлива", demoPriming ? "Демо · работает" : "Демо · выключена", "priming", active: demoPriming, spinning: demoPriming, horizontal: true)
+                    }.buttonStyle(.plain).frame(maxWidth: .infinity).accessibilityLabel("Прокачка топлива").accessibilityValue(demoPriming ? "Демо · работает" : "Демо · выключена").accessibilityIdentifier("demoPriming").accessibilityHint("Переключить анимацию прокачки в демо")
+                    tile("Продувка", page == .stopping ? "Охлаждение" : "Выключена", "wind", active: page == .stopping, horizontal: true)
                 }
                 action(page == .off ? "Запустить отопитель" : "Остановить отопитель", destructive: page != .off) {
                     page = page == .off ? .starting : .stopping
@@ -162,17 +162,8 @@ struct DemoView: View {
     private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
     }
-    private func tile(_ title: String, _ detail: String, _ symbol: String, active: Bool = false, spinning: Bool = false) -> some View {
-        let symbolName = symbol
-        return VStack(spacing: 8) { Group {
-            if symbolName == "fan" { ComponentIcon(kind: .fan, active: spinning) }
-            else if symbolName == "fuelpump" { ComponentIcon(kind: .pump, active: active) }
-            else if symbolName == "priming" { ComponentIcon(kind: .priming, active: active) }
-            else if symbolName == "bolt" { ComponentIcon(kind: .glowPlug, active: active) }
-            else if symbolName == "wind" { ComponentIcon(kind: .purge, active: active) }
-            else { Image(systemName: symbolName) }
-        }.font(.title2).foregroundStyle(active ? accent : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(active ? accent : Color.secondary) }
-            .frame(maxWidth: .infinity, minHeight: 80).background(card, in: RoundedRectangle(cornerRadius: 16))
+    private func tile(_ title: String, _ detail: String, _ symbol: String, active: Bool = false, spinning: Bool = false, horizontal: Bool = false) -> some View {
+        IndicatorTile(title: title, detail: detail, symbol: symbol, accent: accent, background: card, active: active, spinning: spinning, horizontal: horizontal)
     }
     private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {
         Button(action: perform) { Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(destructive ? .white : .black).background(destructive ? Color(red: 0.54, green: 0.22, blue: 0.18) : accent, in: RoundedRectangle(cornerRadius: 14)) }

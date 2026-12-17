@@ -69,4 +69,17 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(heading.frame.minY, before, accuracy: 1.0)
     }
 
+    func testDemoDashboardDoesNotMoveWhenItFits() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty"]
+        app.launch()
+        app.buttons["openDemo"].tap()
+        let marker = app.staticTexts["В помещении"]
+        XCTAssertTrue(marker.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Остановить отопитель"].isHittable)
+        let before = marker.frame.minY
+        app.swipeUp()
+        XCTAssertEqual(marker.frame.minY, before, accuracy: 1.0)
+    }
+
 }
