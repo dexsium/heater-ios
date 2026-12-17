@@ -93,6 +93,10 @@ class EnrollmentStore:
                              (owner_id, module_id)).fetchone()
             return row[0] if row else None
 
+    def owner_device_count(self, owner_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute('SELECT COUNT(*) FROM enrolled_devices WHERE owner_id = ?', (owner_id,)).fetchone()[0]
+
     def discard_unclaimed(self, device_id):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('DELETE FROM enrolled_devices WHERE device_id = ? AND owner_id IS NULL', (device_id,))

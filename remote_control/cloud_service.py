@@ -21,10 +21,11 @@ from remote_control.enrollment import EnrollmentError
 
 
 class CloudService:
-    def __init__(self, enrollment, ledger, accounts, *, clock=time.monotonic, wall=time.time):
+    def __init__(self, enrollment, ledger, accounts, *, clock=time.monotonic, wall=time.time, device_limit=100):
         self.enrollment = enrollment
         self.bridge = Bridge(enrollment, ledger, clock)
         self.accounts = accounts
+        self.device_limit = device_limit
         self.registrations = deque()
         self.wall = wall
         self.lock = asyncio.Lock()
@@ -83,6 +84,8 @@ class CloudService:
 
     async def create_device(self, request):
         owner_id = self.require_owner(request)
+        if self.enrollment.owner_device_count(owner_id) >= self.device_limit:
+            raise web.HTTPTooManyRequests()
         module_id = None
         if request.can_read_body:
             body = await self.json_object(request)

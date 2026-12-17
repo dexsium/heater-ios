@@ -19,6 +19,7 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
                                CommandLedger(path / 'ledger.sqlite'), AccountStore(path / 'accounts.sqlite'),
                                clock=lambda: self.now, wall=lambda: 1800000000.0)
         self.client = TestClient(TestServer(service.app()))
+        self.service = service
         await self.client.start_server()
         account = await self.client.post('/v1/accounts')
         self.headers = {'Authorization': 'Bearer ' + (await account.json())['owner_token']}
@@ -113,6 +114,12 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         other = {'Authorization': 'Bearer ' + (await account.json())['owner_token']}
         response = await self.client.get('/v1/modules/' + module_id, headers=other)
         self.assertEqual(response.status, 404)
+
+    async def test_device_quota_limits_an_account(self):
+        self.service.device_limit = 1
+        await self.register()
+        response = await self.client.post('/v1/devices', headers=self.headers)
+        self.assertEqual(response.status, 429)
 
     async def test_repeated_frame_does_not_refresh_radio_age(self):
         import asyncio
