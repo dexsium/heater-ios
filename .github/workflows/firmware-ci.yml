@@ -13,6 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Проверка правил удалённой команды
+        run: |
+          g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/remote_power_guard_test.cpp -o "$RUNNER_TEMP/remote-power-test"
+          "$RUNNER_TEMP/remote-power-test"
       - name: Подготовка закреплённой версии DieselPilot
         run: |
           git clone https://github.com/PPTG/DieselPilot.git "$RUNNER_TEMP/DieselPilot"
