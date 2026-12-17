@@ -63,6 +63,14 @@ struct SetupView: View {
                         Text("Подключите iPhone к домашней сети. Узнайте адрес ESP32 в настройках роутера и введите его ниже. Если модулей несколько, подтвердите адрес нужной платы.")
                         TextField("Адрес модуля", text: $host).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
                         Button("Проверить подключение") { Task { await checkAfterWiFi() } }.buttonStyle(ActionStyle())
+                        Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
+                            if discovery.searching { discovery.stop() } else { discovery.start() }
+                        }
+                        ForEach(discovery.candidates) { candidate in
+                            Button { host = candidate.host; discovery.stop(); Task { await checkAfterWiFi() } } label: {
+                                Label(candidate.name, systemImage: "wifi").frame(maxWidth: .infinity, alignment: .leading)
+                            }.accessibilityHint("Проверить найденный модуль")
+                        }
                         if confirmModule {
                             Text("Модуль ответил. Убедитесь, что это та же плата: прошивка не предоставляет надёжный идентификатор.")
                             Button("Это мой модуль — продолжить") { step = 3 }.buttonStyle(ActionStyle())
