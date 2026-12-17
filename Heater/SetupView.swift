@@ -50,7 +50,7 @@ struct SetupView: View {
                         Text("Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную.").font(.footnote).foregroundStyle(.secondary)
                     case 1:
                         Text("Домашняя сеть").font(.title.bold())
-                        Text("Введите имя сети 2,4 ГГц. Пароль передаётся модулю по открытому HTTP только в доверенной сети.")
+                        Text("Введите имя сети 2,4 ГГц. Настройку выполняйте в доверенной сети.")
                         TextField("Имя сети Wi‑Fi", text: $ssid).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
                         HStack {
                             Group {
@@ -180,8 +180,14 @@ struct SetupView: View {
     func sendWiFi() async {
         working = true; defer { working = false; password = "" }
         do {
-            _ = try await store.api.request(host: host, path: "/api/wifi", query: [URLQueryItem(name: "deviceName", value: moduleName), URLQueryItem(name: "ssid", value: ssid), URLQueryItem(name: "pass", value: password)], timeout: 10)
+            try await store.api.configureWiFi(host: host, ssid: ssid, password: password, deviceName: moduleName)
             deliveryConfirmed = true; error = nil; step = 2
+        } catch CloudProvisioner.Failure.secureWiFiUnavailable {
+            deliveryConfirmed = false
+            self.error = "Защищённая настройка недоступна. Проверьте связь с модулем и обновите его прошивку."
+        } catch CloudProvisioner.Failure.invalidWiFi {
+            deliveryConfirmed = false
+            self.error = "Проверьте длину имени сети и пароля Wi‑Fi."
         } catch { deliveryConfirmed = false; self.error = "Не удалось подтвердить отправку. Модуль мог перезагрузиться; проверьте его в домашней сети."; step = 2 }
     }
     func checkAfterWiFi() async {

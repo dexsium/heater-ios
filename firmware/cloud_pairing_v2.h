@@ -20,6 +20,7 @@ static uint8_t cloudPairSalt[16] = {};
 static uint32_t cloudPairStarted = 0;
 static uint8_t cloudPairAttempts = 0;
 static bool cloudPairActive = false;
+static bool cloudPairIsWifi = false;
 
 static int cloudRandom(void*, unsigned char* output, size_t size) {
     esp_fill_random(output, size);
@@ -59,17 +60,30 @@ static bool cloudSafeField(const char* value, size_t low, size_t high, bool host
     return true;
 }
 
-static void cloudStartPairing() {
+static bool cloudValidWifiPassword(const char* value) {
+    if (!value) return false;
+    const size_t size = strlen(value);
+    if (size == 0 || (size >= 8 && size <= 63)) return true;
+    if (size != 64) return false;
+    for (size_t i = 0; i < size; ++i) {
+        const char c = value[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    return true;
+}
+
+static void cloudStartPairing(bool wifi) {
     Preferences existing;
     if (!existing.begin("heater-cloudcfg", false)) { server.send(503, "application/json", "{}"); return; }
     const bool configured = existing.isKey("config");
     existing.end();
-    if (configured) { server.send(409, "application/json", "{\"error\":\"already_configured\"}"); return; }
+    if (configured && !wifi) { server.send(409, "application/json", "{\"error\":\"already_configured\"}"); return; }
     cloudEndPairing();
     mbedtls_ecp_group_init(&cloudPairGroup);
     mbedtls_mpi_init(&cloudPairPrivate);
     mbedtls_ecp_point_init(&cloudPairPublic);
     cloudPairActive = true;
+    cloudPairIsWifi = wifi;
     if (mbedtls_ecp_group_load(&cloudPairGroup, MBEDTLS_ECP_DP_SECP256R1) != 0 ||
         mbedtls_ecp_gen_keypair(&cloudPairGroup, &cloudPairPrivate, &cloudPairPublic, cloudRandom, nullptr) != 0) {
         cloudEndPairing(); server.send(503, "application/json", "{}"); return;
@@ -91,8 +105,9 @@ static void cloudStartPairing() {
     server.send(200, "application/json", result);
 }
 
-static void cloudSavePairing() {
+static void cloudSavePairing(bool wifi) {
     if (!cloudPairingActive()) { server.send(409, "application/json", "{\"error\":\"expired\"}"); return; }
+    if (cloudPairIsWifi != wifi) { server.send(409, "application/json", "{\"error\":\"wrong_session\"}"); return; }
     if (++cloudPairAttempts > 5) { cloudEndPairing(); server.send(403, "application/json", "{}"); return; }
     const String body = server.arg("plain");
     if (body.length() > 1024) { server.send(400, "application/json", "{}"); return; }
@@ -134,6 +149,33 @@ static void cloudSavePairing() {
     mbedtls_platform_zeroize(shared, sizeof(shared)); mbedtls_platform_zeroize(key, sizeof(key)); mbedtls_platform_zeroize(prk, sizeof(prk));
     cJSON_Delete(envelope);
     cJSON* config = ok ? cJSON_ParseWithLength(reinterpret_cast<const char*>(plaintext), ciphertextSize) : nullptr;
+    if (wifi) {
+        cJSON* ssid = config ? cJSON_GetObjectItemCaseSensitive(config, "ssid") : nullptr;
+        cJSON* password = config ? cJSON_GetObjectItemCaseSensitive(config, "password") : nullptr;
+        cJSON* name = config ? cJSON_GetObjectItemCaseSensitive(config, "device_name") : nullptr;
+        ok = ok && cJSON_IsString(ssid) && ssid->valuestring && strlen(ssid->valuestring) > 0 && strlen(ssid->valuestring) <= 32 &&
+             cJSON_IsString(password) && cloudValidWifiPassword(password->valuestring) &&
+             cJSON_IsString(name) && name->valuestring && strlen(name->valuestring) > 0 && strlen(name->valuestring) <= 63;
+        if (ok) {
+            // Write the SSID last, so a failed password/name write does not
+            // intentionally switch to a new network with incomplete data.
+            const char* s = ssid->valuestring;
+            const char* p = password->valuestring;
+            const char* n = name->valuestring;
+            prefs.putString("deviceName", n);
+            prefs.putString("staPass", p);
+            ok = prefs.getString("deviceName", "") == n && prefs.getString("staPass", "\xff") == p;
+            if (ok) {
+                prefs.putString("staSSID", s);
+                ok = prefs.getString("staSSID", "") == s;
+            }
+        }
+        cJSON_Delete(config); mbedtls_platform_zeroize(plaintext, sizeof(plaintext));
+        if (!ok) { server.send(403, "application/json", "{\"error\":\"invalid\"}"); return; }
+        cloudEndPairing(); server.sendHeader("Cache-Control", "no-store");
+        server.send(200, "application/json", "{\"configured\":true}");
+        delay(200); ESP.restart(); return;
+    }
     cJSON* host = config ? cJSON_GetObjectItemCaseSensitive(config, "host") : nullptr;
     cJSON* port = config ? cJSON_GetObjectItemCaseSensitive(config, "port") : nullptr;
     cJSON* id = config ? cJSON_GetObjectItemCaseSensitive(config, "device_id") : nullptr;
@@ -176,6 +218,8 @@ static void cloudProvisionRoutes() {
         if (deviceID.isEmpty()) server.send(200, "application/json", "{}");
         else server.send(200, "application/json", String("{\"device_id\":\"") + deviceID + "\"}");
     });
-    server.on("/api/cloud/start", HTTP_POST, cloudStartPairing);
-    server.on("/api/cloud/setup", HTTP_POST, cloudSavePairing);
+    server.on("/api/cloud/start", HTTP_POST, []() { cloudStartPairing(false); });
+    server.on("/api/cloud/setup", HTTP_POST, []() { cloudSavePairing(false); });
+    server.on("/api/wifi/start", HTTP_POST, []() { cloudStartPairing(true); });
+    server.on("/api/wifi/setup", HTTP_POST, []() { cloudSavePairing(true); });
 }

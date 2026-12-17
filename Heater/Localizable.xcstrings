@@ -199,6 +199,17 @@
         }
       }
     },
+    "Введите имя сети 2,4 ГГц. Настройку выполняйте в доверенной сети.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите имя сети 2,4 ГГц. Настройку выполняйте в доверенной сети."
+          }
+        }
+      }
+    },
     "Введите имя сети 2,4 ГГц. Пароль передаётся модулю по открытому HTTP только в доверенной сети.": {
       "extractionState": "manual",
       "localizations": {
@@ -349,6 +360,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Выключена"
+          }
+        }
+      }
+    },
+    "Выполняйте настройку в доверенной локальной сети.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполняйте настройку в доверенной локальной сети."
           }
         }
       }
@@ -613,6 +635,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Запустить отопитель"
+          }
+        }
+      }
+    },
+    "Защищённая настройка недоступна. Проверьте связь с модулем и обновите его прошивку.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Защищённая настройка недоступна. Проверьте связь с модулем и обновите его прошивку."
           }
         }
       }
@@ -2615,6 +2648,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверка связи…"
+          }
+        }
+      }
+    },
+    "Проверьте длину имени сети и пароля Wi‑Fi.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте длину имени сети и пароля Wi‑Fi."
           }
         }
       }

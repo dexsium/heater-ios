@@ -3,6 +3,29 @@ import CryptoKit
 @testable import Heater
 
 final class CloudProvisionerTests: XCTestCase {
+    func testWiFiEnvelopeEncryptsCredentialsAndDeviceCanReadThem() throws {
+        let device = P256.KeyAgreement.PrivateKey()
+        let salt = Data(repeating: 3, count: 16)
+        let session = CloudProvisioner.PairSession(publicKey: device.publicKey.x963Representation.base64EncodedString(),
+                                                    sessionID: salt.base64EncodedString())
+        let encrypted = try CloudProvisioner.wifiEnvelope(ssid: "Garage", password: "secret-password", deviceName: "DieselPilot", pairSession: session)
+        XCTAssertFalse(String(decoding: encrypted, as: UTF8.self).contains("secret-password"))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encrypted) as? [String: String])
+        let nonce = try AES.GCM.Nonce(data: XCTUnwrap(Data(base64Encoded: XCTUnwrap(object["nonce"]))))
+        let sealed = try AES.GCM.SealedBox(nonce: nonce,
+            ciphertext: XCTUnwrap(Data(base64Encoded: XCTUnwrap(object["payload"]))),
+            tag: XCTUnwrap(Data(base64Encoded: XCTUnwrap(object["tag"]))))
+        let peer = try P256.KeyAgreement.PublicKey(x963Representation: XCTUnwrap(Data(base64Encoded: XCTUnwrap(object["client_key"]))))
+        let info = Data("heater-cloud-v2".utf8)
+        let key = try device.sharedSecretFromKeyAgreement(with: peer)
+            .hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt, sharedInfo: info, outputByteCount: 32)
+        let plain = try AES.GCM.open(sealed, using: key, authenticating: info)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: plain) as? [String: String])
+        XCTAssertEqual(payload["ssid"], "Garage")
+        XCTAssertEqual(payload["password"], "secret-password")
+        XCTAssertThrowsError(try CloudProvisioner.wifiEnvelope(ssid: "", password: "x", deviceName: "DieselPilot", pairSession: session))
+        XCTAssertThrowsError(try CloudProvisioner.wifiEnvelope(ssid: "Garage", password: String(repeating: "x", count: 65), deviceName: "DieselPilot", pairSession: session))
+    }
     func testEnvelopeCanBeOpenedByDeviceKeyAgreement() throws {
         let registration = try JSONDecoder().decode(CloudDeviceRegistration.self,
             from: Data(#"{"device_id":"abcdefghijklmnop","device_key":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"}"#.utf8))

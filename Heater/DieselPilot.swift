@@ -101,6 +101,13 @@ protocol HeaterAPI {
     func info(host: String) async throws -> ModuleInfo
     func status(host: String) async throws -> HeaterStatus
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data
+    func configureWiFi(host: String, ssid: String, password: String, deviceName: String) async throws
+}
+
+extension HeaterAPI {
+    func configureWiFi(host: String, ssid: String, password: String, deviceName: String) async throws {
+        try await CloudProvisioner.configureWiFi(moduleHost: host, ssid: ssid, password: password, deviceName: deviceName)
+    }
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {

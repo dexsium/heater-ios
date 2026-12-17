@@ -52,6 +52,15 @@
  
  void setup() {
      Serial.begin(115200);
+@@ -944,7 +952,7 @@
+     server.on("/api/cmd",          handleAPI_Command);
+     server.on("/api/pair/auto",    handleAPI_PairAuto);
+     server.on("/api/pair/manual",  handleAPI_PairManual);
+-    server.on("/api/wifi",         handleAPI_WiFi);
++    server.on("/api/wifi", HTTP_ANY, []() { server.send(410, "text/plain", "Secure setup required"); });
+     server.on("/api/mqtt",         handleAPI_MQTT);
+     server.on("/api/factory",      handleAPI_Factory);
+     server.on("/api/reboot",       handleAPI_Reboot);
 @@ -964,6 +972,7 @@
      // OTA endpoints
      server.on("/api/ota/status",   handleAPI_OTAStatus);

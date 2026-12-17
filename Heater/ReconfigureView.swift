@@ -30,7 +30,7 @@ struct ReconfigureView: View {
                     }
                 }
                 Section {
-                    Text("Модуль передаёт пароль по открытому HTTP. Используйте доверенную локальную сеть.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Выполняйте настройку в доверенной локальной сети.").font(.footnote).foregroundStyle(.secondary)
                     Button("Передать настройки") { Task { await send() } }.disabled(ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
                 }
             } else {
@@ -79,12 +79,14 @@ struct ReconfigureView: View {
                 issue = "По сохранённому адресу найден другой модуль. Настройки не отправлены."
                 return
             }
-            _ = try await store.api.request(host: device.host, path: "/api/wifi", query: [
-                URLQueryItem(name: "deviceName", value: info.hostname ?? "DieselPilot"),
-                URLQueryItem(name: "ssid", value: ssid),
-                URLQueryItem(name: "pass", value: password)
-            ], timeout: 10)
+            try await store.api.configureWiFi(host: device.host, ssid: ssid, password: password, deviceName: info.hostname ?? "DieselPilot")
             issue = nil
+        } catch CloudProvisioner.Failure.secureWiFiUnavailable {
+            issue = "Защищённая настройка недоступна. Проверьте связь с модулем и обновите его прошивку."
+            return
+        } catch CloudProvisioner.Failure.invalidWiFi {
+            issue = "Проверьте длину имени сети и пароля Wi‑Fi."
+            return
         } catch { issue = "Не удалось подтвердить отправку. Проверьте модуль в новой сети." }
         newHost = ""
         sent = true

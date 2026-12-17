@@ -28,5 +28,8 @@ actor FixtureHeaterAPI: HeaterAPI {
         if path == "/api/pair/auto" { return Data("V2 Paired".utf8) }
         return Data("OK".utf8)
     }
+    func configureWiFi(host: String, ssid: String, password: String, deviceName: String) async throws {
+        configured = password == "correct-password"
+    }
 }
 #endif
