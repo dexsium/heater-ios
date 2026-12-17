@@ -271,7 +271,7 @@ struct SavedDevice: Codable, Identifiable {
             }
             if result.result == "already_set" { return }
             guard result.result == "sent_unconfirmed" else {
-                message = "Команда не отправлена или её результат неизвестен. Проверьте состояние отопителя."
+                message = "Команда не отправлена или её результат неизвестен. При необходимости откройте «Настройки → Обслуживание → Восстановить управление»."
                 return
             }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -291,5 +291,24 @@ struct SavedDevice: Codable, Identifiable {
             if !sent { status = nil; moduleOnline = false }
             message = sent ? "Команда не подтверждена. Проверьте состояние отопителя." : "Не удалось прочитать состояние. Команда не отправлена."
         }
+    }
+    func recoverCloudCommand(device: SavedDevice) async -> String {
+        guard !busy, !polling else { return "Дождитесь завершения текущего действия." }
+        busy = true
+        defer { busy = false }
+        do {
+            guard let (client, id) = try cloudClient(for: device) else { return "Удалённое управление не настроено." }
+            let current = try await client.status(deviceID: id)
+            guard current.online, current.radioValid == true, let age = current.radioAgeMs, age < 30000,
+                  let state = current.state, ["OFF", "RUNNING"].contains(state) else {
+                return "Нужно актуальное стабильное состояние отопителя. Повторите попытку позже."
+            }
+            guard current.commandPending == true else { return "Ожидающих команд нет." }
+            let result = try await client.reconcile(deviceID: id, expectedState: state)
+            guard result.result == "sent_unconfirmed" else { return "Не удалось подтвердить восстановление." }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            let updated = try await client.status(deviceID: id)
+            return updated.commandPending == false ? "Управление восстановлено." : "Восстановление ещё не подтверждено. Повторите проверку позже."
+        } catch { return "Не удалось восстановить управление. Проверьте связь и повторите попытку позже." }
     }
 }

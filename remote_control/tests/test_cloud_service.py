@@ -203,6 +203,37 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
         await ws.close()
 
+    async def test_reconcile_requires_fresh_matching_state_and_device_ack(self):
+        import asyncio
+        device = await self.register()
+        channel = '/v1/device-channel/' + device['device_id']
+        auth = {'Authorization': 'Bearer ' + device['device_key']}
+        ws = await self.client.ws_connect(channel, headers=auth)
+        await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 1})
+        await asyncio.sleep(.02)
+        prefix = '/v1/devices/' + device['device_id']
+        command = {'command_id': 'abcdefgh01234567', 'desired_on': True}
+        response = await self.client.post(prefix + '/power', headers=self.headers, json=command)
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        await ws.receive_json(timeout=2)
+        await ws.close()
+        ws = await self.client.ws_connect(channel, headers=auth)
+        await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 1})
+        await asyncio.sleep(.02)
+        response = await self.client.post(prefix + '/reconcile', headers=self.headers, json={'expected_state': 'RUNNING'})
+        self.assertEqual(response.status, 409)
+        response = await self.client.post(prefix + '/reconcile', headers=self.headers, json={'expected_state': 'OFF'})
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        msg = await ws.receive_json(timeout=2)
+        self.assertEqual(msg['type'], 'reconcile')
+        self.assertEqual(msg['id'], command['command_id'])
+        await ws.send_json({'type': 'command_reconciled', 'id': command['command_id']})
+        await asyncio.sleep(.02)
+        response = await self.client.post(prefix + '/power', headers=self.headers,
+                                          json={'command_id': 'another012345678', 'desired_on': True})
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        await ws.close()
+
 
 if __name__ == '__main__':
     unittest.main()

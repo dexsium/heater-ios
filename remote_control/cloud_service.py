@@ -41,6 +41,7 @@ class CloudService:
             web.get('/v1/devices/{device_id}/status', self.status),
             web.post('/v1/devices/{device_id}/power', self.power),
             web.post('/v1/devices/{device_id}/adjustment', self.adjustment),
+            web.post('/v1/devices/{device_id}/reconcile', self.reconcile),
             web.get('/v1/device-channel/{device_id}', self.device_channel),
         ])
         return app
@@ -95,7 +96,8 @@ class CloudService:
                 raise web.HTTPNotFound()
             online, sample, age = self.bridge.coordinator.telemetry(device_id, self.bridge.clock())
             result = {'online': online, 'state': sample.state if sample else None,
-                      'radioValid': sample is not None, 'radioAgeMs': age}
+                      'radioValid': sample is not None, 'radioAgeMs': age,
+                      'commandPending': self.bridge.coordinator.ledger.unresolved(device_id)}
             if sample:
                 result.update(self.telemetry_fields.get(device_id, {}))
             return web.json_response(result, headers={'Cache-Control': 'no-store'})
@@ -149,7 +151,8 @@ class CloudService:
                 except (ConnectionError, RuntimeError, asyncio.TimeoutError):
                     return web.json_response({'result': 'unknown'}, status=202)
                 self.pending[device_id] = {'id': command_id, 'session': session_id,
-                                           'action': 'power', 'desired_on': desired_on, 'baseline': None}
+                                           'action': 'power', 'desired_on': desired_on, 'baseline': None,
+                                           'created': self.bridge.clock()}
                 return web.json_response({'result': 'sent_unconfirmed'}, status=202)
             return web.json_response({'result': outcome.value})
 
@@ -180,9 +183,41 @@ class CloudService:
                 except (ConnectionError, RuntimeError, asyncio.TimeoutError):
                     return web.json_response({'result': 'unknown'}, status=202)
                 self.pending[device_id] = {'id': command_id, 'session': session_id, 'action': action,
-                                           'value': value, 'target_mode': target_mode, 'baseline': None}
+                                           'value': value, 'target_mode': target_mode, 'baseline': None,
+                                           'created': self.bridge.clock()}
                 return web.json_response({'result': 'sent_unconfirmed'}, status=202)
             return web.json_response({'result': outcome.value})
+
+    async def reconcile(self, request):
+        owner_id = self.require_owner(request)
+        body = await self.json_object(request)
+        expected = body.get('expected_state')
+        if expected not in ('OFF', 'RUNNING'):
+            raise web.HTTPBadRequest()
+        device_id = request.match_info['device_id']
+        async with self.lock:
+            if not self.enrollment.is_owner(device_id, owner_id):
+                raise web.HTTPNotFound()
+            online, sample, _ = self.bridge.coordinator.telemetry(device_id, self.bridge.clock())
+            if not online or not sample or sample.state != expected:
+                raise web.HTTPConflict()
+            active = self.pending.get(device_id)
+            if active and self.bridge.clock() - active['created'] < 180:
+                raise web.HTTPConflict()
+            command_id = self.bridge.coordinator.ledger.unresolved_id(device_id)
+            connection = self.sockets.get(device_id)
+            now = self.wall()
+            if not command_id or not connection or connection[1].closed or not math.isfinite(now) or now < 1700000000:
+                raise web.HTTPConflict()
+            session_id = connection[0]
+            try:
+                await asyncio.wait_for(connection[1].send_json({'type': 'reconcile', 'id': command_id,
+                    'expected_on': expected == 'RUNNING', 'expires_at': int(now) + 5}), timeout=2)
+            except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+                return web.json_response({'result': 'unknown'}, status=202)
+            self.pending[device_id] = {'id': command_id, 'session': session_id, 'action': 'reconcile',
+                                       'expected': expected, 'baseline': None, 'created': self.bridge.clock()}
+            return web.json_response({'result': 'sent_unconfirmed'}, status=202)
 
     async def device_channel(self, request):
         device_id = request.match_info['device_id']
@@ -262,6 +297,14 @@ class CloudService:
                             pending = self.pending.get(device_id)
                             if not pending or pending['session'] != session or pending['id'] != data['id'] or pending['baseline'] is not None:
                                 raise ValueError('invalid command rejection')
+                            if pending['action'] != 'reconcile':
+                                self.bridge.coordinator.ledger.resolve(pending['id'])
+                            del self.pending[device_id]
+                        elif data.get('type') == 'command_reconciled':
+                            pending = self.pending.get(device_id)
+                            online, sample, _ = self.bridge.coordinator.telemetry(device_id, self.bridge.clock())
+                            if not pending or pending['action'] != 'reconcile' or pending['session'] != session or pending['id'] != data['id'] or not online or not sample or sample.state != pending['expected']:
+                                raise ValueError('invalid reconciliation')
                             self.bridge.coordinator.ledger.resolve(pending['id'])
                             del self.pending[device_id]
                         else:

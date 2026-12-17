@@ -8,7 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
-enum class CloudAction : uint8_t { Power, Up, Down, ModeAuto, ModeManual };
+enum class CloudAction : uint8_t { Power, Up, Down, ModeAuto, ModeManual, Reconcile };
 
 struct CloudPowerCommand {
     char id[129];
@@ -39,6 +39,7 @@ public:
                         const CloudTelemetry& telemetry);
     bool acknowledgeSent(const CloudPowerCommand& command, uint64_t radioSequence);
     bool reject(const CloudPowerCommand& command);
+    bool reconciled(const CloudPowerCommand& command);
 
 private:
     static void event(void* arg, esp_event_base_t base, int32_t eventID, void* eventData);

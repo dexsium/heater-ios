@@ -167,6 +167,15 @@ private struct ServiceView: View {
     var body: some View {
         List {
             Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
+            if let device, device.cloudDeviceID != nil {
+                Button("Восстановить управление") {
+                    Task {
+                        working = true
+                        message = await store.recoverCloudCommand(device: device)
+                        working = false
+                    }
+                }.disabled(working)
+            }
             Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
             Text("Удаление не меняет Wi‑Fi или радиопривязку на ESP32.").font(.footnote).foregroundStyle(.secondary)
             if let message { Text(message).foregroundStyle(.orange) }

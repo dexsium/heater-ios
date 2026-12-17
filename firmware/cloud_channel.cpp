@@ -68,23 +68,26 @@ void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eve
     cJSON* type = cJSON_GetObjectItemCaseSensitive(root, "type");
     cJSON* id = cJSON_GetObjectItemCaseSensitive(root, "id");
     cJSON* desired = cJSON_GetObjectItemCaseSensitive(root, "desired_on");
+    cJSON* expected = cJSON_GetObjectItemCaseSensitive(root, "expected_on");
     cJSON* action = cJSON_GetObjectItemCaseSensitive(root, "action");
     cJSON* targetMode = cJSON_GetObjectItemCaseSensitive(root, "target_mode");
     cJSON* expires = cJSON_GetObjectItemCaseSensitive(root, "expires_at");
     const time_t now = time(nullptr);
     const bool isPower = cJSON_IsString(type) && strcmp(type->valuestring, "power") == 0 && cJSON_IsBool(desired);
+    const bool isReconcile = cJSON_IsString(type) && strcmp(type->valuestring, "reconcile") == 0 && cJSON_IsBool(expected);
     const bool isAdjust = cJSON_IsString(type) && strcmp(type->valuestring, "adjustment") == 0 && cJSON_IsString(action) &&
         (strcmp(action->valuestring, "up") == 0 || strcmp(action->valuestring, "down") == 0 ||
          (strcmp(action->valuestring, "mode") == 0 && cJSON_IsString(targetMode) &&
           (strcmp(targetMode->valuestring, "AUTO") == 0 || strcmp(targetMode->valuestring, "MANUAL") == 0)));
-    if ((isPower || isAdjust) && cJSON_IsString(id) && cJSON_IsNumber(expires) && now >= 1700000000 &&
+    if ((isPower || isAdjust || isReconcile) && cJSON_IsString(id) && cJSON_IsNumber(expires) && now >= 1700000000 &&
         expires->valuedouble >= 0 && expires->valuedouble <= 9007199254740991.0 &&
         static_cast<double>(static_cast<uint64_t>(expires->valuedouble)) == expires->valuedouble &&
         safeToken(String(id->valuestring), 16, 128)) {
         CloudPowerCommand command = {};
         strlcpy(command.id, id->valuestring, sizeof(command.id));
-        command.desiredOn = isPower && cJSON_IsTrue(desired);
+        command.desiredOn = isReconcile ? cJSON_IsTrue(expected) : (isPower && cJSON_IsTrue(desired));
         if (isPower) command.action = CloudAction::Power;
+        else if (isReconcile) command.action = CloudAction::Reconcile;
         else if (strcmp(action->valuestring, "up") == 0) command.action = CloudAction::Up;
         else if (strcmp(action->valuestring, "down") == 0) command.action = CloudAction::Down;
         else command.action = strcmp(targetMode->valuestring, "AUTO") == 0 ? CloudAction::ModeAuto : CloudAction::ModeManual;
@@ -141,6 +144,13 @@ bool CloudChannel::reject(const CloudPowerCommand& command) {
     if (!connected_.load() || command.generation != generation_.load() || !safeToken(String(command.id), 16, 128)) return false;
     char buffer[190];
     const int count = snprintf(buffer, sizeof(buffer), "{\"type\":\"command_rejected\",\"id\":\"%s\"}", command.id);
+    return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);
+}
+
+bool CloudChannel::reconciled(const CloudPowerCommand& command) {
+    if (!connected_.load() || command.generation != generation_.load() || !safeToken(String(command.id), 16, 128)) return false;
+    char buffer[190];
+    const int count = snprintf(buffer, sizeof(buffer), "{\"type\":\"command_reconciled\",\"id\":\"%s\"}", command.id);
     return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);
 }
 

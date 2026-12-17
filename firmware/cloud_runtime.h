@@ -63,6 +63,7 @@ static void cloudSetup() {
 }
 
 static void cloudTick() {
+    cloudPairingActive(); // Discard any expired ephemeral setup key, even before configuration.
     if (!cloudConfigured || useAP || WiFi.status() != WL_CONNECTED) return;
     if (!cloudStarted) {
         if (time(nullptr) < 1700000000) return;
@@ -86,6 +87,14 @@ static void cloudTick() {
     CloudPowerCommand command;
     if (!cloudChannel.take(command)) return;
     const uint64_t baseline = radioStateSequence;
+    if (command.action == CloudAction::Reconcile) {
+        const auto state = cloudHeaterState();
+        const bool matches = command.desiredOn ? state == heater_remote::HeaterState::Running : state == heater_remote::HeaterState::Off;
+        if (cloudChannel.isCurrent(command) && heaterPaired && radioStateValid && age < 30000u && matches &&
+            cloudStore.reconcile(command.id)) cloudChannel.reconciled(command);
+        else cloudChannel.reject(command);
+        return;
+    }
     if (command.action == CloudAction::Power) {
         if (cloudExecutor.attempt(command.id, command.desiredOn, command.expiresAt, static_cast<uint64_t>(time(nullptr)),
                                   cloudChannel.isCurrent(command), heaterPaired, radioStateValid, age,

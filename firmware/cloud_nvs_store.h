@@ -35,6 +35,15 @@ public:
                preferences_.getString("command", "") == record;
     }
 
+    bool reconcile(const char* id) {
+        if (!ready_ || !id) return false;
+        if (!preferences_.isKey("command")) return true;
+        String record = preferences_.getString("command", "");
+        if (record.length() < 5 || record[1] != ':' || record[3] != ':' || (record[2] != '0' && record[2] != '1')) return false;
+        if (record[0] == 'D') return true;
+        return record[0] == 'P' && record.substring(4) == id && resolve(id);
+    }
+
 private:
     Preferences preferences_;
     bool ready_ = false;

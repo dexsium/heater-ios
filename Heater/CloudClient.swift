@@ -25,8 +25,9 @@ struct CloudDeviceStatus: Codable {
     let version: String?
     let errorName: String?
     let caseTemperature: Double?
+    let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
-        case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName
+        case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
         case caseTemperature = "case"
     }
 }
@@ -106,6 +107,12 @@ final class CloudClient {
         if let targetMode { object["target_mode"] = targetMode }
         let body = try JSONSerialization.data(withJSONObject: object)
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/adjustment", method: "POST", body: body)
+    }
+
+    func reconcile(deviceID: String, expectedState: String) async throws -> CloudPowerResponse {
+        guard ["OFF", "RUNNING"].contains(expectedState) else { throw Failure.response }
+        let body = try JSONSerialization.data(withJSONObject: ["expected_state": expectedState])
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/reconcile", method: "POST", body: body)
     }
 
     private func validDeviceID(_ value: String) throws -> String {
