@@ -23,7 +23,7 @@ struct SetupView: View {
     @State private var pairingTask: Task<Void, Never>?
     @State private var pairingModuleOnline = false
     @State private var attemptedAutomaticPairing = false
-    @State private var cloudAddress = "https://162.35.229.162:10443"
+    @State private var cloudAddress = "https://heater-162-35-229-162.sslip.io:10444"
     @State private var cloudToken = ""
     @State private var cloudRegistration: CloudDeviceRegistration?
     @State private var cloudMayHaveConfigured = false
