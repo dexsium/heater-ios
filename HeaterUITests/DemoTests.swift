@@ -146,6 +146,19 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(card.value as? String, "Нет данных")
     }
 
+    func testFixtureCaseTemperatureUpdatesAfterRecovery() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-recovers", "-ui-mock-running"]
+        app.launch()
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10)); device.tap()
+        let card = app.otherElements["heatExchangerCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertEqual(card.value as? String, "Нет данных")
+        expectation(for: NSPredicate(format: "value == %@", "126 °C"), evaluatedWith: card)
+        waitForExpectations(timeout: 25)
+    }
+
     func testHeatExchangerRemainsVisibleWithLargeText() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-running",
