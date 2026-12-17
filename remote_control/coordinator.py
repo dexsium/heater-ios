@@ -57,6 +57,15 @@ class Coordinator:
                 return {'online': True, 'state': None}
             return {'online': True, 'state': status.state}
 
+    def dispatch_is_current(self, device_id, session_id, desired_on, now):
+        """Recheck session and radio freshness immediately before test delivery."""
+        with self._lock:
+            session = self._sessions.get(device_id)
+            if not session or session.session_id != session_id:
+                return False
+            return decide_power(desired_on=desired_on, status=session.status, now=now,
+                                device_connected=True, command_in_flight=False) == Decision.SEND_TOGGLE
+
     def observe(self, device_id, session_id, status):
         with self._lock:
             session = self._sessions.get(device_id)

@@ -58,7 +58,45 @@ class LocalAPITests(unittest.TestCase):
         self.now += 30
         self.assertEqual(self.post('/owner/status', {'device_id': 'heater'}, self.token),
                          (200, {'online': True, 'state': None}))
-        self.assertEqual(self.post('/owner/power', {'device_id': 'heater'}, self.token)[0], 404)
+
+    def test_command_is_delivered_once_and_never_queued_for_reconnect(self):
+        _, result = self.post('/device/connect', {'device_id': 'heater', 'key': self.key})
+        session = result['session']
+        report = {'device_id': 'heater', 'session': session, 'state': 'OFF',
+                  'radio_valid': True, 'radio_age_ms': 0}
+        self.post('/device/report', report)
+        command = {'device_id': 'heater', 'command_id': 'first', 'desired_on': True}
+        self.assertEqual(self.post('/owner/power', command, self.token), (200, {'result': 'send_once'}))
+        poll = {'device_id': 'heater', 'session': session}
+        self.assertEqual(self.post('/device/poll', poll),
+                         (200, {'command': {'id': 'first', 'desired_on': True}}))
+        self.assertEqual(self.post('/device/poll', poll), (200, {'command': None}))
+        self.assertEqual(self.post('/owner/power', command, self.token), (200, {'result': 'replay'}))
+        self.post('/device/disconnect', poll)
+        _, reconnected = self.post('/device/connect', {'device_id': 'heater', 'key': self.key})
+        self.assertEqual(self.post('/device/poll', {'device_id': 'heater', 'session': reconnected['session']}),
+                         (200, {'command': None}))
+
+    def test_expired_command_is_not_delivered(self):
+        _, result = self.post('/device/connect', {'device_id': 'heater', 'key': self.key})
+        session = result['session']
+        self.post('/device/report', {'device_id': 'heater', 'session': session, 'state': 'OFF',
+                                   'radio_valid': True, 'radio_age_ms': 0})
+        self.post('/owner/power', {'device_id': 'heater', 'command_id': 'first', 'desired_on': True}, self.token)
+        self.now += 3
+        self.assertEqual(self.post('/device/poll', {'device_id': 'heater', 'session': session}),
+                         (200, {'command': None}))
+
+    def test_disconnect_before_poll_discards_command(self):
+        _, result = self.post('/device/connect', {'device_id': 'heater', 'key': self.key})
+        session = result['session']
+        self.post('/device/report', {'device_id': 'heater', 'session': session, 'state': 'OFF',
+                                   'radio_valid': True, 'radio_age_ms': 0})
+        self.post('/owner/power', {'device_id': 'heater', 'command_id': 'first', 'desired_on': True}, self.token)
+        self.post('/device/disconnect', {'device_id': 'heater', 'session': session})
+        _, result = self.post('/device/connect', {'device_id': 'heater', 'key': self.key})
+        self.assertEqual(self.post('/device/poll', {'device_id': 'heater', 'session': result['session']}),
+                         (200, {'command': None}))
 
 
 if __name__ == '__main__':

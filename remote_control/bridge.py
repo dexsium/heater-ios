@@ -61,3 +61,7 @@ class Bridge:
             if not self.enrollment.is_owner(device_id, owner_id):
                 raise AccessDenied('device not owned by user')
             return self.coordinator.snapshot(device_id, self.clock())
+
+    def dispatch_is_current(self, device_id, session, desired_on):
+        with self._lock:
+            return self.coordinator.dispatch_is_current(device_id, session, desired_on, self.clock())
