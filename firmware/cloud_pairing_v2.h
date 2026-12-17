@@ -162,12 +162,21 @@ static void cloudSavePairing(bool wifi) {
             const char* s = ssid->valuestring;
             const char* p = password->valuestring;
             const char* n = name->valuestring;
+            const String oldName = prefs.getString("deviceName", "DieselPilot");
+            const String oldPassword = prefs.getString("staPass", "");
+            const String oldSSID = prefs.getString("staSSID", "");
             prefs.putString("deviceName", n);
             prefs.putString("staPass", p);
             ok = prefs.getString("deviceName", "") == n && prefs.getString("staPass", "\xff") == p;
             if (ok) {
                 prefs.putString("staSSID", s);
                 ok = prefs.getString("staSSID", "") == s;
+            }
+            if (!ok) {
+                // Best-effort rollback if NVS rejects any of the writes.
+                prefs.putString("deviceName", oldName);
+                prefs.putString("staPass", oldPassword);
+                prefs.putString("staSSID", oldSSID);
             }
         }
         cJSON_Delete(config); mbedtls_platform_zeroize(plaintext, sizeof(plaintext));
