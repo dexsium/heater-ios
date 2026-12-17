@@ -24,6 +24,8 @@ struct DeviceList: View {
     @EnvironmentObject var store: HeaterStore
     @State private var adding = false
     @State private var showingDemo = false
+    @State private var restoring = false
+    @State private var restoreMessage: String?
     @State private var visible = true
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
@@ -55,6 +57,10 @@ struct DeviceList: View {
                             .foregroundStyle(amber)
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(amber).allowsHitTesting(false))
                             .accessibilityIdentifier("openDemo")
+                            Button(restoring ? "Восстанавливаем…" : "Восстановить устройства") {
+                                Task { await restoreDevices() }
+                            }.disabled(restoring)
+                                .font(.footnote)
                         }
                     }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
                 }
@@ -62,7 +68,30 @@ struct DeviceList: View {
                 .onDisappear { visible = false }
                 .sheet(isPresented: $adding) { SetupView() }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
+                .alert("Восстановление устройств", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
+                    Button("Понятно") { restoreMessage = nil }
+                } message: { Text(restoreMessage ?? "") }
         }
+    }
+    @MainActor private func restoreDevices() async {
+        guard !restoring else { return }
+        restoring = true
+        defer { restoring = false }
+        do {
+            guard let token = try CloudTokenStore.load(account: CloudDefaults.address),
+                  let url = URL(string: CloudDefaults.address) else {
+                restoreMessage = "Ключ не найден. Проверьте ту же учётную запись Apple и связку ключей iCloud на обоих iPhone."
+                return
+            }
+            let client = try CloudClient(baseURL: url, ownerToken: token)
+            let remote = try await client.devices()
+            for item in remote where !store.devices.contains(where: { $0.cloudDeviceID == item.deviceID }) {
+                let suffix = item.moduleID.map { String($0.suffix(4)) } ?? String(item.deviceID.prefix(4))
+                store.devices.append(SavedDevice(name: "Отопитель \(suffix)", host: "192.168.4.1",
+                    cloudDeviceID: item.deviceID, cloudBaseURL: CloudDefaults.address, moduleID: item.moduleID))
+            }
+            restoreMessage = remote.isEmpty ? "В этой учётной записи нет устройств." : "Устройства восстановлены. Их можно переименовать в настройках."
+        } catch { restoreMessage = "Не удалось восстановить устройства. Проверьте подключение к интернету и повторите." }
     }
 }
 

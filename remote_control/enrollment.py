@@ -111,6 +111,11 @@ class EnrollmentStore:
                              (owner_id, module_id)).fetchone()
             return row[0] if row else None
 
+    def owner_devices(self, owner_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute('SELECT device_id, module_id FROM enrolled_devices WHERE owner_id = ? ORDER BY device_id',
+                              (owner_id,)).fetchall()
+
     def owner_device_count(self, owner_id):
         with closing(sqlite3.connect(self.path)) as db:
             return db.execute('SELECT COUNT(*) FROM enrolled_devices WHERE owner_id = ?', (owner_id,)).fetchone()[0]

@@ -49,4 +49,11 @@ final class CloudClientTests: XCTestCase {
         XCTAssertEqual(first.deviceKey.count, 43)
         XCTAssertTrue(first.deviceKey.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 })
     }
+
+    func testRestoredDeviceSummaryDecodesWithoutLocalAddress() throws {
+        let value = try JSONDecoder().decode(CloudDeviceSummary.self,
+            from: Data(#"{"device_id":"device_0123456789","module_id":"AABBCC112233"}"#.utf8))
+        XCTAssertEqual(value.deviceID, "device_0123456789")
+        XCTAssertEqual(value.moduleID, "AABBCC112233")
+    }
 }

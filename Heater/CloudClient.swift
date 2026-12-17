@@ -69,6 +69,16 @@ private struct CloudDeviceLookup: Decodable {
     let deviceID: String
     enum CodingKeys: String, CodingKey { case deviceID = "device_id" }
 }
+struct CloudDeviceSummary: Decodable {
+    let deviceID: String
+    let moduleID: String?
+    enum CodingKeys: String, CodingKey { case deviceID = "device_id", moduleID = "module_id" }
+}
+private struct CloudDeviceList: Decodable { let devices: [CloudDeviceSummary] }
+
+enum CloudDefaults {
+    static let address = "https://heater-162-35-229-162.sslip.io:10444"
+}
 
 final class CloudClient {
     enum Failure: Error { case invalidURL, invalidDevice, invalidToken, notFound, response }
@@ -126,6 +136,11 @@ final class CloudClient {
             let result: CloudDeviceLookup = try await request(path: "/v1/modules/\(try validModuleID(moduleID))", method: "GET", body: nil)
             return result.deviceID
         } catch Failure.notFound { return nil }
+    }
+
+    func devices() async throws -> [CloudDeviceSummary] {
+        let response: CloudDeviceList = try await request(path: "/v1/devices", method: "GET", body: nil)
+        return response.devices
     }
 
     func status(deviceID: String) async throws -> CloudDeviceStatus {
@@ -196,10 +211,27 @@ private final class CloudNoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 enum CloudTokenStore {
+    private static let service = "ru.heater.cloud.owner"
+    private static let syncService = "ru.heater.cloud.owner.sync"
+    private static func syncOwner(_ token: String, account: String) {
+        guard !account.hasPrefix("pending:") else { return }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: syncService,
+                                    kSecAttrAccount as String: account,
+                                    kSecAttrSynchronizable as String: true]
+        let value: [String: Any] = [kSecValueData as String: Data(token.utf8),
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            value.forEach { item[$0.key] = $0.value }
+            _ = SecItemAdd(item as CFDictionary, nil)
+        }
+    }
     static func save(_ token: String, account: String) throws {
         let data = Data(token.utf8)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "ru.heater.cloud.owner",
+                                    kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         let attributes: [String: Any] = [kSecValueData as String: data,
                                          kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
@@ -212,26 +244,45 @@ enum CloudTokenStore {
         } else if status != errSecSuccess {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }
+        syncOwner(token, account: account)
     }
 
     static func load(account: String) throws -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "ru.heater.cloud.owner",
+                                    kSecAttrService as String: service,
                                     kSecAttrAccount as String: account,
                                     kSecReturnData as String: true,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
+        if status == errSecItemNotFound {
+            guard !account.hasPrefix("pending:") else { return nil }
+            let syncQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                           kSecAttrService as String: syncService,
+                                           kSecAttrAccount as String: account,
+                                           kSecAttrSynchronizable as String: true,
+                                           kSecReturnData as String: true,
+                                           kSecMatchLimit as String: kSecMatchLimitOne]
+            var synced: CFTypeRef?
+            let syncedStatus = SecItemCopyMatching(syncQuery as CFDictionary, &synced)
+            if syncedStatus == errSecItemNotFound { return nil }
+            guard syncedStatus == errSecSuccess, let bytes = synced as? Data,
+                  let token = String(data: bytes, encoding: .utf8) else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(syncedStatus))
+            }
+            try save(token, account: account)
+            return token
+        }
         guard status == errSecSuccess, let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }
+        syncOwner(value, account: account)
         return value
     }
 
     static func remove(account: String) throws {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "ru.heater.cloud.owner",
+                                    kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {

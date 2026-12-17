@@ -41,6 +41,7 @@ class CloudService:
         app.add_routes([
             web.post('/v1/accounts', self.create_account),
             web.post('/v1/devices', self.create_device),
+            web.get('/v1/devices', self.list_devices),
             web.get('/v1/modules/{module_id}', self.find_module),
             web.get('/v1/devices/{device_id}/status', self.status),
             web.post('/v1/devices/{device_id}/power', self.power),
@@ -129,6 +130,12 @@ class CloudService:
         if device_id is None:
             raise web.HTTPNotFound()
         return web.json_response({'device_id': device_id}, headers={'Cache-Control': 'no-store'})
+
+    async def list_devices(self, request):
+        owner_id = self.require_owner(request)
+        devices = [{'device_id': device_id, 'module_id': module_id}
+                   for device_id, module_id in self.enrollment.owner_devices(owner_id)]
+        return web.json_response({'devices': devices}, headers={'Cache-Control': 'no-store'})
 
     async def status(self, request):
         owner_id = self.require_owner(request)

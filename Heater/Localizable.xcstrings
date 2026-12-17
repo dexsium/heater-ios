@@ -188,6 +188,17 @@
         }
       }
     },
+    "В этой учётной записи нет устройств.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этой учётной записи нет устройств."
+          }
+        }
+      }
+    },
     "Введите имя сети 2,4 ГГц. Пароль передаётся модулю по открытому HTTP только в доверенной сети.": {
       "extractionState": "manual",
       "localizations": {
@@ -254,6 +265,17 @@
         }
       }
     },
+    "Восстанавливаем…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Восстанавливаем…"
+          }
+        }
+      }
+    },
     "Восстановить управление": {
       "extractionState": "manual",
       "localizations": {
@@ -265,6 +287,17 @@
         }
       }
     },
+    "Восстановить устройства": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Восстановить устройства"
+          }
+        }
+      }
+    },
     "Восстановление ещё не подтверждено. Повторите проверку позже.": {
       "extractionState": "manual",
       "localizations": {
@@ -272,6 +305,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Восстановление ещё не подтверждено. Повторите проверку позже."
+          }
+        }
+      }
+    },
+    "Восстановление устройств": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Восстановление устройств"
           }
         }
       }
@@ -668,6 +712,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ищем модуль рядом"
+          }
+        }
+      }
+    },
+    "Ключ не найден. Проверьте ту же учётную запись Apple и связку ключей iCloud на обоих iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ключ не найден. Проверьте ту же учётную запись Apple и связку ключей iCloud на обоих iPhone."
           }
         }
       }
@@ -1075,6 +1130,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось восстановить управление. Проверьте связь и повторите попытку позже."
+          }
+        }
+      }
+    },
+    "Не удалось восстановить устройства. Проверьте подключение к интернету и повторите.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось восстановить устройства. Проверьте подключение к интернету и повторите."
           }
         }
       }
@@ -3088,6 +3154,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Уровень мощности"
+          }
+        }
+      }
+    },
+    "Устройства восстановлены. Их можно переименовать в настройках.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройства восстановлены. Их можно переименовать в настройках."
           }
         }
       }
