@@ -1,0 +1,42 @@
+name: iOS dashboard preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Heater/**', 'HeaterUITests/DemoTests.swift', 'project.yml', '.github/workflows/ios-dashboard-preview.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Подготовка проекта
+        run: |
+          xcodebuild -version
+          git clone https://github.com/yonaskolb/XcodeGen.git "$RUNNER_TEMP/XcodeGen"
+          git -C "$RUNNER_TEMP/XcodeGen" checkout 21ac9944b0ab546a07422dbed86f33dd2ebd76f8
+          swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --product xcodegen
+          "$RUNNER_TEMP/XcodeGen/.build/release/xcodegen" generate
+      - name: Выбор iPhone
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-27-" in k for x in v if x["name"].startswith("iPhone") and x["isAvailable"]))')
+          echo "SIMULATOR_ID=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID" || true
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl status_bar "$ID" override --time '9:41' --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100
+      - name: Снимок главного экрана
+        run: xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath Preview.xcresult -only-testing:HeaterUITests/DemoTests/testDashboardPreview CODE_SIGNING_ALLOWED=NO
+      - name: Экспорт снимка
+        if: always()
+        run: |
+          if [ -d Preview.xcresult ]; then
+            mkdir -p Preview
+            xcrun xcresulttool export attachments --path Preview.xcresult --output-path Preview || true
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: heater-dashboard-preview
+          path: Preview
+          if-no-files-found: warn

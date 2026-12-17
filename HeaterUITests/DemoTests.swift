@@ -82,4 +82,18 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(marker.frame.minY, before, accuracy: 1.0)
     }
 
+    func testDashboardPreview() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10))
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        capture.name = "dashboard-preview"
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
 }
