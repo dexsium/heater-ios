@@ -169,6 +169,7 @@ struct SavedDevice: Codable, Identifiable {
         guard !busy, !polling else { return }
         busy = true
         defer { busy = false }
+        var sent = false
         do {
             let current = try await readStatus(host: device.host)
             status = current
@@ -181,6 +182,7 @@ struct SavedDevice: Codable, Identifiable {
                 message = "Нет подтверждённых данных для изменения настройки."
                 return
             }
+            sent = true
             _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 10)
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             status = try await readStatus(host: device.host)
@@ -195,7 +197,13 @@ struct SavedDevice: Codable, Identifiable {
             } else { confirmed = false }
             if !confirmed { message = "Команда не подтверждена. Проверьте состояние отопителя." }
         } catch {
-            await refresh(device)
+            guard sent else {
+                status = nil; moduleOnline = false
+                message = "Не удалось прочитать состояние. Команда не отправлена."
+                return
+            }
+            do { status = try await readStatus(host: device.host); moduleOnline = true }
+            catch { status = nil; moduleOnline = false }
             message = "Команда не подтверждена. Проверьте состояние отопителя."
         }
     }

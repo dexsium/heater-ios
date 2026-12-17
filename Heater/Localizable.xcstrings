@@ -914,6 +914,17 @@
         }
       }
     },
+    "Не удалось прочитать состояние. Команда не отправлена.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось прочитать состояние. Команда не отправлена."
+          }
+        }
+      }
+    },
     "Недоступен": {
       "extractionState": "manual",
       "localizations": {
