@@ -1,0 +1,17 @@
+name: Remote command policy
+on:
+  push:
+    paths:
+      - 'remote_control/**'
+      - '.github/workflows/remote-policy.yml'
+  pull_request:
+    paths:
+      - 'remote_control/**'
+      - '.github/workflows/remote-policy.yml'
+  workflow_dispatch:
+jobs:
+  policy-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s remote_control/tests -v
