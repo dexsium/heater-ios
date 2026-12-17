@@ -118,7 +118,7 @@ private struct DeviceRow: View {
         guard attempted else { return "Проверка связи…" }
         guard connected else { return "Модуль недоступен" }
         guard let status, status.fresh else { return "Нет ответа отопителя" }
-        switch status.state { case "OFF": return "Выключен"; case "RUNNING": return "Работает"; case "COOLING": return "Охлаждение"; case "STARTUP": return "Запуск"; default: return "Переходное состояние" }
+        return status.russianState
     }
 }
 
@@ -189,7 +189,7 @@ struct Dashboard: View {
     var title: String {
         guard store.moduleOnline else { return "Модуль недоступен" }
         guard let status = store.status, status.fresh else { return "Нет ответа отопителя" }
-        switch status.state { case "OFF": return "Выключен"; case "RUNNING": return "Работает"; case "COOLING": return "Охлаждение"; case "STARTUP": return "Запуск"; default: return "Переходное состояние" }
+        return status.russianState
     }
     var canAdjust: Bool { store.status?.completeTelemetry == true && store.status?.mode == "AUTO" && !store.busy }
     func modeButton(_ label: String, value: String, device: SavedDevice) -> some View {

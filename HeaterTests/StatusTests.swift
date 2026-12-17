@@ -38,4 +38,12 @@ final class StatusTests: XCTestCase {
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertFalse(value.fresh)
     }
+    func testKnownStagesAndUnknownFutureState() throws {
+        let values = ["OFF": "Выключен", "STARTUP": "Запуск", "WARMING": "Прогрев", "WARM WAIT": "Ожидание прогрева", "PRE-RUN": "Подготовка к работе", "RUNNING": "Работает", "SHUTDOWN": "Остановка", "SHUTTING": "Завершение работы", "COOLING": "Охлаждение", "FUTURE": "Неизвестное состояние"]
+        for (raw, expected) in values {
+            let data = try JSONSerialization.data(withJSONObject: ["state": raw])
+            XCTAssertEqual(try JSONDecoder().decode(HeaterStatus.self, from: data).russianState, expected)
+        }
+    }
+
 }

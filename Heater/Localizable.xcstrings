@@ -2761,6 +2761,61 @@
           }
         }
       }
+    },
+    "Прогрев": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прогрев"
+          }
+        }
+      }
+    },
+    "Ожидание прогрева": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание прогрева"
+          }
+        }
+      }
+    },
+    "Подготовка к работе": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подготовка к работе"
+          }
+        }
+      }
+    },
+    "Завершение работы": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершение работы"
+          }
+        }
+      }
+    },
+    "Неизвестное состояние": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неизвестное состояние"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

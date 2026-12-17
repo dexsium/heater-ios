@@ -23,6 +23,20 @@ struct HeaterStatus: Decodable, Equatable {
         guard radioValid == true, let age = radioAgeMs, age < 30_000 else { return false }
         return Double(age) / 1000 + max(0, ProcessInfo.processInfo.systemUptime - receivedAtUptime) < 30
     }
+    var russianState: String {
+        switch state {
+        case "OFF": return "Выключен"
+        case "STARTUP": return "Запуск"
+        case "WARMING": return "Прогрев"
+        case "WARM WAIT": return "Ожидание прогрева"
+        case "PRE-RUN": return "Подготовка к работе"
+        case "RUNNING": return "Работает"
+        case "SHUTDOWN": return "Остановка"
+        case "SHUTTING": return "Завершение работы"
+        case "COOLING": return "Охлаждение"
+        default: return "Неизвестное состояние"
+        }
+    }
     var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
     var completeTelemetry: Bool { fresh && version == "V2" }
     var russianError: String? {
