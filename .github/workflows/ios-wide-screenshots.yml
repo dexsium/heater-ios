@@ -20,8 +20,9 @@ jobs:
       - name: Выбор широкого симулятора iOS 27
         run: |
           ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-27-" in k for x in v if x["name"].startswith("iPhone") and ("Pro Max" in x["name"] or "Plus" in x["name"]) and x["isAvailable"]))')
+          ID=$(xcrun simctl clone "$ID" "Heater-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
           echo "SIMULATOR_ID=$ID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$ID" || true
+          xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl status_bar "$ID" override --time '9:41' --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100
       - name: Снимки 24 состояний демо
@@ -41,3 +42,11 @@ jobs:
             WideScreens.xcresult
             WideScreenshots
           if-no-files-found: warn
+
+      - name: Удаление временного симулятора
+        if: always()
+        run: |
+          if [ -n "${SIMULATOR_ID:-}" ]; then
+            xcrun simctl shutdown "$SIMULATOR_ID" || true
+            xcrun simctl delete "$SIMULATOR_ID" || true
+          fi
