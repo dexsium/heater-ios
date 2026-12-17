@@ -1,8 +1,7 @@
 import Foundation
 import Combine
 
-// Bonjour is only a way to suggest an address. The setup flow still verifies
-// /api/info and asks the user to confirm the selected module.
+// Bonjour suggests addresses; setup verifies the module identifier via /api/info.
 final class ModuleDiscovery: NSObject, ObservableObject, NetServiceBrowserDelegate, NetServiceDelegate {
     struct Candidate: Identifiable {
         let id: String

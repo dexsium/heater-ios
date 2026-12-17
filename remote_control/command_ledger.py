@@ -31,10 +31,13 @@ class CommandLedger:
                 CREATE UNIQUE INDEX IF NOT EXISTS one_unresolved_per_device
                     ON commands(device_id) WHERE status = 'reserved';
             """)
+            columns = {row[1] for row in db.execute('PRAGMA table_info(commands)')}
+            if 'action' not in columns:
+                db.execute("ALTER TABLE commands ADD COLUMN action TEXT NOT NULL DEFAULT 'power'")
 
     def lookup(self, command_id):
         with closing(sqlite3.connect(self.path)) as db:
-            return db.execute('SELECT device_id, desired_on, status FROM commands WHERE command_id = ?',
+            return db.execute('SELECT device_id, desired_on, status, action FROM commands WHERE command_id = ?',
                               (command_id,)).fetchone()
 
     def unresolved(self, device_id):
@@ -42,7 +45,7 @@ class CommandLedger:
             return db.execute("SELECT 1 FROM commands WHERE device_id = ? AND status = 'reserved'",
                               (device_id,)).fetchone() is not None
 
-    def reserve_dispatch(self, command_id, device_id, desired_on):
+    def reserve_dispatch(self, command_id, device_id, desired_on, action='power'):
         """Return True once only; False for the same request replayed.
 
         A True result is durably recorded *before* any send. If the process
@@ -53,20 +56,22 @@ class CommandLedger:
             raise ValueError('command and device IDs are required')
         if not isinstance(desired_on, bool):
             raise ValueError('desired_on must be a boolean')
+        if action not in ('power', 'up', 'down', 'mode'):
+            raise ValueError('unsupported action')
         with closing(sqlite3.connect(self.path, timeout=5, isolation_level=None)) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT device_id, desired_on FROM commands WHERE command_id = ?',
+            row = db.execute('SELECT device_id, desired_on, action FROM commands WHERE command_id = ?',
                              (command_id,)).fetchone()
             if row:
-                if row != (device_id, int(desired_on)):
+                if row != (device_id, int(desired_on), action):
                     raise CommandConflict('command ID reused with different request')
                 db.commit()
                 return False
             if db.execute("SELECT 1 FROM commands WHERE device_id = ? AND status = 'reserved'",
                           (device_id,)).fetchone():
                 raise DeviceBusy('an earlier command has an unresolved outcome')
-            db.execute("INSERT INTO commands VALUES (?, ?, ?, 'reserved')",
-                       (command_id, device_id, int(desired_on)))
+            db.execute("INSERT INTO commands (command_id, device_id, desired_on, status, action) VALUES (?, ?, ?, 'reserved', ?)",
+                       (command_id, device_id, int(desired_on), action))
             db.commit()
             return True
 

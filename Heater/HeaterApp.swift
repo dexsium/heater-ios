@@ -105,7 +105,7 @@ private struct DeviceRow: View {
             guard enabled else { return }
             while !Task.isCancelled {
                 do {
-                    let current = try await store.readStatus(host: device.host)
+                    let current = try await store.readStatus(for: device)
                     guard !Task.isCancelled else { return }
                     status = current; connected = true; attempted = true
                     store.observe(device: device, status: current)
@@ -155,10 +155,10 @@ struct Dashboard: View {
                             Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
                             HStack {
-                                Text(store.status?.mode == "MANUAL" ? "Уровень мощности" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                                Text(store.status?.mode == "MANUAL" ? "Частота насоса" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust)
-                                Text(store.status?.completeTelemetry == true && store.status?.mode == "AUTO" ? store.status?.setpoint.map { "\(Int($0)) °C" } ?? "—" : "—").font(.title2.bold()).foregroundStyle(amber)
+                                Text(adjustmentValue).font(.title2.bold()).foregroundStyle(amber)
                                 Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust)
                             }.padding().background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                         }.padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
@@ -199,12 +199,21 @@ struct Dashboard: View {
         guard let status = store.status, status.fresh else { return "Нет ответа отопителя" }
         return status.russianState
     }
-    var canAdjust: Bool { store.status?.completeTelemetry == true && store.status?.mode == "AUTO" && !store.busy }
+    var canAdjust: Bool {
+        guard let status = store.status, status.completeTelemetry, !store.busy else { return false }
+        return status.mode == "AUTO" ? status.setpoint != nil : status.mode == "MANUAL" && status.pump != nil
+    }
+    var adjustmentValue: String {
+        guard let status = store.status, status.completeTelemetry else { return "—" }
+        if status.mode == "AUTO", let value = status.setpoint { return "\(Int(value)) °C" }
+        if status.mode == "MANUAL", let value = status.pump { return String(format: "%.1f Гц", value) }
+        return "—"
+    }
     func modeButton(_ label: String, value: String, device: SavedDevice) -> some View {
         let current = store.status?.completeTelemetry == true ? store.status?.mode : nil
         let known = current == "AUTO" || current == "MANUAL"
         return Button {
-            if known && current != value { Task { await store.command("mode", device: device) } }
+            if known && current != value { Task { await store.command("mode", device: device, desiredMode: value) } }
         } label: {
             Text(label).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(current == value ? Color.black : Color.white)

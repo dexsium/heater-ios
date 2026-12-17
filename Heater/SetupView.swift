@@ -13,6 +13,8 @@ struct SetupView: View {
     @State private var name = "Отопитель"
     @State private var protocolVersion = "V2"
     @State private var moduleName = "DieselPilot"
+    @State private var expectedModuleID: String?
+    @State private var matchingModule = false
     @State private var confirmModule = false
     @State private var foundInHomeNetwork = false
     @State private var deliveryConfirmed = false
@@ -20,6 +22,10 @@ struct SetupView: View {
     @State private var working = false
     @State private var pairingTask: Task<Void, Never>?
     @State private var pairingModuleOnline = false
+    @State private var cloudAddress = "https://162.35.229.162:10443"
+    @State private var cloudToken = ""
+    @State private var cloudRegistration: CloudDeviceRegistration?
+    @State private var cloudMayHaveConfigured = false
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -62,7 +68,7 @@ struct SetupView: View {
                         Label("Подключите iPhone к домашней сети", systemImage: "wifi")
                         Label(confirmModule ? "Модуль обнаружен" : "Ожидаем обнаружение модуля", systemImage: confirmModule ? "checkmark.circle" : "magnifyingglass")
                             .foregroundStyle(confirmModule ? Color.green : Color.secondary)
-                        Text("Подключите iPhone к домашней сети. Узнайте адрес ESP32 в настройках роутера и введите его ниже. Если модулей несколько, подтвердите адрес нужной платы.")
+                        Text("Подключите iPhone к домашней сети. Приложение найдёт тот же модуль автоматически. Если поиск не сработает, укажите его адрес.")
                         TextField("Адрес модуля", text: $host).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
                         Button("Проверить подключение") { Task { await checkAfterWiFi() } }.buttonStyle(ActionStyle())
                         Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
@@ -73,10 +79,6 @@ struct SetupView: View {
                             Button { host = candidate.host; discovery.stop(); Task { await checkAfterWiFi() } } label: {
                                 Label(candidate.name, systemImage: "wifi").frame(maxWidth: .infinity, alignment: .leading)
                             }.accessibilityHint("Проверить найденный модуль")
-                        }
-                        if confirmModule {
-                            Text("Модуль ответил. Убедитесь, что это та же плата: прошивка не предоставляет надёжный идентификатор.")
-                            Button("Это мой модуль — продолжить") { step = 3 }.buttonStyle(ActionStyle())
                         }
                         Button("Изменить параметры сети") { step = 1; error = nil }
                         if error != nil { Button("Не удалось подключиться к Wi‑Fi") { step = 7; error = nil } }
@@ -89,7 +91,12 @@ struct SetupView: View {
                     case 4:
                         Text("Устройство добавлено").font(.title.bold())
                         TextField("Название", text: $name).textFieldStyle(.roundedBorder)
-                        Button("Сохранить") { store.devices.append(SavedDevice(name: name, host: host)); dismiss() }.buttonStyle(ActionStyle())
+                        Text("Настройте доступ через интернет, чтобы управлять отопителем вне домашней сети.").foregroundStyle(.secondary)
+                        Button("Добавить устройство") { Task { await finishCloudPairing() } }.buttonStyle(ActionStyle())
+                        if cloudMayHaveConfigured && cloudRegistration != nil {
+                            Button("Сохранить и проверить подключение позже") { saveCloudDevice() }
+                        }
+                        Button("Сохранить только для домашней сети") { store.devices.append(SavedDevice(name: name, host: host)); dismiss() }
                     case 5:
                         Image(systemName: "cpu").font(.system(size: 48)).foregroundStyle(.orange)
                         Text("Модуль найден").font(.title.bold())
@@ -126,6 +133,15 @@ struct SetupView: View {
                     }
                 }
                 .onChange(of: host) { _, _ in confirmModule = false }
+                .onChange(of: discovery.candidates.map(\.host)) { _, _ in
+                    if step == 2 { Task { await matchDiscoveredModule() } }
+                }
+                .task(id: step) {
+                    while step == 2 && !Task.isCancelled {
+                        if !discovery.searching { discovery.start() }
+                        try? await Task.sleep(nanoseconds: 12_000_000_000)
+                    }
+                }
                 .onDisappear { discovery.stop(); pairingTask?.cancel() }
         }
     }
@@ -145,6 +161,7 @@ struct SetupView: View {
         do {
             let info = try await store.api.info(host: host)
             moduleName = info.hostname ?? "DieselPilot"
+            expectedModuleID = info.moduleID
             foundInHomeNetwork = info.wifiMode == "STA"
             error = nil; step = 5
         } catch { self.error = nil; step = 6 }
@@ -163,9 +180,29 @@ struct SetupView: View {
             let info = try await store.api.info(host: candidate)
             guard candidate == host else { return }
             guard info.wifiMode == "STA" else { error = "Модуль пока не подключён к домашней сети."; return }
-            error = nil; confirmModule = true
+            if let expectedModuleID, info.moduleID != expectedModuleID {
+                error = "Найден другой модуль. Продолжаем поиск."; return
+            }
+            error = nil; confirmModule = true; step = 3
         }
         catch { self.error = "Модуль не найден. Проверьте сеть и адрес. При неверном пароле вернитесь к настройке Wi‑Fi." }
+    }
+    func matchDiscoveredModule() async {
+        guard step == 2, !matchingModule, let expectedModuleID else { return }
+        matchingModule = true
+        defer { matchingModule = false }
+        for candidate in discovery.candidates {
+            guard step == 2, !Task.isCancelled else { return }
+            if let info = try? await store.api.info(host: candidate.host),
+               info.wifiMode == "STA", info.moduleID == expectedModuleID {
+                host = candidate.host
+                discovery.stop()
+                confirmModule = true
+                error = nil
+                step = 3
+                return
+            }
+        }
     }
     func pair() async {
         working = true; pairingModuleOnline = false
@@ -196,6 +233,44 @@ struct SetupView: View {
         working = true; defer { working = false }
         do { let status = try await store.readStatus(host: host); if status.fresh { error = nil; step = 4 } else { error = "Нет актуального ответа отопителя." } }
         catch { self.error = "Модуль недоступен." }
+    }
+    func finishCloudPairing() async {
+        working = true; defer { working = false }
+        do {
+            guard let url = URL(string: cloudAddress) else { throw CloudClient.Failure.invalidURL }
+            if cloudToken.isEmpty {
+                if let saved = try CloudTokenStore.load(account: cloudAddress) { cloudToken = saved }
+                else {
+                    cloudToken = try await CloudClient.createAccount(baseURL: url)
+                    try CloudTokenStore.save(cloudToken, account: cloudAddress)
+                }
+            }
+            let client = try CloudClient(baseURL: url, ownerToken: cloudToken)
+            let pairSession = try await CloudProvisioner.start(moduleHost: host)
+            let registration: CloudDeviceRegistration
+            if let existing = cloudRegistration { registration = existing }
+            else { registration = try await client.registerDevice(); cloudRegistration = registration }
+            try CloudTokenStore.save(cloudToken, account: cloudAddress)
+            do {
+                try await CloudProvisioner.configure(moduleHost: host, serverURL: url,
+                                                     registration: registration, pairSession: pairSession)
+            } catch let failure as CloudProvisioner.Failure {
+                cloudMayHaveConfigured = false
+                throw failure
+            } catch {
+                cloudMayHaveConfigured = true
+                throw error
+            }
+            saveCloudDevice()
+        } catch {
+            self.error = "Не удалось завершить подключение. Проверьте интернет и связь с модулем. Если модуль уже перезагрузился, сохраните устройство и проверьте его позже."
+        }
+    }
+    func saveCloudDevice() {
+        guard let registration = cloudRegistration else { return }
+        store.devices.append(SavedDevice(name: name, host: host, cloudDeviceID: registration.deviceID, cloudBaseURL: cloudAddress))
+        cloudToken = ""; cloudRegistration = nil
+        dismiss()
     }
     private func previousStep() {
         error = nil

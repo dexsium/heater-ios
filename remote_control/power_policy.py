@@ -21,6 +21,10 @@ class Status:
     radio_valid: bool
     radio_age_ms: int
     received_at: float
+    mode: str | None = None
+    version: str | None = None
+    setpoint: float | None = None
+    pump: float | None = None
 
 
 def decide_power(*, desired_on: bool, status: Status | None, now: float,

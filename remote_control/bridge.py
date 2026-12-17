@@ -36,7 +36,7 @@ class Bridge:
         with self._lock:
             self.coordinator.disconnected(device_id, session)
 
-    def report(self, device_id, session, state, radio_valid, radio_age_ms):
+    def report(self, device_id, session, state, radio_valid, radio_age_ms, fields=None):
         if not isinstance(state, str) or not isinstance(radio_valid, bool):
             raise ValueError('invalid report')
         if isinstance(radio_age_ms, bool) or not isinstance(radio_age_ms, int) or not 0 <= radio_age_ms <= 2**32 - 1:
@@ -45,8 +45,11 @@ class Bridge:
         if not math.isfinite(now):
             raise ValueError('invalid server clock')
         with self._lock:
+            fields = fields or {}
             return self.coordinator.observe(device_id, session,
-                Status(state=state, radio_valid=radio_valid, radio_age_ms=radio_age_ms, received_at=now))
+                Status(state=state, radio_valid=radio_valid, radio_age_ms=radio_age_ms, received_at=now,
+                       mode=fields.get('mode'), version=fields.get('version'),
+                       setpoint=fields.get('setpoint'), pump=fields.get('pump')))
 
     def request_power(self, owner_id, device_id, command_id, desired_on):
         """Return a decision, not a delivery or confirmation of heater state."""
@@ -61,6 +64,12 @@ class Bridge:
             if not self.enrollment.is_owner(device_id, owner_id):
                 raise AccessDenied('device not owned by user')
             return self.coordinator.snapshot(device_id, self.clock())
+
+    def request_adjustment(self, owner_id, device_id, command_id, action, target_mode=None):
+        with self._lock:
+            if not self.enrollment.is_owner(device_id, owner_id):
+                raise AccessDenied('device not owned by user')
+            return self.coordinator.request_adjustment(device_id, command_id, action, self.clock(), target_mode)
 
     def dispatch_is_current(self, device_id, session, desired_on):
         with self._lock:

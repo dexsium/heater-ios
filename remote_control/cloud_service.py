@@ -6,9 +6,10 @@ command outcome reconciliation, full telemetry and hardware validation.
 """
 
 import asyncio
-import hmac
+import math
 import secrets
 import time
+from collections import deque
 
 from aiohttp import web, WSMsgType
 
@@ -19,35 +20,53 @@ from remote_control.enrollment import EnrollmentError
 
 
 class CloudService:
-    def __init__(self, enrollment, ledger, owner_token, *, clock=time.monotonic, wall=time.time):
-        if not isinstance(owner_token, str) or not owner_token.isascii() or len(owner_token) < 43:
-            raise ValueError('owner token must be a high-entropy ASCII secret')
+    def __init__(self, enrollment, ledger, accounts, *, clock=time.monotonic, wall=time.time):
         self.enrollment = enrollment
         self.bridge = Bridge(enrollment, ledger, clock)
-        self.owner_token = owner_token
-        self.owner_id = 'owner'
+        self.accounts = accounts
+        self.registrations = deque()
         self.wall = wall
         self.lock = asyncio.Lock()
         self.sockets = {}
         self.pending = {}
         self.radio_sequences = {}
         self.radio_samples = {}
+        self.telemetry_fields = {}
 
     def app(self):
         app = web.Application(client_max_size=4096)
         app.add_routes([
+            web.post('/v1/accounts', self.create_account),
             web.post('/v1/devices', self.create_device),
             web.get('/v1/devices/{device_id}/status', self.status),
             web.post('/v1/devices/{device_id}/power', self.power),
+            web.post('/v1/devices/{device_id}/adjustment', self.adjustment),
             web.get('/v1/device-channel/{device_id}', self.device_channel),
         ])
         return app
 
     def require_owner(self, request):
         supplied = request.headers.get('Authorization', '')
-        expected = 'Bearer ' + self.owner_token
-        if not supplied.isascii() or not hmac.compare_digest(supplied, expected):
+        if not supplied.startswith('Bearer '):
             raise web.HTTPUnauthorized()
+        owner_id = self.accounts.identify(supplied.removeprefix('Bearer '))
+        if owner_id is None:
+            raise web.HTTPUnauthorized()
+        return owner_id
+
+    async def create_account(self, request):
+        # A global limit avoids trusting spoofable forwarded IP headers.
+        now = time.monotonic()
+        while self.registrations and now - self.registrations[0] >= 60:
+            self.registrations.popleft()
+        if len(self.registrations) >= 10:
+            raise web.HTTPTooManyRequests()
+        self.registrations.append(now)
+        try:
+            token = self.accounts.create()
+        except ValueError:
+            raise web.HTTPServiceUnavailable()
+        return web.json_response({'owner_token': token}, headers={'Cache-Control': 'no-store'})
 
     @staticmethod
     async def json_object(request):
@@ -60,24 +79,51 @@ class CloudService:
         return body
 
     async def create_device(self, request):
-        self.require_owner(request)
+        owner_id = self.require_owner(request)
         device_id = secrets.token_urlsafe(24)
         key, claim = self.enrollment.provision(device_id, self.wall())
-        self.enrollment.claim(device_id, claim, self.owner_id, self.wall())
+        self.enrollment.claim(device_id, claim, owner_id, self.wall())
         # Returned only over TLS to the authenticated owner. No URL or logs.
         return web.json_response({'device_id': device_id, 'device_key': key},
                                  headers={'Cache-Control': 'no-store'})
 
     async def status(self, request):
-        self.require_owner(request)
-        try:
-            result = self.bridge.snapshot(self.owner_id, request.match_info['device_id'])
-        except AccessDenied:
-            raise web.HTTPNotFound()
-        return web.json_response(result, headers={'Cache-Control': 'no-store'})
+        owner_id = self.require_owner(request)
+        device_id = request.match_info['device_id']
+        async with self.lock:
+            if not self.enrollment.is_owner(device_id, owner_id):
+                raise web.HTTPNotFound()
+            online, sample, age = self.bridge.coordinator.telemetry(device_id, self.bridge.clock())
+            result = {'online': online, 'state': sample.state if sample else None,
+                      'radioValid': sample is not None, 'radioAgeMs': age}
+            if sample:
+                result.update(self.telemetry_fields.get(device_id, {}))
+            return web.json_response(result, headers={'Cache-Control': 'no-store'})
+
+    @staticmethod
+    def fields(data):
+        result = {}
+        for key in ('voltage', 'ambient', 'case', 'setpoint', 'pump'):
+            value = data.get(key)
+            if value is not None:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > 10000:
+                    raise ValueError('invalid telemetry')
+                result[key] = value
+        for key, allowed in (('mode', ('AUTO', 'MANUAL')), ('version', ('V1', 'V2'))):
+            value = data.get(key)
+            if value is not None:
+                if value not in allowed:
+                    raise ValueError('invalid telemetry')
+                result[key] = value
+        value = data.get('errorName')
+        if value is not None:
+            if not isinstance(value, str) or not value.isascii() or len(value) > 32:
+                raise ValueError('invalid telemetry')
+            result['errorName'] = value
+        return result
 
     async def power(self, request):
-        self.require_owner(request)
+        owner_id = self.require_owner(request)
         body = await self.json_object(request)
         command_id, desired_on = body.get('command_id'), body.get('desired_on')
         if not isinstance(command_id, str) or not command_id.isascii() or not 16 <= len(command_id) <= 128 or not isinstance(desired_on, bool):
@@ -85,7 +131,7 @@ class CloudService:
         device_id = request.match_info['device_id']
         async with self.lock:
             try:
-                outcome, session_id = self.bridge.request_power(self.owner_id, device_id, command_id, desired_on)
+                outcome, session_id = self.bridge.request_power(owner_id, device_id, command_id, desired_on)
             except AccessDenied:
                 raise web.HTTPNotFound()
             except CommandConflict:
@@ -94,12 +140,47 @@ class CloudService:
                 connection = self.sockets.get(device_id)
                 if not connection or connection[0] != session_id or connection[1].closed or not self.bridge.dispatch_is_current(device_id, session_id, desired_on):
                     return web.json_response({'result': 'unknown'}, status=202)
+                now = self.wall()
+                if not math.isfinite(now) or now < 1700000000:
+                    return web.json_response({'result': 'unknown'}, status=202)
                 try:
-                    await asyncio.wait_for(connection[1].send_json({'type': 'power', 'id': command_id, 'desired_on': desired_on}), timeout=2)
+                    await asyncio.wait_for(connection[1].send_json({'type': 'power', 'id': command_id, 'desired_on': desired_on,
+                                                                     'expires_at': int(now) + 5}), timeout=2)
                 except (ConnectionError, RuntimeError, asyncio.TimeoutError):
                     return web.json_response({'result': 'unknown'}, status=202)
                 self.pending[device_id] = {'id': command_id, 'session': session_id,
-                                           'desired_on': desired_on, 'baseline': None}
+                                           'action': 'power', 'desired_on': desired_on, 'baseline': None}
+                return web.json_response({'result': 'sent_unconfirmed'}, status=202)
+            return web.json_response({'result': outcome.value})
+
+    async def adjustment(self, request):
+        owner_id = self.require_owner(request)
+        body = await self.json_object(request)
+        command_id, action, target_mode = body.get('command_id'), body.get('action'), body.get('target_mode')
+        if not isinstance(command_id, str) or not command_id.isascii() or not 16 <= len(command_id) <= 128 or action not in ('up', 'down', 'mode') or (action == 'mode' and target_mode not in ('AUTO', 'MANUAL')):
+            raise web.HTTPBadRequest()
+        device_id = request.match_info['device_id']
+        async with self.lock:
+            try:
+                outcome, session_id, value = self.bridge.request_adjustment(owner_id, device_id, command_id, action, target_mode)
+            except AccessDenied:
+                raise web.HTTPNotFound()
+            except CommandConflict:
+                raise web.HTTPConflict()
+            if outcome == Outcome.SEND_ONCE:
+                connection = self.sockets.get(device_id)
+                now = self.wall()
+                if not connection or connection[0] != session_id or connection[1].closed or not math.isfinite(now) or now < 1700000000:
+                    return web.json_response({'result': 'unknown'}, status=202)
+                message = {'type': 'adjustment', 'id': command_id, 'action': action, 'expires_at': int(now) + 5}
+                if action == 'mode':
+                    message['target_mode'] = target_mode
+                try:
+                    await asyncio.wait_for(connection[1].send_json(message), timeout=2)
+                except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+                    return web.json_response({'result': 'unknown'}, status=202)
+                self.pending[device_id] = {'id': command_id, 'session': session_id, 'action': action,
+                                           'value': value, 'target_mode': target_mode, 'baseline': None}
                 return web.json_response({'result': 'sent_unconfirmed'}, status=202)
             return web.json_response({'result': outcome.value})
 
@@ -123,6 +204,7 @@ class CloudService:
                 self.sockets[device_id] = (session, ws)
                 self.radio_sequences[device_id] = (session, -1)
                 self.radio_samples.pop(device_id, None)
+                self.telemetry_fields.pop(device_id, None)
             if old:
                 await old[1].close()
             async for message in ws:
@@ -136,6 +218,7 @@ class CloudService:
                         if self.sockets.get(device_id, (None,))[0] != session:
                             break
                         if data.get('type') == 'status':
+                            fields = self.fields(data)
                             sequence = data['radio_seq']
                             last = self.radio_sequences[device_id][1]
                             if isinstance(sequence, bool) or not isinstance(sequence, int) or not 0 <= sequence <= 2**53 - 1 or sequence < last:
@@ -149,15 +232,24 @@ class CloudService:
                                 if data['state'] != sample['state'] or now < sample['time']:
                                     raise ValueError('same radio frame cannot change state')
                                 age = min(2**32 - 1, max(age, sample['age'] + int((now - sample['time']) * 1000)))
-                            accepted = self.bridge.report(device_id, session, data['state'], data['radio_valid'], age)
+                            accepted = self.bridge.report(device_id, session, data['state'], data['radio_valid'], age, fields)
                             if not accepted:
                                 break
                             self.radio_sequences[device_id] = (session, sequence)
                             self.radio_samples[device_id] = {'sequence': sequence, 'state': data['state'],
                                                               'age': age, 'time': now}
+                            self.telemetry_fields[device_id] = fields
                             pending = self.pending.get(device_id)
-                            target = 'RUNNING' if pending and pending['desired_on'] else 'OFF'
-                            if pending and pending['session'] == session and pending['baseline'] is not None and sequence > pending['baseline'] and data['radio_valid'] and age < 30000 and data['state'] == target:
+                            confirmed = False
+                            if pending and pending['action'] == 'power':
+                                confirmed = data['state'] == ('RUNNING' if pending['desired_on'] else 'OFF')
+                            elif pending and pending['action'] == 'mode':
+                                confirmed = fields.get('mode') == pending['target_mode']
+                            elif pending and pending['action'] in ('up', 'down') and fields.get('mode') == pending['value']['mode']:
+                                measurement = fields.get('setpoint' if fields.get('mode') == 'AUTO' else 'pump')
+                                if measurement is not None:
+                                    confirmed = measurement > pending['value']['value'] if pending['action'] == 'up' else measurement < pending['value']['value']
+                            if pending and pending['session'] == session and pending['baseline'] is not None and sequence > pending['baseline'] and data['radio_valid'] and age < 30000 and confirmed:
                                 self.bridge.coordinator.ledger.resolve(pending['id'])
                                 del self.pending[device_id]
                         elif data.get('type') == 'command_sent':
@@ -166,6 +258,12 @@ class CloudService:
                             if not pending or pending['session'] != session or pending['id'] != data['id'] or pending['baseline'] is not None or isinstance(baseline, bool) or not isinstance(baseline, int) or baseline < 0 or baseline < self.radio_sequences[device_id][1] or baseline > 2**53 - 1:
                                 raise ValueError('invalid command acknowledgement')
                             pending['baseline'] = baseline
+                        elif data.get('type') == 'command_rejected':
+                            pending = self.pending.get(device_id)
+                            if not pending or pending['session'] != session or pending['id'] != data['id'] or pending['baseline'] is not None:
+                                raise ValueError('invalid command rejection')
+                            self.bridge.coordinator.ledger.resolve(pending['id'])
+                            del self.pending[device_id]
                         else:
                             raise ValueError('unsupported message')
                 except (ValueError, KeyError, TypeError):
@@ -176,6 +274,7 @@ class CloudService:
                     self.sockets.pop(device_id, None)
                     self.radio_sequences.pop(device_id, None)
                     self.radio_samples.pop(device_id, None)
+                    self.telemetry_fields.pop(device_id, None)
                 pending = self.pending.get(device_id)
                 if pending and pending['session'] == session:
                     del self.pending[device_id]  # Ledger stays unresolved on disconnect.

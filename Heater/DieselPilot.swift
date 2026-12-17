@@ -64,6 +64,7 @@ struct ModuleInfo: Decodable {
     let wifiMode: String?
     let ip: String?
     let version: String?
+    let moduleID: String?
 }
 
 protocol HeaterAPI {
@@ -130,6 +131,8 @@ struct SavedDevice: Codable, Identifiable {
     var id = UUID()
     var name: String
     var host: String
+    var cloudDeviceID: String? = nil
+    var cloudBaseURL: String? = nil
 }
 
 @MainActor final class HeaterStore: ObservableObject {
@@ -164,13 +167,29 @@ struct SavedDevice: Codable, Identifiable {
         defer { statusRequests.removeValue(forKey: host) }
         return try await task.value
     }
+    private func cloudClient(for device: SavedDevice) throws -> (CloudClient, String)? {
+        guard let id = device.cloudDeviceID, let address = device.cloudBaseURL else { return nil }
+        guard let url = URL(string: address), let token = try CloudTokenStore.load(account: address) else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        return (try CloudClient(baseURL: url, ownerToken: token), id)
+    }
+    func readStatus(for device: SavedDevice) async throws -> HeaterStatus {
+        guard let (client, id) = try cloudClient(for: device) else { return try await readStatus(host: device.host) }
+        let response = try await client.status(deviceID: id)
+        guard response.online else { throw URLError(.notConnectedToInternet) }
+        let encoded = try JSONEncoder().encode(response)
+        guard var fields = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { throw URLError(.cannotParseResponse) }
+        if response.state == nil { fields["state"] = "UNKNOWN"; fields["radioValid"] = false }
+        return try JSONDecoder().decode(HeaterStatus.self, from: JSONSerialization.data(withJSONObject: fields))
+    }
     func observe(device: SavedDevice, status: HeaterStatus?) { notifications.observe(device: device, status: status) }
     func refresh(_ device: SavedDevice) async {
         guard !polling, !busy else { return }
         polling = true
         defer { polling = false }
         do {
-            let current = try await readStatus(host: device.host)
+            let current = try await readStatus(for: device)
             status = current; moduleOnline = true
             notifications.observe(device: device, status: current)
         } catch {
@@ -179,8 +198,12 @@ struct SavedDevice: Codable, Identifiable {
             notifications.observe(device: device, status: nil)
         }
     }
-    func command(_ value: String, device: SavedDevice) async {
+    func command(_ value: String, device: SavedDevice, desiredMode: String? = nil) async {
         guard !busy, !polling else { return }
+        if device.cloudDeviceID != nil {
+            await cloudCommand(value, device: device, desiredMode: desiredMode)
+            return
+        }
         busy = true
         defer { busy = false }
         var sent = false
@@ -196,6 +219,7 @@ struct SavedDevice: Codable, Identifiable {
                 message = "Нет подтверждённых данных для изменения настройки."
                 return
             }
+            if value == "mode", let desiredMode, current.mode == desiredMode { return }
             sent = true
             _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 10)
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -205,7 +229,9 @@ struct SavedDevice: Codable, Identifiable {
                 switch value {
                 case "power": confirmed = current.state == "OFF" ? ["STARTUP", "WARMING", "WARM WAIT", "PRE-RUN", "RUNNING"].contains(next.state) : ["SHUTDOWN", "SHUTTING", "COOLING", "OFF"].contains(next.state)
                 case "mode": confirmed = current.mode != nil && next.mode != nil && current.mode != next.mode
-                case "up", "down": confirmed = current.setpoint != nil && next.setpoint != nil && current.setpoint != next.setpoint
+                case "up", "down":
+                    if current.mode == "AUTO" { confirmed = current.setpoint != nil && next.setpoint != nil && current.setpoint != next.setpoint }
+                    else { confirmed = current.mode == "MANUAL" && current.pump != nil && next.pump != nil && current.pump != next.pump }
                 default: confirmed = false
                 }
             } else { confirmed = false }
@@ -219,6 +245,51 @@ struct SavedDevice: Codable, Identifiable {
             do { status = try await readStatus(host: device.host); moduleOnline = true }
             catch { status = nil; moduleOnline = false }
             message = "Команда не подтверждена. Проверьте состояние отопителя."
+        }
+    }
+    private func cloudCommand(_ value: String, device: SavedDevice, desiredMode: String?) async {
+        busy = true
+        defer { busy = false }
+        guard ["power", "up", "down", "mode"].contains(value) else { return }
+        var sent = false
+        do {
+            guard let (client, id) = try cloudClient(for: device) else { throw URLError(.userAuthenticationRequired) }
+            let current = try await readStatus(for: device)
+            status = current
+            moduleOnline = true
+            guard current.stablePower, value == "power" || current.completeTelemetry else {
+                message = "Нет актуального подтверждения состояния отопителя."; return
+            }
+            if value == "mode", !["AUTO", "MANUAL"].contains(desiredMode ?? "") { return }
+            if value == "mode", let desiredMode, current.mode == desiredMode { return }
+            sent = true
+            let result: CloudPowerResponse
+            if value == "power" {
+                result = try await client.requestPower(deviceID: id, commandID: UUID(), desiredOn: current.state == "OFF")
+            } else {
+                result = try await client.requestAdjustment(deviceID: id, commandID: UUID(), action: value, targetMode: desiredMode)
+            }
+            if result.result == "already_set" { return }
+            guard result.result == "sent_unconfirmed" else {
+                message = "Команда не отправлена или её результат неизвестен. Проверьте состояние отопителя."
+                return
+            }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let next = try await readStatus(for: device)
+            status = next
+            let confirmed: Bool
+            if !next.fresh { confirmed = false }
+            else if value == "power" { confirmed = current.state == "OFF" ? next.state == "RUNNING" : next.state == "OFF" }
+            else if value == "mode" { confirmed = desiredMode != nil && next.mode == desiredMode }
+            else if current.mode == next.mode, current.mode == "AUTO", let before = current.setpoint, let after = next.setpoint {
+                confirmed = value == "up" ? after > before : after < before
+            } else if current.mode == next.mode, current.mode == "MANUAL", let before = current.pump, let after = next.pump {
+                confirmed = value == "up" ? after > before : after < before
+            } else { confirmed = false }
+            if !confirmed { message = "Команда отправлена, но новое состояние ещё не подтверждено." }
+        } catch {
+            if !sent { status = nil; moduleOnline = false }
+            message = sent ? "Команда не подтверждена. Проверьте состояние отопителя." : "Не удалось прочитать состояние. Команда не отправлена."
         }
     }
 }

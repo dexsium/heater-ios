@@ -12,13 +12,32 @@ struct CloudDeviceRegistration: Decodable {
     }
 }
 
-struct CloudDeviceStatus: Decodable {
+struct CloudDeviceStatus: Codable {
     let online: Bool
     let state: String?
+    let radioValid: Bool?
+    let radioAgeMs: UInt64?
+    let voltage: Double?
+    let ambient: Double?
+    let setpoint: Double?
+    let pump: Double?
+    let mode: String?
+    let version: String?
+    let errorName: String?
+    let caseTemperature: Double?
+    enum CodingKeys: String, CodingKey {
+        case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName
+        case caseTemperature = "case"
+    }
 }
 
 struct CloudPowerResponse: Decodable {
     let result: String
+}
+
+private struct CloudAccount: Decodable {
+    let ownerToken: String
+    enum CodingKeys: String, CodingKey { case ownerToken = "owner_token" }
 }
 
 final class CloudClient {
@@ -26,6 +45,30 @@ final class CloudClient {
     private let baseURL: URL
     private let ownerToken: String
     private let session: URLSession
+
+    static func createAccount(baseURL: URL) async throws -> String {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https", components.host != nil,
+              components.user == nil, components.password == nil, components.query == nil,
+              components.fragment == nil, components.path.isEmpty || components.path == "/" else {
+            throw Failure.invalidURL
+        }
+        components.path = "/v1/accounts"
+        guard let url = components.url else { throw Failure.invalidURL }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration, delegate: CloudNoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode), data.count <= 4096 else {
+            throw Failure.response
+        }
+        return try JSONDecoder().decode(CloudAccount.self, from: data).ownerToken
+    }
 
     init(baseURL: URL, ownerToken: String, session: URLSession = .shared) throws {
         guard let components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
@@ -53,6 +96,16 @@ final class CloudClient {
     func requestPower(deviceID: String, commandID: UUID, desiredOn: Bool) async throws -> CloudPowerResponse {
         let body = try JSONSerialization.data(withJSONObject: ["command_id": commandID.uuidString, "desired_on": desiredOn])
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/power", method: "POST", body: body)
+    }
+
+    func requestAdjustment(deviceID: String, commandID: UUID, action: String, targetMode: String? = nil) async throws -> CloudPowerResponse {
+        guard ["up", "down", "mode"].contains(action), action != "mode" || ["AUTO", "MANUAL"].contains(targetMode ?? "") else {
+            throw Failure.response
+        }
+        var object: [String: Any] = ["command_id": commandID.uuidString, "action": action]
+        if let targetMode { object["target_mode"] = targetMode }
+        let body = try JSONSerialization.data(withJSONObject: object)
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/adjustment", method: "POST", body: body)
     }
 
     private func validDeviceID(_ value: String) throws -> String {

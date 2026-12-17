@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the short-lived heater certificate regularly
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

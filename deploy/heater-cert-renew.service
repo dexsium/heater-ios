@@ -1,0 +1,7 @@
+[Unit]
+Description=Renew the heater IP certificate
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/heater-cloud/certbot/bin/certbot renew --config-dir /etc/heater-certbot --work-dir /var/lib/heater-certbot --logs-dir /var/log/heater-certbot --quiet --deploy-hook "/usr/bin/systemctl reload nginx"

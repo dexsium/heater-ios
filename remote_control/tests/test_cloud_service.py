@@ -7,6 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from remote_control.cloud_service import CloudService
 from remote_control.command_ledger import CommandLedger
 from remote_control.enrollment import EnrollmentStore
+from remote_control.accounts import AccountStore
 
 
 class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -15,11 +16,12 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         path = pathlib.Path(self.tmp.name)
         self.now = 100.0
         service = CloudService(EnrollmentStore(path / 'enrollment.sqlite'),
-                               CommandLedger(path / 'ledger.sqlite'), 'x' * 43,
-                               clock=lambda: self.now, wall=lambda: 100.0)
+                               CommandLedger(path / 'ledger.sqlite'), AccountStore(path / 'accounts.sqlite'),
+                               clock=lambda: self.now, wall=lambda: 1800000000.0)
         self.client = TestClient(TestServer(service.app()))
         await self.client.start_server()
-        self.headers = {'Authorization': 'Bearer ' + 'x' * 43}
+        account = await self.client.post('/v1/accounts')
+        self.headers = {'Authorization': 'Bearer ' + (await account.json())['owner_token']}
 
     async def asyncTearDown(self):
         await self.client.close()
@@ -36,11 +38,16 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         device = await self.register()
         url = '/v1/device-channel/' + device['device_id']
         ws = await self.client.ws_connect(url, headers={'Authorization': 'Bearer ' + device['device_key']})
-        await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 1})
+        await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0,
+                            'radio_seq': 1, 'voltage': 12.6, 'ambient': 9, 'version': 'V2'})
         status_url = '/v1/devices/' + device['device_id'] + '/status'
         for _ in range(20):
             response = await self.client.get(status_url, headers=self.headers)
-            if (await response.json()).get('state') == 'OFF':
+            data = await response.json()
+            if data.get('state') == 'OFF':
+                self.assertEqual(data['voltage'], 12.6)
+                self.assertEqual(data['ambient'], 9)
+                self.assertTrue(data['radioValid'])
                 break
             import asyncio
             await asyncio.sleep(.01)
@@ -52,7 +59,7 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 202)
         self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
         message = await ws.receive_json(timeout=2)
-        self.assertEqual(message, {'type': 'power', 'id': command['command_id'], 'desired_on': True})
+        self.assertEqual(message, {'type': 'power', 'id': command['command_id'], 'desired_on': True, 'expires_at': 1800000005})
         response = await self.client.post(power_url, headers=self.headers, json=command)
         self.assertEqual((await response.json())['result'], 'replay')
         response = await self.client.post(power_url, headers=self.headers,
@@ -82,6 +89,17 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get('/v1/devices/unknown/status', headers=self.headers)
         self.assertEqual(response.status, 404)
 
+    async def test_automatically_created_accounts_are_isolated(self):
+        device = await self.register()
+        response = await self.client.post('/v1/accounts')
+        other_token = (await response.json())['owner_token']
+        other_headers = {'Authorization': 'Bearer ' + other_token}
+        response = await self.client.get('/v1/devices/' + device['device_id'] + '/status', headers=other_headers)
+        self.assertEqual(response.status, 404)
+        response = await self.client.post('/v1/devices/' + device['device_id'] + '/power', headers=other_headers,
+                                          json={'command_id': 'abcdefgh01234567', 'desired_on': True})
+        self.assertEqual(response.status, 404)
+
     async def test_repeated_frame_does_not_refresh_radio_age(self):
         import asyncio
         device = await self.register()
@@ -98,6 +116,91 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/v1/devices/' + device['device_id'] + '/power', headers=self.headers,
                                           json={'command_id': 'abcdefgh01234567', 'desired_on': True})
         self.assertEqual((await response.json())['result'], 'reject')
+        await ws.close()
+
+    async def test_disconnect_keeps_unknown_command_blocked_after_reconnect(self):
+        import asyncio
+        device = await self.register()
+        channel = '/v1/device-channel/' + device['device_id']
+        headers = {'Authorization': 'Bearer ' + device['device_key']}
+        ws = await self.client.ws_connect(channel, headers=headers)
+        await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 1})
+        await asyncio.sleep(.02)
+        power_url = '/v1/devices/' + device['device_id'] + '/power'
+        response = await self.client.post(power_url, headers=self.headers,
+                                          json={'command_id': 'abcdefgh01234567', 'desired_on': True})
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        await ws.receive_json(timeout=2)
+        await ws.close()
+        fresh = await self.client.ws_connect(channel, headers=headers)
+        await fresh.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 1})
+        await asyncio.sleep(.02)
+        response = await self.client.post(power_url, headers=self.headers,
+                                          json={'command_id': 'another012345678', 'desired_on': True})
+        self.assertEqual((await response.json())['result'], 'reject')
+        await fresh.close()
+
+    async def test_new_radio_frame_without_command_ack_does_not_confirm(self):
+        import asyncio
+        device = await self.register()
+        ws = await self.client.ws_connect('/v1/device-channel/' + device['device_id'],
+                                          headers={'Authorization': 'Bearer ' + device['device_key']})
+        await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 1})
+        await asyncio.sleep(.02)
+        power_url = '/v1/devices/' + device['device_id'] + '/power'
+        response = await self.client.post(power_url, headers=self.headers,
+                                          json={'command_id': 'abcdefgh01234567', 'desired_on': True})
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        await ws.receive_json(timeout=2)
+        await ws.send_json({'type': 'status', 'state': 'RUNNING', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 2})
+        await asyncio.sleep(.02)
+        response = await self.client.post(power_url, headers=self.headers,
+                                          json={'command_id': 'another012345678', 'desired_on': False})
+        self.assertEqual((await response.json())['result'], 'reject')
+        await ws.close()
+
+    async def test_remote_adjustment_requires_and_confirms_v2_telemetry(self):
+        import asyncio
+        device = await self.register()
+        ws = await self.client.ws_connect('/v1/device-channel/' + device['device_id'],
+                                          headers={'Authorization': 'Bearer ' + device['device_key']})
+        state = {'type': 'status', 'state': 'RUNNING', 'radio_valid': True, 'radio_age_ms': 0,
+                 'radio_seq': 1, 'version': 'V2', 'mode': 'AUTO', 'setpoint': 20}
+        await ws.send_json(state)
+        await asyncio.sleep(.02)
+        url = '/v1/devices/' + device['device_id'] + '/adjustment'
+        command = {'command_id': 'abcdefgh01234567', 'action': 'up'}
+        response = await self.client.post(url, headers=self.headers, json=command)
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        message = await ws.receive_json(timeout=2)
+        self.assertEqual(message['action'], 'up')
+        await ws.send_json({'type': 'command_sent', 'id': command['command_id'], 'radio_seq': 1})
+        state.update(radio_seq=2, setpoint=21)
+        await ws.send_json(state)
+        await asyncio.sleep(.02)
+        change_mode = {'command_id': 'another012345678', 'action': 'mode', 'target_mode': 'MANUAL'}
+        response = await self.client.post(url, headers=self.headers, json=change_mode)
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        self.assertEqual((await ws.receive_json(timeout=2))['target_mode'], 'MANUAL')
+        await ws.close()
+
+    async def test_device_rejection_releases_unexecuted_command(self):
+        import asyncio
+        device = await self.register()
+        ws = await self.client.ws_connect('/v1/device-channel/' + device['device_id'],
+                                          headers={'Authorization': 'Bearer ' + device['device_key']})
+        await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': True, 'radio_age_ms': 0, 'radio_seq': 1})
+        await asyncio.sleep(.02)
+        url = '/v1/devices/' + device['device_id'] + '/power'
+        response = await self.client.post(url, headers=self.headers,
+                                          json={'command_id': 'abcdefgh01234567', 'desired_on': True})
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
+        await ws.receive_json(timeout=2)
+        await ws.send_json({'type': 'command_rejected', 'id': 'abcdefgh01234567'})
+        await asyncio.sleep(.02)
+        response = await self.client.post(url, headers=self.headers,
+                                          json={'command_id': 'another012345678', 'desired_on': True})
+        self.assertEqual((await response.json())['result'], 'sent_unconfirmed')
         await ws.close()
 
 

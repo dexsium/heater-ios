@@ -1,0 +1,166 @@
+#pragma once
+
+// First-time setup requires no display, button or code. Ephemeral P-256 ECDH
+// protects credentials from passive observers on local Wi-Fi. The public key
+// itself is not authenticated: an active local-network impersonator can act
+// as a man in the middle. Do not claim stronger device identity verification.
+#include <Preferences.h>
+#include <cJSON.h>
+#include <esp_system.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/ecdh.h>
+#include <mbedtls/md.h>
+#include <mbedtls/gcm.h>
+#include <mbedtls/platform_util.h>
+
+static mbedtls_ecp_group cloudPairGroup;
+static mbedtls_mpi cloudPairPrivate;
+static mbedtls_ecp_point cloudPairPublic;
+static uint8_t cloudPairSalt[16] = {};
+static uint32_t cloudPairStarted = 0;
+static uint8_t cloudPairAttempts = 0;
+static bool cloudPairActive = false;
+
+static int cloudRandom(void*, unsigned char* output, size_t size) {
+    esp_fill_random(output, size);
+    return 0;
+}
+
+static void cloudEndPairing() {
+    if (cloudPairActive) {
+        mbedtls_ecp_group_free(&cloudPairGroup);
+        mbedtls_mpi_free(&cloudPairPrivate);
+        mbedtls_ecp_point_free(&cloudPairPublic);
+    }
+    cloudPairActive = false;
+    mbedtls_platform_zeroize(cloudPairSalt, sizeof(cloudPairSalt));
+}
+
+static bool cloudPairingActive() {
+    if (cloudPairActive && static_cast<uint32_t>(millis() - cloudPairStarted) >= 180000u) cloudEndPairing();
+    return cloudPairActive;
+}
+
+static bool cloudDecode64(const cJSON* item, unsigned char* output, size_t capacity, size_t& count) {
+    if (!cJSON_IsString(item) || !item->valuestring || strlen(item->valuestring) > 1024) return false;
+    return mbedtls_base64_decode(output, capacity, &count,
+        reinterpret_cast<const unsigned char*>(item->valuestring), strlen(item->valuestring)) == 0;
+}
+
+static bool cloudSafeField(const char* value, size_t low, size_t high, bool host) {
+    if (!value) return false;
+    const size_t size = strlen(value);
+    if (size < low || size > high) return false;
+    for (size_t i = 0; i < size; ++i) {
+        const char c = value[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '-' || (!host && c == '_') || (host && c == '.'))) return false;
+    }
+    return true;
+}
+
+static void cloudStartPairing() {
+    Preferences existing;
+    if (!existing.begin("heater-cloudcfg", false)) { server.send(503, "application/json", "{}"); return; }
+    const bool configured = existing.isKey("config");
+    existing.end();
+    if (configured) { server.send(409, "application/json", "{\"error\":\"already_configured\"}"); return; }
+    cloudEndPairing();
+    mbedtls_ecp_group_init(&cloudPairGroup);
+    mbedtls_mpi_init(&cloudPairPrivate);
+    mbedtls_ecp_point_init(&cloudPairPublic);
+    cloudPairActive = true;
+    if (mbedtls_ecp_group_load(&cloudPairGroup, MBEDTLS_ECP_DP_SECP256R1) != 0 ||
+        mbedtls_ecp_gen_keypair(&cloudPairGroup, &cloudPairPrivate, &cloudPairPublic, cloudRandom, nullptr) != 0) {
+        cloudEndPairing(); server.send(503, "application/json", "{}"); return;
+    }
+    esp_fill_random(cloudPairSalt, sizeof(cloudPairSalt));
+    unsigned char publicBytes[65], public64[100], salt64[32];
+    size_t publicSize = 0, public64Size = 0, salt64Size = 0;
+    const bool ok = mbedtls_ecp_point_write_binary(&cloudPairGroup, &cloudPairPublic, MBEDTLS_ECP_PF_UNCOMPRESSED,
+        &publicSize, publicBytes, sizeof(publicBytes)) == 0 && publicSize == sizeof(publicBytes) &&
+        mbedtls_base64_encode(public64, sizeof(public64), &public64Size, publicBytes, publicSize) == 0 &&
+        mbedtls_base64_encode(salt64, sizeof(salt64), &salt64Size, cloudPairSalt, sizeof(cloudPairSalt)) == 0;
+    if (!ok) { cloudEndPairing(); server.send(503, "application/json", "{}"); return; }
+    public64[public64Size] = 0; salt64[salt64Size] = 0;
+    cloudPairAttempts = 0;
+    cloudPairStarted = millis();
+    String result = String("{\"public_key\":\"") + reinterpret_cast<char*>(public64) +
+                    "\",\"session_id\":\"" + reinterpret_cast<char*>(salt64) + "\"}";
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", result);
+}
+
+static void cloudSavePairing() {
+    if (!cloudPairingActive()) { server.send(409, "application/json", "{\"error\":\"expired\"}"); return; }
+    if (++cloudPairAttempts > 5) { cloudEndPairing(); server.send(403, "application/json", "{}"); return; }
+    const String body = server.arg("plain");
+    if (body.length() > 1024) { server.send(400, "application/json", "{}"); return; }
+    cJSON* envelope = cJSON_Parse(body.c_str());
+    unsigned char nonce[12] = {}, tag[16] = {}, ciphertext[512] = {}, plaintext[513] = {}, peerBytes[65] = {}, salt[16] = {};
+    unsigned char shared[32] = {}, key[32] = {}, prk[32] = {};
+    size_t nonceSize=0, tagSize=0, ciphertextSize=0, peerSize=0, saltSize=0;
+    bool ok = envelope && cJSON_IsObject(envelope) &&
+        cloudDecode64(cJSON_GetObjectItemCaseSensitive(envelope, "nonce"), nonce, sizeof(nonce), nonceSize) && nonceSize == sizeof(nonce) &&
+        cloudDecode64(cJSON_GetObjectItemCaseSensitive(envelope, "tag"), tag, sizeof(tag), tagSize) && tagSize == sizeof(tag) &&
+        cloudDecode64(cJSON_GetObjectItemCaseSensitive(envelope, "payload"), ciphertext, sizeof(ciphertext), ciphertextSize) && ciphertextSize > 0 &&
+        cloudDecode64(cJSON_GetObjectItemCaseSensitive(envelope, "client_key"), peerBytes, sizeof(peerBytes), peerSize) && peerSize == sizeof(peerBytes) &&
+        cloudDecode64(cJSON_GetObjectItemCaseSensitive(envelope, "session_id"), salt, sizeof(salt), saltSize) && saltSize == sizeof(salt);
+    unsigned int mismatch = 0;
+    for (size_t i=0; i<sizeof(salt); ++i) mismatch |= salt[i] ^ cloudPairSalt[i];
+    ok = ok && mismatch == 0;
+    mbedtls_ecp_point peer; mbedtls_ecp_point_init(&peer);
+    mbedtls_mpi secret; mbedtls_mpi_init(&secret);
+    const unsigned char info[] = "heater-cloud-v2";
+    unsigned char expand[sizeof(info)];
+    memcpy(expand, info, sizeof(info) - 1);
+    expand[sizeof(info) - 1] = 1;
+    if (ok) {
+        ok = mbedtls_ecp_point_read_binary(&cloudPairGroup, &peer, peerBytes, peerSize) == 0 &&
+             mbedtls_ecp_check_pubkey(&cloudPairGroup, &peer) == 0 &&
+             mbedtls_ecdh_compute_shared(&cloudPairGroup, &secret, &peer, &cloudPairPrivate, cloudRandom, nullptr) == 0 &&
+             mbedtls_mpi_write_binary(&secret, shared, sizeof(shared)) == 0 &&
+             mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), salt, sizeof(salt), shared, sizeof(shared), prk) == 0 &&
+             mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), prk, sizeof(prk), expand, sizeof(expand), key) == 0;
+    }
+    mbedtls_ecp_point_free(&peer); mbedtls_mpi_free(&secret);
+    if (ok) {
+        mbedtls_gcm_context gcm; mbedtls_gcm_init(&gcm);
+        ok = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0 &&
+             mbedtls_gcm_auth_decrypt(&gcm, ciphertextSize, nonce, sizeof(nonce), info, sizeof(info)-1,
+                                      tag, sizeof(tag), ciphertext, plaintext) == 0;
+        mbedtls_gcm_free(&gcm);
+    }
+    mbedtls_platform_zeroize(shared, sizeof(shared)); mbedtls_platform_zeroize(key, sizeof(key)); mbedtls_platform_zeroize(prk, sizeof(prk));
+    cJSON_Delete(envelope);
+    cJSON* config = ok ? cJSON_ParseWithLength(reinterpret_cast<const char*>(plaintext), ciphertextSize) : nullptr;
+    cJSON* host = config ? cJSON_GetObjectItemCaseSensitive(config, "host") : nullptr;
+    cJSON* port = config ? cJSON_GetObjectItemCaseSensitive(config, "port") : nullptr;
+    cJSON* id = config ? cJSON_GetObjectItemCaseSensitive(config, "device_id") : nullptr;
+    cJSON* deviceKey = config ? cJSON_GetObjectItemCaseSensitive(config, "device_key") : nullptr;
+    ok = ok && cJSON_IsString(host) && cloudSafeField(host->valuestring, 1, 253, true) &&
+         cJSON_IsNumber(port) && port->valuedouble >= 1 && port->valuedouble <= 65535 &&
+         port->valuedouble == static_cast<int>(port->valuedouble) &&
+         cJSON_IsString(id) && cloudSafeField(id->valuestring, 16, 128, false) &&
+         cJSON_IsString(deviceKey) && cloudSafeField(deviceKey->valuestring, 43, 128, false);
+    if (ok) {
+        Preferences settings;
+        if (!settings.begin("heater-cloudcfg", false)) ok = false;
+        else {
+            const String value(reinterpret_cast<const char*>(plaintext));
+            ok = settings.putString("config", value) == value.length() && settings.getString("config", "") == value;
+            settings.end();
+        }
+    }
+    cJSON_Delete(config); mbedtls_platform_zeroize(plaintext, sizeof(plaintext));
+    if (!ok) { server.send(403, "application/json", "{\"error\":\"invalid\"}"); return; }
+    cloudEndPairing();
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", "{\"configured\":true}");
+    delay(200); ESP.restart();
+}
+
+static void cloudProvisionRoutes() {
+    server.on("/api/cloud/start", HTTP_POST, cloudStartPairing);
+    server.on("/api/cloud/setup", HTTP_POST, cloudSavePairing);
+}

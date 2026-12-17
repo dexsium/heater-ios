@@ -1,0 +1,70 @@
+--- a/src/DieselPilot_V1_3-FS.ino
++++ b/src/DieselPilot_V1_3-FS.ino
+@@ -54,7 +54,7 @@
+ #define PIN_SCL   22
+ 
+ // OLED Configuration
+-#define USE_OLED  true
++#define USE_OLED  false
+ 
+ // Commands
+ #define CMD_WAKEUP 0x23
+@@ -155,6 +155,7 @@
+ // Age only a frame that actually reports heater state.
+ unsigned long radioStateUpdate = 0;
+ bool radioStateValid = false;
++uint64_t radioStateSequence = 0;
+ 
+ // Error History
+ struct ErrorHistoryEntry {
+@@ -381,6 +382,7 @@
+     heaterStatus.lastUpdate = millis();
+     if ((cmd == 0x32 && sub == 0x20) || (cmd == 0x31 && (sub == 0x60 || sub == 0x00 || sub == 0x20))) {
+         radioStateUpdate = millis();
++            ++radioStateSequence;
+         radioStateValid = true;
+     }
+ }
+@@ -504,6 +506,7 @@
+             heaterStatus.rssi = (buf[23] - (buf[23] >= 128 ? 256 : 0)) / 2 - 74;
+             heaterStatus.lastUpdate = millis();
+             radioStateUpdate = millis();
++            ++radioStateSequence;
+             radioStateValid = true;
+             addErrorToHistory(heaterStatus.errorCode);
+             if(mqttEnabled && mqtt.connected()) publishMQTT();
+@@ -814,6 +817,9 @@
+ 
+ void handleAPI_Info() {
+     String json = "{";
++    char moduleID[17];
++    snprintf(moduleID, sizeof(moduleID), "%012llX", static_cast<unsigned long long>(ESP.getEfuseMac()));
++    json += "\"moduleID\":\"" + String(moduleID) + "\",";
+     json += "\"hostname\":\"" + deviceName + "\",";
+     json += "\"wifiMode\":\"" + String(useAP ? "AP" : "STA") + "\",";
+     json += "\"ip\":\"" + (useAP ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\",";
+@@ -843,6 +849,8 @@
+ // ═══════════════════════════════════════════════════════════════════════════
+ // SETUP
+ // ═══════════════════════════════════════════════════════════════════════════
++
++#include "cloud_runtime.h"
+ 
+ void setup() {
+     Serial.begin(115200);
+@@ -964,6 +972,7 @@
+     // OTA endpoints
+     server.on("/api/ota/status",   handleAPI_OTAStatus);
+     server.on("/api/ota/config",   handleAPI_OTAConfig);
++    cloudSetup();
+     server.begin();
+ 
+     Serial.println("\n✅ Ready! V" + version);
+@@ -981,6 +990,7 @@
+     // Expire before timer rollover can make an old state appear fresh again.
+     if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
+     server.handleClient();
++    cloudTick();
+     // MQTT
+     if(mqttEnabled && !mqtt.connected()) {
+         if(millis() - lastMQTTRetry > mqttRetryInterval) {

@@ -22,11 +22,10 @@ final class SetupTests: XCTestCase {
         let check = app.buttons["Проверить подключение"]
         XCTAssertTrue(check.waitForExistence(timeout: 10))
         check.tap()
-        let confirm = app.buttons["Это мой модуль — продолжить"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
-        confirm.tap()
-        app.buttons["Начать привязку"].tap()
-        let save = app.buttons["Сохранить"]
+        let pair = app.buttons["Начать привязку"]
+        XCTAssertTrue(pair.waitForExistence(timeout: 10))
+        pair.tap()
+        let save = app.buttons["Сохранить только для домашней сети"]
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         save.tap()
         XCTAssertTrue(app.staticTexts["Отопитель"].waitForExistence(timeout: 10))
@@ -67,7 +66,7 @@ final class SetupTests: XCTestCase {
         connect.tap()
         app.buttons["Начать привязку"].tap()
         XCTAssertTrue(app.staticTexts["Нет актуального ответа отопителя. Проверьте радиосвязь и расширение прошивки."].waitForExistence(timeout: 35))
-        XCTAssertFalse(app.buttons["Сохранить"].exists)
+        XCTAssertFalse(app.buttons["Сохранить только для домашней сети"].exists)
     }
     func testCancelPairingReturnsToInstructions() {
         let app = app(extra: ["-ui-mock-already-network", "-ui-mock-pair-timeout"])
@@ -81,7 +80,7 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         cancel.tap()
         XCTAssertTrue(app.buttons["Начать привязку"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Сохранить"].exists)
+        XCTAssertFalse(app.buttons["Сохранить только для домашней сети"].exists)
     }
 
 }
