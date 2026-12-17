@@ -40,7 +40,8 @@ private struct DeviceDetailsView: View {
         Form {
             Section("Имя устройства") { TextField("Название", text: $draft) }
             Section {
-                LabeledContent("Модуль", value: "Нет данных")
+                LabeledContent("Имя модуля", value: device?.moduleName ?? "Нет данных")
+                LabeledContent("Идентификатор", value: device?.moduleID ?? "Нет данных")
                 LabeledContent("Версия прошивки", value: version ?? "Нет данных")
             }
             Button("Сохранить") {
@@ -63,7 +64,7 @@ private struct ConnectionDetailsView: View {
     var body: some View {
         List {
             LabeledContent("Модуль", value: store.moduleOnline ? "В сети" : "Недоступен")
-            LabeledContent("Сеть Wi‑Fi", value: "Нет данных")
+            LabeledContent("Введённая сеть Wi‑Fi", value: device?.enteredSSID ?? "Нет данных")
             LabeledContent("Адрес", value: device?.host ?? "Нет данных")
             NavigationLink("Изменить адрес") { AddressChangeView(deviceID: deviceID) }
             NavigationLink("Сменить сеть") { ReconfigureView(deviceID: deviceID) }
@@ -114,7 +115,7 @@ private struct DiagnosticsView: View {
             LabeledContent("Питание", value: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных" : "Нет данных")
             LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
                 .accessibilityIdentifier("diagnosticsHeatExchanger")
-            LabeledContent("Насос", value: "Нет данных")
+            LabeledContent("Частота насоса", value: store.status?.pumpFrequencyText ?? "Нет данных")
             LabeledContent("Вентилятор", value: "Нет данных")
             LabeledContent("Последний ответ", value: store.status?.fresh == true ? store.status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
             LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")

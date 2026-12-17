@@ -174,7 +174,7 @@ struct Dashboard: View {
                         }.padding(4).background(panel, in: Capsule())
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            tile("Насос", "Нет данных", "fuelpump")
+                            tile("Насос", store.status?.pumpFrequencyText ?? "Нет данных", "fuelpump")
                             tile("Вентилятор", "Нет данных", "fan", spinning: store.status?.fresh == true && store.status?.state == "RUNNING")
                             tile("Свеча накала", "Нет данных", "bolt")
                         }

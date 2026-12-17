@@ -28,7 +28,7 @@ struct AddressChangeView: View {
             }
             if checked {
                 Section {
-                    Text("Модуль ответил. Убедитесь, что это ваша плата: прошивка не предоставляет надёжный идентификатор.")
+                    Text(store.devices.first(where: { $0.id == deviceID })?.moduleID == nil ? "Модуль ответил. Убедитесь, что это ваша плата." : "Идентификатор модуля совпадает с сохранённым.")
                     Button("Это мой модуль — сохранить адрес") {
                         guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
                         store.devices[index].host = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,7 +43,14 @@ struct AddressChangeView: View {
     private func check() async {
         checking = true; defer { checking = false }
         let candidate = address
-        do { _ = try await store.api.info(host: candidate); guard candidate == address else { return }; checked = true; message = nil }
+        do {
+            let info = try await store.api.info(host: candidate)
+            guard candidate == address else { return }
+            if let expected = store.devices.first(where: { $0.id == deviceID })?.moduleID, info.moduleID != expected {
+                checked = false; message = "Найден другой модуль. Проверьте адрес."; return
+            }
+            checked = true; message = nil
+        }
         catch { checked = false; message = "Модуль не найден. Проверьте адрес и доступ к сети." }
     }
 }

@@ -97,7 +97,7 @@ struct SetupView: View {
                         if cloudMayHaveConfigured && cloudRegistration != nil {
                             Button("Сохранить и проверить подключение позже") { saveCloudDevice() }
                         }
-                        Button("Сохранить только для домашней сети") { store.devices.append(SavedDevice(name: name, host: host)); dismiss() }
+                        Button("Сохранить только для домашней сети") { store.devices.append(SavedDevice(name: name, host: host, moduleID: expectedModuleID, moduleName: moduleName, enteredSSID: ssid.isEmpty ? nil : ssid)); dismiss() }
                     case 5:
                         Image(systemName: "cpu").font(.system(size: 48)).foregroundStyle(.orange)
                         Text("Модуль найден").font(.title.bold())
@@ -301,7 +301,7 @@ struct SetupView: View {
         saveCloudDevice(id: registration.deviceID)
     }
     func saveCloudDevice(id: String) {
-        store.devices.append(SavedDevice(name: name, host: host, cloudDeviceID: id, cloudBaseURL: cloudAddress))
+        store.devices.append(SavedDevice(name: name, host: host, cloudDeviceID: id, cloudBaseURL: cloudAddress, moduleID: expectedModuleID, moduleName: moduleName, enteredSSID: ssid.isEmpty ? nil : ssid))
         if let moduleID = expectedModuleID {
             try? PendingCloudRegistrationStore.remove(address: cloudAddress, moduleID: moduleID)
         }

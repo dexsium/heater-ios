@@ -45,6 +45,10 @@ struct HeaterStatus: Decodable, Equatable {
     var caseTemperatureDiagnosticText: String {
         validCaseTemperature == nil ? "Нет данных" : caseTemperatureText
     }
+    var pumpFrequencyText: String? {
+        guard completeTelemetry, let value = pump, value.isFinite, (0...25.5).contains(value) else { return nil }
+        return String(format: "%.1f Гц", locale: Locale(identifier: "ru_RU"), value)
+    }
     var fresh: Bool {
         guard radioValid == true, let age = radioAgeMs, age < 30_000 else { return false }
         return Double(age) / 1000 + max(0, ProcessInfo.processInfo.systemUptime - receivedAtUptime) < 30
@@ -159,6 +163,9 @@ struct SavedDevice: Codable, Identifiable {
     var host: String
     var cloudDeviceID: String? = nil
     var cloudBaseURL: String? = nil
+    var moduleID: String? = nil
+    var moduleName: String? = nil
+    var enteredSSID: String? = nil
 }
 
 @MainActor final class HeaterStore: ObservableObject {

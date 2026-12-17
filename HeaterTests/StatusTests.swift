@@ -2,6 +2,18 @@ import XCTest
 @testable import Heater
 
 final class StatusTests: XCTestCase {
+    func testPumpFrequencyRequiresFreshV2Telemetry() throws {
+        let decoder = JSONDecoder()
+        let fresh = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"RUNNING","version":"V2","radioValid":true,"radioAgeMs":1,"pump":3.2}"#.utf8))
+        XCTAssertEqual(fresh.pumpFrequencyText, "3,2 Гц")
+        let stale = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"RUNNING","version":"V2","radioValid":true,"radioAgeMs":30000,"pump":3.2}"#.utf8))
+        XCTAssertNil(stale.pumpFrequencyText)
+    }
+    func testOldSavedDeviceCanStillBeRead() throws {
+        let saved = try JSONDecoder().decode(SavedDevice.self, from: Data(#"{"id":"2399C92A-5A40-494F-BEB2-50A9BA1516E9","name":"Отопитель","host":"192.168.1.1"}"#.utf8))
+        XCTAssertNil(saved.moduleID)
+        XCTAssertNil(saved.enteredSSID)
+    }
     func testCaseTemperatureUsesOnlyValidFreshV2Frames() throws {
         let decoder = JSONDecoder()
         func read(_ field: String, valid: Bool = true, age: Int = 0, version: String = "V2") throws -> HeaterStatus {

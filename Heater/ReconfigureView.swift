@@ -50,10 +50,11 @@ struct ReconfigureView: View {
                 }
                 if matched {
                     Section {
-                        Text("Модуль ответил. Убедитесь, что это та же плата: прошивка не предоставляет надёжный идентификатор.")
+                        Text(device?.moduleID == nil ? "Модуль ответил. Убедитесь, что это ваша плата." : "Идентификатор модуля совпадает с сохранённым.")
                         Button("Это мой модуль — сохранить адрес") {
                             guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
                             store.devices[index].host = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.devices[index].enteredSSID = ssid.isEmpty ? nil : ssid
                             store.status = nil
                             store.moduleOnline = false
                             dismiss()
@@ -74,6 +75,10 @@ struct ReconfigureView: View {
         defer { sending = false; password = "" }
         do {
             let info = try await store.api.info(host: device.host)
+            if let expected = device.moduleID, info.moduleID != expected {
+                issue = "По сохранённому адресу найден другой модуль. Настройки не отправлены."
+                return
+            }
             _ = try await store.api.request(host: device.host, path: "/api/wifi", query: [
                 URLQueryItem(name: "deviceName", value: info.hostname ?? "DieselPilot"),
                 URLQueryItem(name: "ssid", value: ssid),
@@ -91,6 +96,9 @@ struct ReconfigureView: View {
             let info = try await store.api.info(host: candidate)
             guard candidate == newHost else { return }
             guard info.wifiMode == "STA" else { matched = false; issue = "Модуль пока не подключён к домашней сети."; return }
+            if let expected = device?.moduleID, info.moduleID != expected {
+                matched = false; issue = "Найден другой модуль. Проверьте адрес."; return
+            }
             matched = true; issue = nil
         } catch { matched = false; issue = "Модуль не найден. Проверьте адрес и подключение к сети." }
     }

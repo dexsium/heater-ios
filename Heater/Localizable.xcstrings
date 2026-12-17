@@ -12,6 +12,17 @@
         }
       }
     },
+    "%.1f Гц": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.1f Гц"
+          }
+        }
+      }
+    },
     "12,6 В": {
       "extractionState": "manual",
       "localizations": {
@@ -111,6 +122,17 @@
         }
       }
     },
+    "Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную."
+          }
+        }
+      }
+    },
     "Адрес": {
       "extractionState": "manual",
       "localizations": {
@@ -177,6 +199,17 @@
         }
       }
     },
+    "Введённая сеть Wi‑Fi": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введённая сеть Wi‑Fi"
+          }
+        }
+      }
+    },
     "Вентилятор": {
       "extractionState": "manual",
       "localizations": {
@@ -221,6 +254,28 @@
         }
       }
     },
+    "Восстановить управление": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Восстановить управление"
+          }
+        }
+      }
+    },
+    "Восстановление ещё не подтверждено. Повторите проверку позже.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Восстановление ещё не подтверждено. Повторите проверку позже."
+          }
+        }
+      }
+    },
     "Все экраны демо": {
       "extractionState": "manual",
       "localizations": {
@@ -239,6 +294,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Выключен"
+          }
+        }
+      }
+    },
+    "Выключена": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выключена"
           }
         }
       }
@@ -294,6 +360,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Демо"
+          }
+        }
+      }
+    },
+    "Демо · выключена": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Демо · выключена"
+          }
+        }
+      }
+    },
+    "Демо · работает": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Демо · работает"
           }
         }
       }
@@ -364,6 +452,17 @@
         }
       }
     },
+    "Дождитесь завершения текущего действия.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дождитесь завершения текущего действия."
+          }
+        }
+      }
+    },
     "Домашняя сеть": {
       "extractionState": "manual",
       "localizations": {
@@ -404,6 +503,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Есть ответ"
+          }
+        }
+      }
+    },
+    "Завершение работы": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершение работы"
           }
         }
       }
@@ -463,6 +573,28 @@
         }
       }
     },
+    "Идентификатор": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Идентификатор"
+          }
+        }
+      }
+    },
+    "Идентификатор модуля совпадает с сохранённым.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Идентификатор модуля совпадает с сохранённым."
+          }
+        }
+      }
+    },
     "Изменить адрес": {
       "extractionState": "manual",
       "localizations": {
@@ -492,6 +624,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Изменить параметры сети"
+          }
+        }
+      }
+    },
+    "Имя модуля": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имя модуля"
           }
         }
       }
@@ -529,6 +672,17 @@
         }
       }
     },
+    "Команда не отправлена или её результат неизвестен. При необходимости откройте «Настройки → Обслуживание → Восстановить управление».": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда не отправлена или её результат неизвестен. При необходимости откройте «Настройки → Обслуживание → Восстановить управление»."
+          }
+        }
+      }
+    },
     "Команда не подтверждена. Проверьте состояние отопителя.": {
       "extractionState": "manual",
       "localizations": {
@@ -540,6 +694,17 @@
         }
       }
     },
+    "Команда отправлена, но новое состояние ещё не подтверждено.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда отправлена, но новое состояние ещё не подтверждено."
+          }
+        }
+      }
+    },
     "Команда перезагрузки отправлена.": {
       "extractionState": "manual",
       "localizations": {
@@ -547,6 +712,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Команда перезагрузки отправлена."
+          }
+        }
+      }
+    },
+    "Модули не найдены. Проверьте доступ к локальной сети или укажите адрес вручную.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модули не найдены. Проверьте доступ к локальной сети или укажите адрес вручную."
           }
         }
       }
@@ -569,6 +745,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Модуль в сети"
+          }
+        }
+      }
+    },
+    "Модуль доступен": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модуль доступен"
           }
         }
       }
@@ -657,6 +844,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Модуль обнаружен"
+          }
+        }
+      }
+    },
+    "Модуль ответил. Убедитесь, что это ваша плата.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модуль ответил. Убедитесь, что это ваша плата."
           }
         }
       }
@@ -771,6 +969,39 @@
         }
       }
     },
+    "Найден другой модуль. Проверьте адрес.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Найден другой модуль. Проверьте адрес."
+          }
+        }
+      }
+    },
+    "Найден другой модуль. Продолжаем поиск.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Найден другой модуль. Продолжаем поиск."
+          }
+        }
+      }
+    },
+    "Найти модули в сети": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Найти модули в сети"
+          }
+        }
+      }
+    },
     "Насос": {
       "extractionState": "manual",
       "localizations": {
@@ -815,6 +1046,17 @@
         }
       }
     },
+    "Настройте доступ через интернет, чтобы управлять отопителем вне домашней сети.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настройте доступ через интернет, чтобы управлять отопителем вне домашней сети."
+          }
+        }
+      }
+    },
     "Начать привязку": {
       "extractionState": "manual",
       "localizations": {
@@ -822,6 +1064,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Начать привязку"
+          }
+        }
+      }
+    },
+    "Не удалось восстановить управление. Проверьте связь и повторите попытку позже.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось восстановить управление. Проверьте связь и повторите попытку позже."
+          }
+        }
+      }
+    },
+    "Не удалось выполнить поиск. Проверьте доступ к локальной сети или укажите адрес вручную.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось выполнить поиск. Проверьте доступ к локальной сети или укажите адрес вручную."
+          }
+        }
+      }
+    },
+    "Не удалось завершить подключение. Проверьте интернет и связь с модулем. Если модуль уже перезагрузился, сохраните устройство и проверьте его позже.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось завершить подключение. Проверьте интернет и связь с модулем. Если модуль уже перезагрузился, сохраните устройство и проверьте его позже."
           }
         }
       }
@@ -881,6 +1156,17 @@
         }
       }
     },
+    "Не удалось подтвердить восстановление.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить восстановление."
+          }
+        }
+      }
+    },
     "Не удалось подтвердить отправку. Модуль мог перезагрузиться; проверьте его в домашней сети.": {
       "extractionState": "manual",
       "localizations": {
@@ -932,6 +1218,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Недоступен"
+          }
+        }
+      }
+    },
+    "Неизвестное состояние": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неизвестное состояние"
           }
         }
       }
@@ -1112,6 +1409,17 @@
         }
       }
     },
+    "Нужно актуальное стабильное состояние отопителя. Повторите попытку позже.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нужно актуальное стабильное состояние отопителя. Повторите попытку позже."
+          }
+        }
+      }
+    },
     "Обслуживание": {
       "extractionState": "manual",
       "localizations": {
@@ -1141,6 +1449,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ожидаем обнаружение модуля"
+          }
+        }
+      }
+    },
+    "Ожидаем ответ отопителя": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидаем ответ отопителя"
           }
         }
       }
@@ -1178,6 +1497,17 @@
         }
       }
     },
+    "Ожидание ответа отопителя": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание ответа отопителя"
+          }
+        }
+      }
+    },
     "Ожидание ответа…": {
       "extractionState": "manual",
       "localizations": {
@@ -1185,6 +1515,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ожидание ответа…"
+          }
+        }
+      }
+    },
+    "Ожидание прогрева": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание прогрева"
+          }
+        }
+      }
+    },
+    "Ожидающих команд нет.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидающих команд нет."
           }
         }
       }
@@ -1200,6 +1552,17 @@
         }
       }
     },
+    "Остановить поиск": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить поиск"
+          }
+        }
+      }
+    },
     "Остановка": {
       "extractionState": "manual",
       "localizations": {
@@ -1207,6 +1570,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Остановка"
+          }
+        }
+      }
+    },
+    "Остановлен": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановлен"
           }
         }
       }
@@ -1251,6 +1625,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Отменить"
+          }
+        }
+      }
+    },
+    "Отменить привязку": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменить привязку"
           }
         }
       }
@@ -1585,6 +1970,17 @@
         }
       }
     },
+    "Переключить анимацию прокачки в демо": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переключить анимацию прокачки в демо"
+          }
+        }
+      }
+    },
     "Переходное состояние": {
       "extractionState": "manual",
       "localizations": {
@@ -1629,6 +2025,17 @@
         }
       }
     },
+    "По сохранённому адресу найден другой модуль. Настройки не отправлены.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По сохранённому адресу найден другой модуль. Настройки не отправлены."
+          }
+        }
+      }
+    },
     "По температуре": {
       "extractionState": "manual",
       "localizations": {
@@ -1669,6 +2076,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Подайте питание на ESP32"
+          }
+        }
+      }
+    },
+    "Подача топлива": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подача топлива"
+          }
+        }
+      }
+    },
+    "Подготовка к работе": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подготовка к работе"
           }
         }
       }
@@ -1724,6 +2153,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Подключите iPhone к домашней сети"
+          }
+        }
+      }
+    },
+    "Подключите iPhone к домашней сети. Приложение найдёт тот же модуль автоматически. Если поиск не сработает, укажите его адрес.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключите iPhone к домашней сети. Приложение найдёт тот же модуль автоматически. Если поиск не сработает, укажите его адрес."
           }
         }
       }
@@ -1959,6 +2399,28 @@
         }
       }
     },
+    "Привязка может занять больше минуты. Отмена прерывает ожидание в приложении, но модуль может завершить начатую привязку. Команда запуска не отправляется.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Привязка может занять больше минуты. Отмена прерывает ожидание в приложении, но модуль может завершить начатую привязку. Команда запуска не отправляется."
+          }
+        }
+      }
+    },
+    "Привязка может занять до минуты. Команда запуска не отправляется.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Привязка может занять до минуты. Команда запуска не отправляется."
+          }
+        }
+      }
+    },
     "Привязка не выполнена.": {
       "extractionState": "manual",
       "localizations": {
@@ -1992,6 +2454,17 @@
         }
       }
     },
+    "Приложение ищет сигнал отопителя. Команда запуска не отправляется. Если сигнал не найден, проверьте радиосвязь и выберите нужный протокол.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение ищет сигнал отопителя. Команда запуска не отправляется. Если сигнал не найден, проверьте радиосвязь и выберите нужный протокол."
+          }
+        }
+      }
+    },
     "Проверить адрес": {
       "extractionState": "manual",
       "localizations": {
@@ -2010,6 +2483,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверить модуль"
+          }
+        }
+      }
+    },
+    "Проверить найденный модуль": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить найденный модуль"
           }
         }
       }
@@ -2098,6 +2582,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверьте питание ESP32, доступ к локальной сети и указанный адрес."
+          }
+        }
+      }
+    },
+    "Проверяем модуль": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверяем модуль"
+          }
+        }
+      }
+    },
+    "Прогрев": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прогрев"
           }
         }
       }
@@ -2333,6 +2839,28 @@
         }
       }
     },
+    "Сохранить и проверить подключение позже": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранить и проверить подключение позже"
+          }
+        }
+      }
+    },
+    "Сохранить только для домашней сети": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранить только для домашней сети"
+          }
+        }
+      }
+    },
     "Список устройств": {
       "extractionState": "manual",
       "localizations": {
@@ -2351,6 +2879,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Текущий протокол"
+          }
+        }
+      }
+    },
+    "Температура теплообменника": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Температура теплообменника"
           }
         }
       }
@@ -2421,6 +2960,17 @@
         }
       }
     },
+    "Увеличить": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увеличить"
+          }
+        }
+      }
+    },
     "Удаление не меняет Wi‑Fi или радиопривязку на ESP32.": {
       "extractionState": "manual",
       "localizations": {
@@ -2483,6 +3033,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Удалить устройство из приложения? Настройки ESP32 сохранятся."
+          }
+        }
+      }
+    },
+    "Удалённое управление не настроено.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалённое управление не настроено."
+          }
+        }
+      }
+    },
+    "Уменьшить": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уменьшить"
+          }
+        }
+      }
+    },
+    "Управление восстановлено.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управление восстановлено."
           }
         }
       }
@@ -2564,6 +3147,17 @@
         }
       }
     },
+    "Частота насоса": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Частота насоса"
+          }
+        }
+      }
+    },
     "Экраны демо": {
       "extractionState": "manual",
       "localizations": {
@@ -2593,292 +3187,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Это мой модуль — сохранить адрес"
-          }
-        }
-      }
-    },
-    "Остановить поиск": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Остановить поиск"
-          }
-        }
-      }
-    },
-    "Найти модули в сети": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Найти модули в сети"
-          }
-        }
-      }
-    },
-    "Проверить найденный модуль": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверить найденный модуль"
-          }
-        }
-      }
-    },
-    "Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную."
-          }
-        }
-      }
-    },
-    "Остановлен": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Остановлен"
-          }
-        }
-      }
-    },
-    "Выключена": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выключена"
-          }
-        }
-      }
-    },
-    "Модули не найдены. Проверьте доступ к локальной сети или укажите адрес вручную.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Модули не найдены. Проверьте доступ к локальной сети или укажите адрес вручную."
-          }
-        }
-      }
-    },
-    "Не удалось выполнить поиск. Проверьте доступ к локальной сети или укажите адрес вручную.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не удалось выполнить поиск. Проверьте доступ к локальной сети или укажите адрес вручную."
-          }
-        }
-      }
-    },
-    "Ожидание ответа отопителя": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ожидание ответа отопителя"
-          }
-        }
-      }
-    },
-    "Модуль доступен": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Модуль доступен"
-          }
-        }
-      }
-    },
-    "Проверяем модуль": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверяем модуль"
-          }
-        }
-      }
-    },
-    "Ожидаем ответ отопителя": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ожидаем ответ отопителя"
-          }
-        }
-      }
-    },
-    "Привязка может занять до минуты. Команда запуска не отправляется.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Привязка может занять до минуты. Команда запуска не отправляется."
-          }
-        }
-      }
-    },
-    "Отменить привязку": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отменить привязку"
-          }
-        }
-      }
-    },
-    "Привязка может занять больше минуты. Отмена прерывает ожидание в приложении, но модуль может завершить начатую привязку. Команда запуска не отправляется.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Привязка может занять больше минуты. Отмена прерывает ожидание в приложении, но модуль может завершить начатую привязку. Команда запуска не отправляется."
-          }
-        }
-      }
-    },
-    "Прогрев": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Прогрев"
-          }
-        }
-      }
-    },
-    "Ожидание прогрева": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ожидание прогрева"
-          }
-        }
-      }
-    },
-    "Подготовка к работе": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подготовка к работе"
-          }
-        }
-      }
-    },
-    "Завершение работы": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Завершение работы"
-          }
-        }
-      }
-    },
-    "Неизвестное состояние": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Неизвестное состояние"
-          }
-        }
-      }
-    },
-    "Демо · работает": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Демо · работает"
-          }
-        }
-      }
-    },
-    "Демо · выключена": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Демо · выключена"
-          }
-        }
-      }
-    },
-    "Переключить анимацию прокачки в демо": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Переключить анимацию прокачки в демо"
-          }
-        }
-      }
-    },
-    "Подача топлива": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подача топлива"
-          }
-        }
-      }
-    },
-    "Уменьшить": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Уменьшить"
-          }
-        }
-      }
-    },
-    "Увеличить": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Увеличить"
           }
         }
       }
