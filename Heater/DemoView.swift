@@ -71,9 +71,8 @@ struct DemoView: View {
             AdaptiveVerticalScroll {
                 VStack(spacing: 10) {
                     Text("ДЕМО · данные и действия условные")
-                        .font(.caption.bold()).foregroundStyle(accent)
-                        .frame(maxWidth: .infinity).padding(5)
-                        .background(card, in: RoundedRectangle(cornerRadius: 12))
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(accent)
+                        .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("demoBanner")
                     if page.dashboard { dashboard } else { pageContent }
                 }.padding(.horizontal, 12).padding(.vertical, 6)
@@ -86,6 +85,13 @@ struct DemoView: View {
             }
             .navigationTitle(page.dashboard ? name : page.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(page.dashboard ? .hidden : .visible, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if page.dashboard {
+                    DashboardHeader(title: name, back: { if page == .running { dismiss() } else { page = previous(page) } }, settings: { page = .settings }, screens: { showPages = true })
+                        .background(Color.black)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -118,14 +124,14 @@ struct DemoView: View {
                 Text("В помещении").foregroundStyle(.secondary)
                 if page != .noResponse {
                     HStack {
-                        Text(page == .power ? "Уровень мощности" : "Заданная температура")
+                        Text(page == .power ? "Уровень мощности" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("−") { change(-1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить")
                         Text(page == .power ? "\(level) из 6" : "\(temperature) °C").font(.title2.bold()).foregroundStyle(accent)
                         Button("+") { change(1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить")
                     }.padding(12).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                 }
-            }.padding(12).background(card, in: RoundedRectangle(cornerRadius: 20))
+            }.padding(12).background { DashboardCardBackground(color: card, accent: accent) }
             if page == .noResponse {
                 action("Проверить связь") { page = .running }
                 Text("Управление недоступно · Нет данных об ошибках").foregroundStyle(.secondary)
@@ -151,7 +157,7 @@ struct DemoView: View {
                 }
                 if page == .starting { action("Показать работу") { page = .running } }
                 if page == .stopping { action("Показать выключенное состояние") { page = .off } }
-                HStack { Text("12,6 В"); Spacer(); Text("Нет ошибок") }.foregroundStyle(.secondary).padding(.horizontal)
+                DashboardFooter(voltage: "12,6 В", error: "Нет ошибок")
             }
         }
     }
@@ -166,7 +172,7 @@ struct DemoView: View {
         IndicatorTile(title: title, detail: detail, symbol: symbol, accent: accent, background: card, active: active, spinning: spinning, horizontal: horizontal)
     }
     private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) { Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(destructive ? .white : .black).background(destructive ? Color(red: 0.54, green: 0.22, blue: 0.18) : accent, in: RoundedRectangle(cornerRadius: 14)) }
+        Button(action: perform) { HStack { if title == "Остановить отопитель" { Image(systemName: "stop") }; Text(title) }.font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(destructive ? .white : .black).background(destructive ? Color(red: 0.54, green: 0.22, blue: 0.18) : accent, in: RoundedRectangle(cornerRadius: 14)) }
     }
     private func row(_ title: String, _ value: String, symbol: String = "circle") -> some View {
         HStack { Image(systemName: symbol).foregroundStyle(accent).frame(width: 28); Text(title); Spacer(); Text(value).foregroundStyle(.secondary) }.padding().frame(minHeight: 54).background(card, in: RoundedRectangle(cornerRadius: 14))

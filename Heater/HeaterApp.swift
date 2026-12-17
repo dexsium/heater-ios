@@ -136,6 +136,8 @@ struct StopStyle: ButtonStyle {
 struct Dashboard: View {
     @EnvironmentObject var store: HeaterStore
     @Environment(\.scenePhase) var scenePhase
+    @Environment(\.dismiss) private var dismiss
+    @State private var showSettings = false
     @State private var heartbeat = Date()
     let deviceID: UUID
     var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
@@ -146,20 +148,20 @@ struct Dashboard: View {
                     VStack(spacing: 8) {
                         VStack(spacing: 6) {
                             HStack(spacing: 8) {
-                                Circle().fill(store.status?.fresh == true ? Color.green : Color.gray).frame(width: 11, height: 11)
+                                Circle().fill(store.status?.fresh == true && store.status?.state != "OFF" ? Color.green : Color.gray).frame(width: 11, height: 11)
                                 Text(title).font(.title2.bold())
                             }
                             Text(store.moduleOnline ? "Модуль в сети" : "Модуль недоступен").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
                             Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
                             HStack {
-                                Text(store.status?.mode == "MANUAL" ? "Уровень мощности" : "Заданная температура")
+                                Text(store.status?.mode == "MANUAL" ? "Уровень мощности" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust)
                                 Text(store.status?.completeTelemetry == true && store.status?.mode == "AUTO" ? store.status?.setpoint.map { "\(Int($0)) °C" } ?? "—" : "—").font(.title2.bold()).foregroundStyle(amber)
                                 Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust)
                             }.padding().background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                        }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 20))
+                        }.padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
                         HStack(spacing: 0) {
                             modeButton("По температуре", value: "AUTO", device: device)
                             modeButton("По мощности", value: "MANUAL", device: device)
@@ -174,11 +176,14 @@ struct Dashboard: View {
                         if store.status?.state == "OFF" {
                             Button("Запустить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
                         } else {
-                            Button("Остановить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
+                            Button { Task { await store.command("power", device: device) } } label: { Label("Остановить отопитель", systemImage: "stop") }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
                         }
-                        HStack { Text(store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении"); Spacer(); Text(store.status?.russianError ?? "Нет данных об ошибках") }.font(.footnote)
+                        DashboardFooter(voltage: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении", error: store.status?.russianError ?? "Нет данных об ошибках")
                     }.padding(.horizontal, 12).padding(.vertical, 6)
-                }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline).toolbar { NavigationLink { SettingsHomeView(deviceID: deviceID) } label: { Image(systemName: "gearshape") } }
+                }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.hidden, for: .navigationBar)
+                    .safeAreaInset(edge: .top, spacing: 0) { DashboardHeader(title: device.name, back: { dismiss() }, settings: { showSettings = true }).background(Color.black) }
+                    .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }

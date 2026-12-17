@@ -45,5 +45,6 @@ struct IndicatorTile: View {
                 }.padding(.horizontal, 4).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity)
             }
         }.background(background, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.06), lineWidth: 1) }
     }
 }
