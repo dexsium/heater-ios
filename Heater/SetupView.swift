@@ -272,10 +272,14 @@ struct SetupView: View {
             let registration: CloudDeviceRegistration
             if let existing = cloudRegistration { registration = existing }
             else {
-                registration = try await client.registerDevice(moduleID: moduleID)
+                registration = try CloudDeviceRegistration.generate()
                 cloudRegistration = registration
             }
             try PendingCloudRegistrationStore.save(registration, address: cloudAddress, moduleID: moduleID)
+            let registered = try await client.registerDevice(moduleID: moduleID, registration: registration)
+            guard registered.deviceID == registration.deviceID, registered.deviceKey == registration.deviceKey else {
+                throw CloudClient.Failure.response
+            }
             try CloudTokenStore.save(cloudToken, account: cloudAddress)
             do {
                 try await CloudProvisioner.configure(moduleHost: host, serverURL: url,

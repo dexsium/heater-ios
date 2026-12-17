@@ -38,4 +38,13 @@ final class CloudClientTests: XCTestCase {
         try PendingCloudRegistrationStore.remove(address: address, moduleID: moduleID)
         XCTAssertNil(try PendingCloudRegistrationStore.load(address: address, moduleID: moduleID))
     }
+
+    func testGeneratedDeviceCredentialsAreDistinctAndURLSafe() throws {
+        let first = try CloudDeviceRegistration.generate()
+        let second = try CloudDeviceRegistration.generate()
+        XCTAssertNotEqual(first.deviceID, second.deviceID)
+        XCTAssertNotEqual(first.deviceKey, second.deviceKey)
+        XCTAssertEqual(first.deviceKey.count, 43)
+        XCTAssertTrue(first.deviceKey.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 })
+    }
 }

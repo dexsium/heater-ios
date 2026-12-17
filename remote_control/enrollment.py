@@ -54,6 +54,24 @@ class EnrollmentStore:
             raise EnrollmentError('device already provisioned') from exc
         return key, claim
 
+    def provision_for_owner(self, device_id, key, module_id, owner_id):
+        """Idempotently register credentials created and retained by the owner."""
+        try:
+            key_hash = _digest(key)
+            with closing(sqlite3.connect(self.path, isolation_level=None)) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute('SELECT device_id, device_key_hash FROM enrolled_devices WHERE owner_id = ? AND module_id = ?',
+                                 (owner_id, module_id)).fetchone()
+                if row:
+                    if row[0] != device_id or not hmac.compare_digest(row[1], key_hash):
+                        raise EnrollmentError('module already registered')
+                else:
+                    db.execute('INSERT INTO enrolled_devices (device_id, device_key_hash, owner_id, module_id) VALUES (?, ?, ?, ?)',
+                               (device_id, key_hash, owner_id, module_id))
+                db.commit()
+        except (sqlite3.IntegrityError, UnicodeEncodeError) as exc:
+            raise EnrollmentError('invalid or conflicting credentials') from exc
+
     def claim(self, device_id, claim_code, owner_id, now):
         if not all(isinstance(s, str) and s for s in (device_id, claim_code, owner_id)):
             raise EnrollmentError('invalid claim')

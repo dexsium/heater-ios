@@ -9,6 +9,16 @@ struct CloudDeviceRegistration: Codable {
         case deviceID = "device_id"
         case deviceKey = "device_key"
     }
+
+    static func generate() throws -> CloudDeviceRegistration {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw CloudClient.Failure.response
+        }
+        let key = Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return CloudDeviceRegistration(deviceID: UUID().uuidString, deviceKey: key)
+    }
 }
 
 struct CloudDeviceStatus: Codable {
@@ -89,8 +99,9 @@ final class CloudClient {
         self.session = session
     }
 
-    func registerDevice(moduleID: String) async throws -> CloudDeviceRegistration {
-        let body = try JSONSerialization.data(withJSONObject: ["module_id": try validModuleID(moduleID)])
+    func registerDevice(moduleID: String, registration: CloudDeviceRegistration) async throws -> CloudDeviceRegistration {
+        let body = try JSONSerialization.data(withJSONObject: ["module_id": try validModuleID(moduleID),
+            "device_id": try validDeviceID(registration.deviceID), "device_key": registration.deviceKey])
         return try await request(path: "/v1/devices", method: "POST", body: body)
     }
 

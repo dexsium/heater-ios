@@ -121,6 +121,26 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/v1/devices', headers=self.headers)
         self.assertEqual(response.status, 429)
 
+    async def test_owner_registration_is_retryable_without_changing_credentials(self):
+        payload = {'module_id': 'ABCDEF012345', 'device_id': 'device_0123456789', 'device_key': 'a' * 43}
+        first = await self.client.post('/v1/devices', headers=self.headers, json=payload)
+        self.assertEqual(first.status, 200)
+        self.assertEqual((await first.json())['device_key'], payload['device_key'])
+        self.service.device_limit = 1
+        retry = await self.client.post('/v1/devices', headers=self.headers, json=payload)
+        self.assertEqual(retry.status, 200)
+        self.assertEqual((await retry.json())['device_id'], payload['device_id'])
+        self.assertTrue(self.service.enrollment.authenticate_device(payload['device_id'], payload['device_key']))
+        changed = dict(payload, device_key='b' * 43)
+        self.assertEqual((await self.client.post('/v1/devices', headers=self.headers, json=changed)).status, 409)
+        changed = dict(payload, device_id='different_0123456789')
+        self.assertEqual((await self.client.post('/v1/devices', headers=self.headers, json=changed)).status, 409)
+        malformed = dict(payload, device_key='short')
+        self.assertEqual((await self.client.post('/v1/devices', headers=self.headers, json=malformed)).status, 400)
+        account = await self.client.post('/v1/accounts')
+        other = {'Authorization': 'Bearer ' + (await account.json())['owner_token']}
+        self.assertEqual((await self.client.post('/v1/devices', headers=other, json=payload)).status, 409)
+
     async def test_repeated_frame_does_not_refresh_radio_age(self):
         import asyncio
         device = await self.register()

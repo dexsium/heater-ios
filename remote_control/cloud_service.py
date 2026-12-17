@@ -7,6 +7,7 @@ command outcome reconciliation, full telemetry and hardware validation.
 
 import asyncio
 import math
+import re
 import secrets
 import sqlite3
 import time
@@ -84,14 +85,28 @@ class CloudService:
 
     async def create_device(self, request):
         owner_id = self.require_owner(request)
-        if self.enrollment.owner_device_count(owner_id) >= self.device_limit:
-            raise web.HTTPTooManyRequests()
         module_id = None
+        body = {}
         if request.can_read_body:
             body = await self.json_object(request)
             module_id = body.get('module_id')
             if not isinstance(module_id, str) or len(module_id) != 12 or any(c not in '0123456789ABCDEF' for c in module_id):
                 raise web.HTTPBadRequest()
+        if 'device_id' in body or 'device_key' in body:
+            device_id, key = body.get('device_id'), body.get('device_key')
+            if (not module_id or not isinstance(device_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', device_id)
+                    or not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43,128}', key)):
+                raise web.HTTPBadRequest()
+            if not self.enrollment.find_module(owner_id, module_id) and self.enrollment.owner_device_count(owner_id) >= self.device_limit:
+                raise web.HTTPTooManyRequests()
+            try:
+                self.enrollment.provision_for_owner(device_id, key, module_id, owner_id)
+            except EnrollmentError:
+                raise web.HTTPConflict()
+            return web.json_response({'device_id': device_id, 'device_key': key}, headers={'Cache-Control': 'no-store'})
+        if self.enrollment.owner_device_count(owner_id) >= self.device_limit:
+            raise web.HTTPTooManyRequests()
+        if module_id:
             if self.enrollment.find_module(owner_id, module_id):
                 raise web.HTTPConflict()
         device_id = secrets.token_urlsafe(24)
