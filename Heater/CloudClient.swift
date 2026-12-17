@@ -221,7 +221,14 @@ enum CloudTokenStore {
                                     kSecAttrSynchronizable as String: true]
         let value: [String: Any] = [kSecValueData as String: Data(token.utf8),
                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
-        let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        var existing: CFTypeRef?
+        let status = SecItemCopyMatching(lookup as CFDictionary, &existing)
+        // Never replace a different owner's synchronised key. Another iPhone
+        // may have created an account before iCloud finished synchronising.
+        if status == errSecSuccess { return }
         if status == errSecItemNotFound {
             var item = query
             value.forEach { item[$0.key] = $0.value }
