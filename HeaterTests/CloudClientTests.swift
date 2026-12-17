@@ -22,6 +22,8 @@ final class CloudClientTests: XCTestCase {
         let status = try JSONDecoder().decode(CloudDeviceStatus.self, from: Data(#"{"online":true,"state":null}"#.utf8))
         XCTAssertTrue(status.online)
         XCTAssertNil(status.state)
+        let malformed = try JSONDecoder().decode(CloudDeviceStatus.self, from: Data(#"{"online":true,"state":"RUNNING","case":"invalid"}"#.utf8))
+        XCTAssertNil(malformed.caseTemperature)
     }
 
     func testPendingRegistrationSurvivesReloadAndCanBeRemoved() throws {

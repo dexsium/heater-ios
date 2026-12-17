@@ -112,7 +112,8 @@ private struct DiagnosticsView: View {
     var body: some View {
         List {
             LabeledContent("Питание", value: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных" : "Нет данных")
-            LabeledContent("Теплообменник", value: store.status?.completeTelemetry == true ? store.status?.caseTemperature.map { "\(Int($0)) °C" } ?? "Нет данных" : "Нет данных")
+            LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
+                .accessibilityIdentifier("diagnosticsHeatExchanger")
             LabeledContent("Насос", value: "Нет данных")
             LabeledContent("Вентилятор", value: "Нет данных")
             LabeledContent("Последний ответ", value: store.status?.fresh == true ? store.status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")

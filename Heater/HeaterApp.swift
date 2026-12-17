@@ -158,14 +158,16 @@ struct Dashboard: View {
                             Text(store.moduleOnline ? "Модуль в сети" : "Модуль недоступен").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
                             Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
-                            HStack {
+                        }.padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
+                        HeatExchangerCard(value: store.status?.caseTemperatureText ?? "— °C", hasData: store.status?.validCaseTemperature != nil)
+                        HStack {
                                 Text(store.status?.mode == "MANUAL" ? "Частота насоса" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust)
                                 Text(adjustmentValue).font(.title2.bold()).foregroundStyle(amber)
                                 Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust)
-                            }.padding().background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                        }.padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
+                        }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
                         HStack(spacing: 0) {
                             modeButton("По температуре", value: "AUTO", device: device)
                             modeButton("По мощности", value: "MANUAL", device: device)

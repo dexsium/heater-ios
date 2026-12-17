@@ -26,7 +26,7 @@ struct SettingsView: View {
                     Text("Повторная привязка доступна при добавлении устройства.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Диагностика") {
-                    LabeledContent("Теплообменник", value: store.status?.completeTelemetry == true ? store.status?.caseTemperature.map { "\(Int($0)) °C" } ?? "Нет данных" : "Нет данных")
+                    LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
                     LabeledContent("Вентилятор", value: "Нет данных")
                     LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
                 }

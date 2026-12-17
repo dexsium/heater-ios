@@ -39,6 +39,22 @@ struct CloudDeviceStatus: Codable {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
         case caseTemperature = "case"
     }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        online = try c.decode(Bool.self, forKey: .online)
+        state = try c.decodeIfPresent(String.self, forKey: .state)
+        radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
+        radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
+        voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
+        ambient = try c.decodeIfPresent(Double.self, forKey: .ambient)
+        setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
+        pump = try c.decodeIfPresent(Double.self, forKey: .pump)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
+        caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
+        commandPending = try c.decodeIfPresent(Bool.self, forKey: .commandPending)
+    }
 }
 
 struct CloudPowerResponse: Decodable {

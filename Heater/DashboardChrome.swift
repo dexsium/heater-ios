@@ -1,5 +1,34 @@
 import SwiftUI
 
+struct HeatExchangerCard: View {
+    let value: String
+    let hasData: Bool
+    private let accent = Color(red: 1, green: 0.70, blue: 0.41)
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "heat.waves")
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(accent).frame(width: 26)
+                .accessibilityHidden(true)
+            Text("Температура теплообменника")
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(value).font(.headline.bold()).foregroundStyle(accent)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityIdentifier("heatExchangerValue")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Температура теплообменника")
+        .accessibilityValue(hasData ? value : "Нет данных")
+        .accessibilityIdentifier("heatExchangerCard")
+    }
+}
+
 struct DashboardHeader: View {
     let title: String
     let back: () -> Void

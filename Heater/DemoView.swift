@@ -122,16 +122,18 @@ struct DemoView: View {
                 Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
                 Text(page == .noResponse ? "—°" : "9°").font(.system(size: 76, weight: .bold)).foregroundStyle(accent)
                 Text("В помещении").foregroundStyle(.secondary)
-                if page != .noResponse {
+            }.padding(12).background { DashboardCardBackground(color: card, accent: accent) }
+            HeatExchangerCard(value: page == .noResponse ? "— °C" : "126 °C", hasData: page != .noResponse)
+            if page != .noResponse {
                     HStack {
                         Text(page == .power ? "Уровень мощности" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("−") { change(-1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить")
                         Text(page == .power ? "\(level) из 6" : "\(temperature) °C").font(.title2.bold()).foregroundStyle(accent)
                         Button("+") { change(1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить")
-                    }.padding(12).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                }
-            }.padding(12).background { DashboardCardBackground(color: card, accent: accent) }
+                }.padding(12).background(card, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
+            }
             if page == .noResponse {
                 action("Проверить связь") { page = .running }
                 Text("Управление недоступно · Нет данных об ошибках").foregroundStyle(.secondary)

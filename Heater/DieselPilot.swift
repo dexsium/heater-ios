@@ -19,6 +19,32 @@ struct HeaterStatus: Decodable, Equatable {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
         case caseTemperature = "case"
     }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(String.self, forKey: .state)
+        voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
+        ambient = try c.decodeIfPresent(Double.self, forKey: .ambient)
+        caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
+        setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
+        pump = try c.decodeIfPresent(Double.self, forKey: .pump)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
+        addr = try c.decodeIfPresent(String.self, forKey: .addr)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
+        radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
+    }
+    var validCaseTemperature: Double? {
+        guard completeTelemetry, let value = caseTemperature, value.isFinite,
+              (0...255).contains(value), value.rounded() == value else { return nil }
+        return value
+    }
+    var caseTemperatureText: String {
+        validCaseTemperature.map { "\(Int($0)) °C" } ?? "— °C"
+    }
+    var caseTemperatureDiagnosticText: String {
+        validCaseTemperature == nil ? "Нет данных" : caseTemperatureText
+    }
     var fresh: Bool {
         guard radioValid == true, let age = radioAgeMs, age < 30_000 else { return false }
         return Double(age) / 1000 + max(0, ProcessInfo.processInfo.systemUptime - receivedAtUptime) < 30

@@ -104,16 +104,61 @@ final class DemoTests: XCTestCase {
 
     func testDashboardPreview() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-test-empty"]
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-running"]
         app.launch()
-        let demo = app.buttons["openDemo"]
-        XCTAssertTrue(demo.waitForExistence(timeout: 10))
-        demo.tap()
-        XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10))
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10))
+        device.tap()
+        let card = app.otherElements["heatExchangerCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let value = NSPredicate(format: "value == %@", "126 °C")
+        expectation(for: value, evaluatedWith: card)
+        waitForExpectations(timeout: 10)
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         capture.name = "dashboard-preview"
         capture.lifetime = .keepAlways
         add(capture)
+    }
+
+    func testFixtureCaseTemperatureMatchesDiagnostics() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-running"]
+        app.launch()
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10)); device.tap()
+        let card = app.otherElements["heatExchangerCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "value == %@", "126 °C"), evaluatedWith: card)
+        waitForExpectations(timeout: 10)
+        app.buttons["Настройки"].tap()
+        app.buttons["Диагностика"].tap()
+        XCTAssertTrue(app.staticTexts["126 °C"].waitForExistence(timeout: 10))
+    }
+
+    func testFixtureStaleCaseTemperatureIsUnavailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-stale"]
+        app.launch()
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10)); device.tap()
+        let card = app.otherElements["heatExchangerCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertEqual(card.value as? String, "Нет данных")
+    }
+
+    func testHeatExchangerRemainsVisibleWithLargeText() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-running",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        app.launch()
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10)); device.tap()
+        let card = app.otherElements["heatExchangerCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "value == %@", "126 °C"), evaluatedWith: card)
+        waitForExpectations(timeout: 10)
+        XCTAssertTrue(card.isHittable)
+        XCTAssertLessThanOrEqual(card.frame.maxX, app.frame.maxX)
     }
 
 }

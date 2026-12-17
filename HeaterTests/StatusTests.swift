@@ -2,6 +2,25 @@ import XCTest
 @testable import Heater
 
 final class StatusTests: XCTestCase {
+    func testCaseTemperatureUsesOnlyValidFreshV2Frames() throws {
+        let decoder = JSONDecoder()
+        func read(_ field: String, valid: Bool = true, age: Int = 0, version: String = "V2") throws -> HeaterStatus {
+            try decoder.decode(HeaterStatus.self, from: Data("{\"state\":\"RUNNING\",\"version\":\"\(version)\",\"radioValid\":\(valid),\"radioAgeMs\":\(age)\(field)}".utf8))
+        }
+        let fresh = try read(",\"case\":126")
+        XCTAssertEqual(fresh.caseTemperatureText, "126 °C")
+        XCTAssertEqual(fresh.caseTemperatureDiagnosticText, fresh.caseTemperatureText)
+        XCTAssertEqual(try read(",\"case\":0").caseTemperatureText, "0 °C")
+        for field in ["", ",\"case\":null", ",\"case\":\"bad\"", ",\"case\":-1", ",\"case\":256", ",\"case\":2.5"] {
+            let status = try read(field)
+            XCTAssertEqual(status.caseTemperatureText, "— °C")
+            XCTAssertEqual(status.caseTemperatureDiagnosticText, "Нет данных")
+        }
+        XCTAssertEqual(try read(",\"case\":126", valid: false).caseTemperatureText, "— °C")
+        XCTAssertEqual(try read(",\"case\":126", age: 30000).caseTemperatureText, "— °C")
+        XCTAssertEqual(try read(",\"case\":126", version: "V1").caseTemperatureText, "— °C")
+        XCTAssertEqual(try read(",\"case\":126").caseTemperatureText, "126 °C") // connection restored
+    }
     func testFreshnessRequiresRadioEvidence() throws {
         let decoder = JSONDecoder()
         let stock = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"OFF"}"#.utf8))
