@@ -163,13 +163,15 @@ struct DemoView: View {
         Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
     }
     private func tile(_ title: String, _ detail: String, _ symbol: String, active: Bool = false, spinning: Bool = false) -> some View {
-        VStack(spacing: 8) { Group {
-            if symbol == "fan" { FanIcon(spinning: spinning) }
-            else if symbol == "fuelpump" { ComponentIcon(kind: .pump) }
-            else if symbol == "priming" { ComponentIcon(kind: .pump, pulsing: spinning) }
-            else if symbol == "bolt" { ComponentIcon(kind: .glowPlug) }
-            else { Image(systemName: symbol) }
-        }.font(.title2).foregroundStyle(active ? accent : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }
+        let symbolName = symbol
+        return VStack(spacing: 8) { Group {
+            if symbolName == "fan" { ComponentIcon(kind: .fan, active: spinning) }
+            else if symbolName == "fuelpump" { ComponentIcon(kind: .pump, active: active) }
+            else if symbolName == "priming" { ComponentIcon(kind: .priming, active: active) }
+            else if symbolName == "bolt" { ComponentIcon(kind: .glowPlug, active: active) }
+            else if symbolName == "wind" { ComponentIcon(kind: .purge, active: active) }
+            else { Image(systemName: symbolName) }
+        }.font(.title2).foregroundStyle(active ? accent : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(active ? accent : Color.secondary) }
             .frame(maxWidth: .infinity, minHeight: 80).background(card, in: RoundedRectangle(cornerRadius: 16))
     }
     private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {

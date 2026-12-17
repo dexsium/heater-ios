@@ -58,4 +58,15 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(priming.value as? String, "Демо · выключена")
     }
 
+    func testFittingEmptyScreenDoesNotScroll() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty"]
+        app.launch()
+        let heading = app.staticTexts["Добавьте отопитель"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        let before = heading.frame.minY
+        app.swipeUp()
+        XCTAssertEqual(heading.frame.minY, before, accuracy: 1.0)
+    }
+
 }

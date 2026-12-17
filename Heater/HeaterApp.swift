@@ -13,7 +13,7 @@ import Combine
         _store = StateObject(wrappedValue: HeaterStore())
     }
     var body: some Scene {
-        WindowGroup { DeviceList().environmentObject(store).preferredColorScheme(.dark).tint(amber) }
+        WindowGroup { DeviceList().environmentObject(store).preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
     }
 }
 
@@ -204,11 +204,14 @@ struct Dashboard: View {
         }.disabled(!known || store.busy)
     }
     func tile(_ title: String, _ detail: String, _ icon: String, active: Bool = false, spinning: Bool = false) -> some View {
-        VStack(spacing: 6) { Group {
-            if icon == "fan" { FanIcon(spinning: spinning) }
-            else if icon == "fuelpump" || icon == "priming" { ComponentIcon(kind: .pump) }
-            else if icon == "bolt" { ComponentIcon(kind: .glowPlug) }
-            else { Image(systemName: icon) }
-        }.font(.title2).foregroundStyle(active ? amber : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
+        let symbolName = icon
+        return VStack(spacing: 6) { Group {
+            if symbolName == "fan" { ComponentIcon(kind: .fan, active: spinning) }
+            else if symbolName == "fuelpump" { ComponentIcon(kind: .pump, active: active) }
+            else if symbolName == "priming" { ComponentIcon(kind: .priming, active: active) }
+            else if symbolName == "bolt" { ComponentIcon(kind: .glowPlug, active: active) }
+            else if symbolName == "wind" { ComponentIcon(kind: .purge, active: active) }
+            else { Image(systemName: symbolName) }
+        }.font(.title2).foregroundStyle(active ? amber : Color.gray); Text(title).font(.caption.bold()).multilineTextAlignment(.center); Text(detail).font(.caption2).foregroundStyle(active ? amber : Color.secondary) }.frame(maxWidth: .infinity, minHeight: 80).background(panel, in: RoundedRectangle(cornerRadius: 16))
     }
 }
