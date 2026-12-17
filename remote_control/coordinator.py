@@ -49,6 +49,8 @@ class Coordinator:
             session = self._sessions.get(device_id)
             if not session or session.session_id != session_id:
                 return False
+            if session.status and status.received_at < session.status.received_at:
+                return False
             session.status = status
             return True
 
