@@ -2684,6 +2684,83 @@
           }
         }
       }
+    },
+    "Ожидание ответа отопителя": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание ответа отопителя"
+          }
+        }
+      }
+    },
+    "Модуль доступен": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модуль доступен"
+          }
+        }
+      }
+    },
+    "Проверяем модуль": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверяем модуль"
+          }
+        }
+      }
+    },
+    "Ожидаем ответ отопителя": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидаем ответ отопителя"
+          }
+        }
+      }
+    },
+    "Привязка может занять до минуты. Команда запуска не отправляется.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Привязка может занять до минуты. Команда запуска не отправляется."
+          }
+        }
+      }
+    },
+    "Отменить привязку": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменить привязку"
+          }
+        }
+      }
+    },
+    "Привязка может занять больше минуты. Отмена прерывает ожидание в приложении, но модуль может завершить начатую привязку. Команда запуска не отправляется.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Привязка может занять больше минуты. Отмена прерывает ожидание в приложении, но модуль может завершить начатую привязку. Команда запуска не отправляется."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

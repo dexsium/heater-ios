@@ -19,6 +19,7 @@ struct SetupView: View {
     @State private var error: String?
     @State private var working = false
     @State private var pairingTask: Task<Void, Never>?
+    @State private var pairingModuleOnline = false
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -83,7 +84,7 @@ struct SetupView: View {
                         Text("Привязка отопителя").font(.title.bold())
                         Text("Переведите отопитель в режим привязки штатным пультом или панелью. Дождитесь актуального ответа отопителя. Команда запуска не отправляется.")
                         Picker("Протокол", selection: $protocolVersion) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented)
-                        Button("Начать привязку") { pairingTask = Task { await pair() } }.buttonStyle(ActionStyle())
+                        Button("Начать привязку") { step = 8; pairingTask = Task { await pair() } }.buttonStyle(ActionStyle())
                         Button("Проверить существующую привязку") { Task { await verifyRadio() } }
                     case 4:
                         Text("Устройство добавлено").font(.title.bold())
@@ -102,6 +103,13 @@ struct SetupView: View {
                         Text("Проверьте питание ESP32, доступ к локальной сети и указанный адрес.").foregroundStyle(.secondary)
                         Button("Повторить поиск") { Task { await checkModule() } }.buttonStyle(ActionStyle())
                         Button("Изменить адрес или подключение") { step = 0; error = nil }
+                    case 8:
+                        Text("Ожидание ответа отопителя").font(.title.bold())
+                        Label(pairingModuleOnline ? "Модуль доступен" : "Проверяем модуль", systemImage: pairingModuleOnline ? "checkmark.circle" : "wifi")
+                            .foregroundStyle(pairingModuleOnline ? Color.green : Color.secondary)
+                        Label("Ожидаем ответ отопителя", systemImage: "antenna.radiowaves.left.and.right")
+                        Text("Привязка может занять больше минуты. Отмена прерывает ожидание в приложении, но модуль может завершить начатую привязку. Команда запуска не отправляется.").foregroundStyle(.secondary)
+                        Button("Отменить привязку") { pairingTask?.cancel(); pairingTask = nil; step = 3; error = nil }.buttonStyle(ActionStyle())
                     default:
                         Text("Не удалось подключиться к Wi‑Fi").font(.title.bold())
                         Text("Проверьте имя сети и пароль. Выберите сеть 2,4 ГГц и повторите настройку.").foregroundStyle(.secondary)
@@ -109,7 +117,7 @@ struct SetupView: View {
                     }
                     if working { ProgressView("Ожидание ответа…") }
                     if let error { Text(error).foregroundStyle(.orange) }
-                }.padding().disabled(working)
+                }.padding().disabled(working && step != 8)
             }.background(Color.black).navigationTitle("Добавить устройство").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Отмена") { pairingTask?.cancel(); dismiss() } }
@@ -160,10 +168,14 @@ struct SetupView: View {
         catch { self.error = "Модуль не найден. Проверьте сеть и адрес. При неверном пароле вернитесь к настройке Wi‑Fi." }
     }
     func pair() async {
-        working = true; defer { working = false }
+        working = true; pairingModuleOnline = false
+        defer { working = false }
         do {
+            _ = try await store.api.info(host: host)
+            try Task.checkCancellation()
+            pairingModuleOnline = true
             let data = try await store.api.request(host: host, path: "/api/pair/auto", query: [URLQueryItem(name: "version", value: protocolVersion)], timeout: 75)
-            guard !(String(data: data, encoding: .utf8) ?? "").lowercased().contains("failed") else { error = "Привязка не выполнена. Повторите попытку."; return }
+            guard !(String(data: data, encoding: .utf8) ?? "").lowercased().contains("failed") else { step = 3; error = "Привязка не выполнена. Повторите попытку."; return }
             // A successful HTTP pairing response only acknowledges the module.
             // The patched firmware clears radioValid when a new pairing starts.
             for _ in 0..<7 {
@@ -171,9 +183,14 @@ struct SetupView: View {
                 if let status = try? await store.readStatus(host: host), status.fresh { error = nil; step = 4; return }
                 try await Task.sleep(nanoseconds: 3_000_000_000)
             }
+            step = 3
             error = "Нет актуального ответа отопителя. Проверьте радиосвязь и расширение прошивки."
         } catch is CancellationError { return }
-        catch { self.error = "Не удалось завершить привязку. Проверьте модуль и повторите попытку." }
+        catch {
+            guard !Task.isCancelled else { return }
+            step = 3
+            self.error = "Не удалось завершить привязку. Проверьте модуль и повторите попытку."
+        }
     }
     func verifyRadio() async {
         working = true; defer { working = false }

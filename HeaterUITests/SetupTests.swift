@@ -69,4 +69,19 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Нет актуального ответа отопителя. Проверьте радиосвязь и расширение прошивки."].waitForExistence(timeout: 35))
         XCTAssertFalse(app.buttons["Сохранить"].exists)
     }
+    func testCancelPairingReturnsToInstructions() {
+        let app = app(extra: ["-ui-mock-already-network", "-ui-mock-pair-timeout"])
+        app.buttons["Добавить устройство"].tap()
+        app.buttons["Проверить модуль"].tap()
+        let connect = app.buttons["Подключиться"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 10))
+        connect.tap()
+        app.buttons["Начать привязку"].tap()
+        let cancel = app.buttons["Отменить привязку"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["Начать привязку"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Сохранить"].exists)
+    }
+
 }
