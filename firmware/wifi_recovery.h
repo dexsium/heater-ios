@@ -54,6 +54,39 @@ public:
     }
 };
 
+// Use the low-throughput profile only while it works. If the AP rejects
+// it, or both application traffic and a responding gateway degrade, the
+// station restores the full b/g/n set once. No ICMP-only disconnects.
+class CompatibilityWindow {
+    uint32_t received = 0, failed = 0;
+    bool known = false, lost = false, done = false;
+public:
+    bool fallback(bool eligible, bool acknowledged, uint32_t replies, uint32_t missed) {
+        if (done) return false;
+        if (!eligible) {
+            known = false;
+            lost = false;
+            return false;
+        }
+        if (!known) {
+            if (!acknowledged) return false;
+            received = replies;
+            failed = missed;
+            known = true;
+            return false;
+        }
+        if (!acknowledged) lost = true;
+        const uint32_t ok = replies - received, absent = missed - failed;
+        if (ok + absent < 20u) return false;
+        const bool bad = lost && replies > 0 && absent * 5u >= ok + absent;
+        received = replies;
+        failed = missed;
+        lost = false;
+        if (bad) done = true;
+        return bad;
+    }
+};
+
 class Recovery {
 public:
     enum class Action { Wait, Retry, Setup, Restored };

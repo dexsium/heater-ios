@@ -41,6 +41,18 @@ int main() {
     assert(!wrap.poll(UINT32_MAX-9999u, true, false, 1, 0));
     assert(wrap.poll(10000, true, false, 1, 4));
 
+    heater_wifi::CompatibilityWindow profile;
+    assert(!profile.fallback(true, true, 1, 0));
+    assert(!profile.fallback(true, true, 10, 11)); // Live server despite lost probes
+    assert(!profile.fallback(true, false, 29, 12)); // Healthy local network
+    assert(!profile.fallback(false, false, 32, 29)); // Update in progress
+    assert(!profile.fallback(true, true, 32, 29));
+    assert(!profile.fallback(true, false, 40, 32));
+    assert(profile.fallback(true, true, 48, 33));
+    assert(!profile.fallback(true, false, 59, 42)); // No oscillation
+    heater_wifi::CompatibilityWindow filtered;
+    assert(!filtered.fallback(true, true, 0, 0));
+    assert(!filtered.fallback(true, false, 0, 20));
     Recovery r;
     assert(r.poll(0, true, true, false, false, false) == Action::Wait);
     assert(r.poll(1, true, false, false, false, false) == Action::Wait);

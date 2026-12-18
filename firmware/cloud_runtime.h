@@ -168,10 +168,25 @@ static void cloudTick() {
     heater_reset::expire();
     cloudPairingActive(); // Discard any expired ephemeral setup key, even before configuration.
     static heater_wifi::GatewayRecovery gateway;
+    static heater_wifi::CompatibilityWindow profile;
     static bool stopping = false;
     const bool station = cloudConfigured && !useAP && heater_wifi::connected();
     const bool canRepair = station && !heater_wifi::busy() && !heater_ota::active() &&
         heater_reset::challenge.isEmpty() && heater_link::previousGateway == uint32_t(WiFi.gatewayIP());
+    const bool fallback = profile.fallback(canRepair && !heaterPaired && heater_wifi::compatibility,
+        cloudChannel.acknowledged(), heater_link::replies.load(), heater_link::missed.load());
+    if (fallback) {
+        stopping = cloudStarted;
+        if (stopping) cloudChannel.end();
+        Serial.println("[WiFi] restoring_default_protocol");
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect(false, false);
+        heater_wifi::setProfile(false);
+        heater_wifi::narrowChannel();
+        WiFi.setAutoReconnect(true);
+        WiFi.begin(staSSID.c_str(), staPassword.c_str());
+        return;
+    }
     if (gateway.poll(millis(), canRepair, cloudChannel.acknowledged(),
                      heater_link::replies.load(), heater_link::missed.load())) {
         ++heater_wifi::linkRepairs;

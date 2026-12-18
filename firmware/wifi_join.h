@@ -10,7 +10,7 @@
 // Only the Arduino loop owns the transaction. Wi-Fi events run on another task.
 SET_LOOP_TASK_STACK_SIZE(16384);
 #include <esp_ota_ops.h>
-#define HEATER_BUILD 15
+#define HEATER_BUILD 16
 namespace heater_wifi {
 static bool cloudOnline = false;
 static bool watchdog = false;
@@ -56,6 +56,17 @@ static void advertise() {
     }
 }
 
+static bool compatibility = false;
+static bool setProfile(bool legacy) {
+    const uint8_t mask = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | (legacy ? 0 : WIFI_PROTOCOL_11N);
+    uint8_t actual = 0;
+    const bool ok = esp_wifi_set_protocol(WIFI_IF_STA, mask) == ESP_OK &&
+        esp_wifi_get_protocol(WIFI_IF_STA, &actual) == ESP_OK && mask == actual;
+    compatibility = ok && legacy;
+    Serial.printf("[WiFi] station_protocol=%u applied=%d\n", unsigned(actual), int(ok));
+    return ok;
+}
+
 static void narrowChannel() {
     // Less overlap in crowded 2.4 GHz networks. Only change this station.
     const auto result = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
@@ -66,6 +77,7 @@ static void openSetup() {
     WiFi.setAutoReconnect(false);
     WiFi.disconnect();
     WiFi.mode(WIFI_AP_STA);
+    setProfile(false);
     narrowChannel();
     useAP = true;
     if (!WiFi.softAP(apSSID.c_str(), apPassword.c_str())) Serial.println("WiFi: AP start failed");
@@ -87,9 +99,17 @@ static void boot() {
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     if (!staSSID.isEmpty()) {
         WiFi.mode(WIFI_STA);
+        // Do not experiment with an active heater. On a previously set up,
+        // unpaired controller prefer b/g for the first join attempt only.
+        if (!heaterPaired) setProfile(true);
         narrowChannel();
         WiFi.setAutoReconnect(false);
         for (int attempt = 0; attempt < 2 && !connected(); ++attempt) {
+            if (attempt && compatibility) {
+                WiFi.disconnect(false, false);
+                setProfile(false);
+                narrowChannel();
+            }
             WiFi.begin(staSSID.c_str(), staPassword.c_str());
             const uint32_t start = millis();
             while (!connected() && millis() - start < 12500u) delay(100);
@@ -220,6 +240,7 @@ static void tick() {
             return;
         case Phase::Disconnecting:
             if (connected()) { if (elapsed > 3000u) fail("timeout"); return; }
+            if (compatibility) setProfile(false);
             if (elapsed < 250u) return;
             disconnectReason.store(0);
             retried = false;
@@ -291,6 +312,7 @@ static void info() {
     cJSON_AddNumberToObject(root, "wifiRetries", retryCount);
     cJSON_AddNumberToObject(root, "wifiRecoveries", recoveredCount);
     cJSON_AddNumberToObject(root, "wifiLinkRepairs", linkRepairs);
+    cJSON_AddBoolToObject(root, "wifiCompatibility", compatibility);
     cJSON_AddNumberToObject(root, "wifiLastDisconnect", disconnectReason.load());
     cJSON_AddBoolToObject(root, "wifiScan", true);
     char* body = cJSON_PrintUnformatted(root);
