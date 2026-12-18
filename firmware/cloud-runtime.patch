@@ -279,7 +279,7 @@
      if(heaterVersion == "V1") {
          if(prefs.getBytes("addrV1", myAddrV1, 3) != 3) {
              myAddrV1[0] = 0x19; myAddrV1[1] = 0x52; myAddrV1[2] = 0x4B;
-@@ -904,51 +829,14 @@
+@@ -904,51 +829,15 @@
      else if(heaterVersion == "V1") cc1101_init_V1();
      else cc1101_init();
  
@@ -320,6 +320,7 @@
 -            MDNS.addServiceTxt("dieselpilot", "tcp", "api", "1");
 -        }
 -    }
++    heater_resources::begin();
 +    heater_wifi::boot();
  
      displayLine4 = heaterPaired ? (heaterVersion + " Paired!") : (heaterVersion + " Not paired");
@@ -333,7 +334,7 @@
  
      // Register HTTP routes
      server.on("/", handleRoot);
-@@ -957,13 +845,14 @@
+@@ -957,13 +846,14 @@
      server.on("/api/cmd",          handleAPI_Command);
      server.on("/api/pair/auto",    handleAPI_PairAuto);
      server.on("/api/pair/manual",  handleAPI_PairManual);
@@ -350,7 +351,7 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -980,18 +869,21 @@
+@@ -980,18 +870,21 @@
      yield();
      // Expire before timer rollover can make an old state appear fresh again.
      if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;

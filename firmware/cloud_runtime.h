@@ -12,6 +12,74 @@
 #include "isrg_root.h"
 #include "cloud_pairing_v2.h"
 
+// The pinned Arduino SDK disables task runtime statistics. Sample both
+// scheduled tasks at a non-tick interval. The ISR only increments a counter.
+// This estimates non-idle task occupancy, not time spent in interrupts.
+#include <driver/timer.h>
+#include <esp_heap_caps.h>
+namespace heater_resources {
+static TaskHandle_t idle[2] = {};
+static volatile uint32_t buckets[4] = {};
+static bool enabled = false;
+static uint32_t previous[4] = {}, last = 0, lastLoop = 0, gap = 0;
+
+static bool IRAM_ATTR sample(void*) {
+    const unsigned active = (xTaskGetCurrentTaskHandleForCPU(0) != idle[0] ? 1u : 0u) |
+                            (xTaskGetCurrentTaskHandleForCPU(1) != idle[1] ? 2u : 0u);
+    ++buckets[active];  // single writer, aligned 32-bit reads in loop()
+    return false;
+}
+
+static void begin() {
+    idle[0] = xTaskGetIdleTaskHandleForCPU(0);
+    idle[1] = xTaskGetIdleTaskHandleForCPU(1);
+    if (!idle[0] || !idle[1]) return;
+    timer_config_t cfg = {};
+    cfg.divider = 80;
+    cfg.counter_dir = TIMER_COUNT_UP;
+    cfg.counter_en = TIMER_PAUSE;
+    cfg.alarm_en = TIMER_ALARM_EN;
+    cfg.auto_reload = TIMER_AUTORELOAD_EN;
+    cfg.intr_type = TIMER_INTR_LEVEL;
+    const timer_group_t group = TIMER_GROUP_1;
+    const timer_idx_t index = TIMER_1;
+    if (timer_init(group, index, &cfg) != ESP_OK) return;
+    last = millis();
+    if (timer_set_counter_value(group, index, 0) == ESP_OK &&
+        timer_set_alarm_value(group, index, 3329) == ESP_OK &&
+        timer_enable_intr(group, index) == ESP_OK &&
+        timer_isr_callback_add(group, index, sample, nullptr, 0) == ESP_OK) {
+        if (timer_start(group, index) == ESP_OK) { enabled = true; return; }
+        timer_isr_callback_remove(group, index);
+    }
+    timer_deinit(group, index);
+}
+
+static void report(uint32_t now) {
+    if (lastLoop && uint32_t(now - lastLoop) > gap) gap = now - lastLoop;
+    lastLoop = now;
+    const uint32_t duration = now - last;
+    if (duration < 2000u) return;
+    last = now;
+    uint32_t counts[4], n = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        const uint32_t next = buckets[i];
+        counts[i] = next - previous[i];
+        previous[i] = next;
+        n += counts[i];
+    }
+    // Per mille. A missing or severely incomplete sample is never 0% load.
+    const bool valid = enabled && n >= duration / 4u && n <= duration / 2u;
+    const int core0 = valid ? int(((counts[1]+counts[3])*1000ULL+n/2)/n) : -1;
+    const int core1 = valid ? int(((counts[2]+counts[3])*1000ULL+n/2)/n) : -1;
+    Serial.printf("[Link] cpu0_permille=%d cpu1_permille=%d n=%u ms=%u free=%u min=%u largest=%u gap=%u stack=%u\n",
+        core0, core1, unsigned(n), unsigned(duration), unsigned(ESP.getFreeHeap()),
+        unsigned(ESP.getMinFreeHeap()), unsigned(ESP.getMaxAllocHeap()), unsigned(gap),
+        unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+    gap = 0;
+}
+}
+
 // Probe only the controller's own gateway in bounded batches. Resume
 // after the boot diagnostic only if cloud replies go missing again.
 #include <ping/ping_sock.h>
@@ -135,6 +203,7 @@ static void cloudSetup() {
 
 static void linkHealth() {
     if (heater_wifi::watchdog) esp_task_wdt_reset();
+    heater_resources::report(millis());
     static uint32_t last = 0, previousDrops = 0;
     static bool wifi = false, cloud = false;
     uint32_t now = millis();
