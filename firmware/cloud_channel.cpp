@@ -171,10 +171,12 @@ bool CloudChannel::reconciled(const CloudPowerCommand& command) {
     return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);
 }
 
-bool CloudChannel::otaMessage(const char* type, uint32_t build, uint32_t offset, const char* failure) {
-    char message[144];
+bool CloudChannel::otaMessage(const char* type, uint32_t build, uint32_t offset, const char* transfer, const char* failure) {
+    char message[192];
     const int n = snprintf(message, sizeof(message),
-        "{\"type\":\"%s\",\"build\":%u,\"offset\":%u,\"failure\":\"%s\"}", type, unsigned(build), unsigned(offset), failure);
+        "{\"type\":\"%s\",\"build\":%u,\"offset\":%u,\"failure\":\"%s\"%s%s%s}",
+        type, unsigned(build), unsigned(offset), failure, *transfer ? ",\"transfer\":\"" : "",
+        transfer, *transfer ? "\"" : "");
     return connected() && client_ && n > 0 && n < int(sizeof(message)) &&
            esp_websocket_client_send_text(client_, message, n, pdMS_TO_TICKS(2500)) == n;
 }
@@ -201,7 +203,7 @@ bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs,
         "{\"type\":\"status\",\"state\":\"%s\",\"radio_valid\":%s,\"radio_age_ms\":%lu,\"radio_seq\":%llu,"
         "\"voltage\":%.1f,\"ambient\":%.1f,\"case\":%.1f,\"setpoint\":%.1f,\"pump\":%.1f,"
         "\"mode\":\"%s\",\"version\":\"%s\",\"errorName\":\"%s\","
-        "\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s}}",
+        "\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true}}",
         state, valid ? "true" : "false", static_cast<unsigned long>(ageMs), static_cast<unsigned long long>(sequence),
         telemetry.voltage, telemetry.ambient, telemetry.caseTemperature, telemetry.setpoint, telemetry.pump,
         telemetry.mode, telemetry.version, telemetry.errorName,

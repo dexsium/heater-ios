@@ -43,7 +43,7 @@
  // ═══════════════════════════════════════════════════════════════════════════
  
 -String version = "1.3";
-+#define HEATER_VERSION "1.5.0"
++#define HEATER_VERSION "1.5.1"
 +String version = HEATER_VERSION;
  
  // WiFi

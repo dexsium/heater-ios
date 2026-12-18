@@ -95,6 +95,57 @@ class OtaTests(unittest.TestCase):
         u.forget('d')
         self.assertIsNone(restart().describe('d', False, False)['attempt'])
 
+    def test_resume_only_outstanding_block_with_correct_transfer(self):
+        u = self.ota
+        ready = report()
+        ready['fw']['resume'] = True
+        u.report('d', 'first', ready, 0)
+        offer = u.begin('d', 'first', 1800000000)
+        self.assertLess(len(json.dumps(offer)), 512)
+        request = dict(type='ota_next', build=5, transfer=offer['transfer'], offset=0)
+        first = u.handle('d', 'first', request)
+        deadline = u.jobs['d'].deadline
+        u.disconnect('d')
+        self.now += 35
+        self.assertTrue(u.busy('d'))
+        for field in [dict(transfer=None), dict(transfer='wrong'), dict(offset=True),
+                      dict(offset=-1), dict(offset=8192), dict(build=4)]:
+            with self.assertRaises(ValueError):
+                u.handle('d', 'next', {**request, **field})
+        self.assertEqual(u.handle('d', 'next', request), first)
+        self.assertEqual(u.jobs['d'].deadline, deadline)
+        self.assertEqual(u.describe('d', True, False)['progress'], 0)
+        u.handle('d', 'next', {**request, 'offset': 4096})
+        with self.assertRaises(ValueError):
+            u.handle('d', 'next', request)
+        final = {**request, 'offset': 8192}
+        data = u.handle('d', 'next', final)
+        u.disconnect('d')
+        self.assertEqual(u.handle('d', 'last', final), data)
+        self.assertLess(u.describe('d', True, False)['progress'], 100)
+        u.disconnect('d')
+        u.report('d', 'new', report(5, confirmed=False), 0)
+        self.assertEqual(u.describe('d', True, False)['phase'], 'rebooting')
+        u.report('d', 'new', report(5), 0)
+        self.assertEqual(u.describe('d', True, False)['phase'], 'installed')
+
+    def test_resume_timeout_and_old_transfer_rejected(self):
+        u = self.ota
+        ready = report()
+        ready['fw']['resume'] = True
+        u.report('d', 's', ready, 0)
+        offer = u.begin('d', 's', 1800000000)
+        request = dict(type='ota_next', build=5, transfer=offer['transfer'], offset=0)
+        u.handle('d', 's', request)
+        for _ in range(9):
+            self.now += 10
+            u.handle('d', 's', request)
+        self.now += 11
+        self.assertEqual(u.describe('d', False, False)['failure'], 'transfer_timeout')
+        u.begin('d', 's', 1800000000)
+        with self.assertRaises(ValueError):
+            u.handle('d', 's', request)
+
     def test_failure_causes(self):
         u = self.ota
         for reason in ['storage', 'integrity', 'manifest', 'activation', 'unsafe', 'invalid_packet']:
@@ -122,6 +173,48 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = cases.CloudServiceTests.asyncSetUp
     asyncTearDown = cases.CloudServiceTests.asyncTearDown
     register = cases.CloudServiceTests.register
+
+    async def test_authenticated_reconnect_restores_transfer(self):
+        self.service.ota.catalog = catalog(pathlib.Path(self.tmp.name))
+        account = await self.register()
+        key = {'Authorization': 'Bearer ' + account['device_key']}
+        device = account['device_id']
+        channel = '/v1/device-channel/' + device
+        path = '/v1/devices/' + device + '/firmware'
+        ws = await self.client.ws_connect(channel, headers=key)
+        ready = report()
+        ready['fw']['resume'] = True
+        await ws.send_json(ready)
+        for _ in range(50):
+            state = await (await self.client.get(path, headers=self.headers)).json()
+            if state['canInstall']:
+                break
+            await asyncio.sleep(.01)
+        start = await self.client.post(path, headers=self.headers, json={'build': 5})
+        self.assertEqual(start.status, 200)
+        self.assertNotIn('transfer', await start.json())
+        offer = await ws.receive_json(timeout=2)
+        request = dict(type='ota_next', build=5, offset=0, transfer=offer['transfer'])
+        await ws.send_json(request)
+        packet = await ws.receive_bytes(timeout=2)
+        await ws.close()
+        state = await (await self.client.get(path, headers=self.headers)).json()
+        self.assertEqual(state['phase'], 'sending')
+        self.assertFalse(state['canInstall'])
+        self.assertEqual((await self.client.post(path, headers=self.headers, json={'build':5})).status,409)
+        ws = await self.client.ws_connect(channel, headers=key)
+        await ws.send_json(request)
+        self.assertEqual(await ws.receive_bytes(timeout=2), packet)
+        for offset in (4096, 8192):
+            await ws.send_json({**request, 'offset':offset})
+            block = await ws.receive_bytes(timeout=2)
+            self.assertEqual(struct.unpack('>II',block[:8]), (5,offset))
+        await ws.send_json({**request, 'type':'ota_reboot'})
+        await ws.close()
+        ws = await self.client.ws_connect(channel, headers=key)
+        await ws.send_json(report(5))
+        await ws.close()
+        self.assertEqual((await (await self.client.get(path, headers=self.headers)).json())['phase'], 'installed')
 
     async def test_phone_can_quit_and_reopen_while_the_module_downloads(self):
         manifest, _ = catalog(pathlib.Path(self.tmp.name))

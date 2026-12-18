@@ -16,11 +16,21 @@ static const char target[] = "heater-esp32-4m-v1";
 static const char identity[] = "heater-esp32-4m-v1|" HEATER_VERSION "|" OTA_STRINGIFY(HEATER_BUILD);
 static bool trial = false, usable = false;
 static uint32_t startedAt, connectedAt, lastPacket, generation, build, size, offset;
+static uint32_t lastRequest;
+static char transfer[33];
+static wifi_ps_type_t originalSleep;
+static bool changedSleep = false;
 static esp_ota_handle_t handle = 0;
 static const esp_partition_t* slot = nullptr;
 static uint8_t expected[32];
 
 static bool active() { return trial || handle != 0; }
+
+static void memory() {
+    Serial.printf("[OTA] heap=%u min=%u largest=%u stack=%u\n", unsigned(ESP.getFreeHeap()),
+                  unsigned(ESP.getMinFreeHeap()), unsigned(ESP.getMaxAllocHeap()),
+                  unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+}
 
 static void setup() {
     const auto* running = esp_ota_get_running_partition();
@@ -43,6 +53,7 @@ static void setup() {
     }
     usable = true;
     Serial.println(identity);
+    Serial.printf("[OTA] boot build=%u slot=%s trial=%d reset=%d\n", unsigned(HEATER_BUILD), running->label, trial, int(esp_reset_reason()));
 }
 
 static void checkTrial() {
@@ -53,6 +64,7 @@ static void checkTrial() {
     else if (uint32_t(now - connectedAt) >= 12000u && cloudConfigured &&
              esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
         trial = false;
+        Serial.println("[OTA] boot confirmed");
         return;
     }
     if (uint32_t(now - startedAt) >= 120000u) {
@@ -136,15 +148,27 @@ static bool imageMatches() {
     return ok;
 }
 
+static void restoreSleep() {
+    if (changedSleep) WiFi.setSleep(originalSleep);
+    changedSleep = false;
+}
+
 static void fail(const char* reason) {
     if (handle) esp_ota_abort(handle);
     handle = 0;
-    if (generation == cloudChannel.generation() && build) cloudChannel.otaMessage("ota_failed", build, offset, reason);
+    Serial.printf("[OTA] failed %s at %u\n", reason, unsigned(offset));
+    memory();
+    if (cloudChannel.connected() && build && (transfer[0] || generation == cloudChannel.generation()))
+        cloudChannel.otaMessage("ota_failed", build, offset, transfer, reason);
+    restoreSleep();
 }
 
 static void request() {
-    lastPacket = millis();
-    if (!cloudChannel.otaMessage("ota_next", build, offset)) fail("disconnected");
+    lastRequest = millis();
+    if (!cloudChannel.otaMessage("ota_next", build, offset, transfer)) {
+        if (!transfer[0]) fail("disconnected");
+        else Serial.printf("[OTA] waiting to retry at %u\n", unsigned(offset));
+    }
 }
 
 static void tick() {
@@ -156,36 +180,75 @@ static void tick() {
         if (!cloudChannel.offer(start)) return;
         generation = start.generation;
         offset = 0;
+        transfer[0] = 0;
         cJSON* msg = cJSON_Parse(start.text);
         build = number(msg, "build");
-        const bool valid = msg && verify(msg);
+        const char* id = text(msg, "transfer");
+        if (strlen(id) == 32 && strspn(id, "0123456789abcdef") == 32)
+            memcpy(transfer, id, sizeof(transfer));
+        const bool valid = msg && (!*id || *transfer) && verify(msg);
         cJSON_Delete(msg);
         if (!safe()) { fail("unsafe"); return; }
         if (!valid || generation != cloudChannel.generation()) { fail("manifest"); return; }
         if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) { fail("storage"); return; }
+        originalSleep = WiFi.getSleep();
+        changedSleep = originalSleep != WIFI_PS_NONE && WiFi.setSleep(false);
+        Serial.printf("[OTA] start build=%u size=%u resume=%d\n",unsigned(build),unsigned(size),transfer[0]!=0);
+        memory();
+        lastPacket = millis();
         request();
         return;
     }
-    if (!cloudChannel.connected() || generation != cloudChannel.generation() ||
-        useAP || WiFi.status() != WL_CONNECTED) { fail("disconnected"); return; }
-    if (uint32_t(millis() - lastPacket) >= 20000u) { fail("transfer_timeout"); return; }
     if (heaterPaired && (!radioStateValid || heaterStatus.state != STATE_OFF ||
                          uint32_t(millis() - radioStateUpdate) >= 30000u)) { fail("unsafe"); return; }
-    if (!frame.available()) return;
+    const uint32_t now = millis();
+    const bool online = cloudChannel.connected() && WiFi.status() == WL_CONNECTED;
+    if (useAP || (!transfer[0] && (!online || generation != cloudChannel.generation()))) {
+        fail("disconnected"); return;
+    }
+    if (uint32_t(now - lastPacket) >= (transfer[0] ? 80000u : 20000u)) {
+        fail(online ? "transfer_timeout" : "disconnected"); return;
+    }
+    if (!online) { delay(2); return; }
+    if (generation != cloudChannel.generation()) {
+        generation = cloudChannel.generation();
+        if (frame.available()) frame.release();
+        Serial.printf("[OTA] resume at %u\n", unsigned(offset));
+        request();
+        return;
+    }
+    if (!frame.available()) {
+        if (transfer[0] && uint32_t(now - lastRequest) >= 6000u) request();
+        delay(1);
+        return;
+    }
+    // A reply delayed beyond a retry must never be written twice.
+    if (transfer[0] && (frame.generation() != generation ||
+        (frame.word(0) == build && frame.word(4) < offset))) {
+        frame.release();
+        return;
+    }
     const bool validFrame = frame.generation() == generation && frame.word(0) == build && frame.word(4) == offset &&
                     frame.length() == (size-offset > 4096u ? 4096u : size-offset) &&
                     frame.length() > 0;
-    const bool ok = validFrame && esp_ota_write(handle, frame.payload(), frame.length()) == ESP_OK;
+    const auto writeResult = validFrame ? esp_ota_write(handle, frame.payload(), frame.length()) : ESP_ERR_INVALID_ARG;
+    const bool ok = writeResult == ESP_OK;
+    if (!ok) Serial.printf("[OTA] write result=0x%x\n", unsigned(writeResult));
     if (ok) offset += frame.length();
     frame.release();
     if (!ok) { fail(validFrame ? "storage" : "invalid_packet"); return; }
+    lastPacket = millis();
+    if (!(offset % 131072u) || offset == size) {
+        Serial.printf("[OTA] stored %u\n", unsigned(offset));
+        memory();
+    }
     if (offset < size) { request(); return; }
     const esp_err_t finished = esp_ota_end(handle);
     handle = 0;
     if (finished != ESP_OK || !imageMatches()) { fail("integrity"); return; }
     if (!safe() || generation != cloudChannel.generation()) { fail("unsafe"); return; }
     if (esp_ota_set_boot_partition(slot) != ESP_OK) { fail("activation"); return; }
-    cloudChannel.otaMessage("ota_reboot", build, offset);
+    cloudChannel.otaMessage("ota_reboot", build, offset, transfer);
     delay(300);
     ESP.restart();
 }

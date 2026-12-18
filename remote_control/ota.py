@@ -13,6 +13,7 @@ from pathlib import Path
 TARGET = 'heater-esp32-4m-v1'
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}')
 CHUNK = 4096
+RESUME_TIMEOUT = 100
 MAX_SIZE = 0x140000
 
 
@@ -64,18 +65,23 @@ class Transfer:
     sent: int = 0
     acknowledged: int = 0
     phase: str = 'sending'
+    transfer_id: str | None = None
 
     def reply(self, msg, now):
-        if self.phase != 'sending' or now >= self.deadline or self.sent >= len(self.image):
+        if self.phase != 'sending' or now >= self.deadline:
             raise ValueError('inactive transfer')
-        if type(msg.get('offset')) is not int or msg['offset'] != self.sent:
+        start = msg.get('offset')
+        # A retry may fetch only the block that is still outstanding. It
+        # cannot acknowledge bytes or keep a stalled job alive indefinitely.
+        retry = self.transfer_id and self.sent > self.acknowledged and start == self.acknowledged
+        if type(start) is not int or start >= len(self.image) or (start != self.sent and not retry):
             raise ValueError('unexpected offset')
-        self.acknowledged = self.sent
-        data = self.image[self.sent:self.sent + CHUNK]
-        packet = struct.pack('>II', self.manifest['build'], self.sent) + data
-        self.sent += len(data)
-        self.deadline = now + 25
-        return packet
+        data = self.image[start:start + CHUNK]
+        if not retry:
+            self.acknowledged = start
+            self.sent = start + len(data)
+            self.deadline = now + (RESUME_TIMEOUT if self.transfer_id else 25)
+        return struct.pack('>II', self.manifest['build'], start) + data
 
 
 class Updates:
@@ -84,6 +90,7 @@ class Updates:
         self.catalog = release(folder)
         self.reports = {}
         self.pairing = {}
+        self.resumable = set()
         self.jobs = {}
         self.results = {}
         self.records = {}
@@ -111,6 +118,8 @@ class Updates:
                 db.execute("INSERT OR REPLACE INTO ota VALUES (?,?)", (device, json.dumps(record)))
 
     def forget(self, device):
+        self.resumable.discard(device)
+        self.jobs.pop(device, None)
         self.reports.pop(device, None)
         self.pairing.pop(device, None)
         self.results.pop(device, None)
@@ -131,15 +140,17 @@ class Updates:
         return device in self.jobs
 
     def disconnect(self, device):
+        self.resumable.discard(device)
         self.reports.pop(device, None)
         self.pairing.pop(device, None)
         job = self.jobs.get(device)
-        if job and job.phase == 'sending':
+        if job and job.phase == 'sending' and not job.transfer_id:
             self.finish(device, 'failed', 'disconnected')
 
     def report(self, device, session, msg, age):
         now = self.clock()
         fw = msg.get('fw')
+        self.resumable.discard(device)
         if fw is None:
             self.reports[device] = (now, None, False, False, now)
             return
@@ -148,11 +159,18 @@ class Updates:
             if type(fw.get(flag)) is not bool:
                 raise ValueError('invalid firmware flags')
         self.pairing[device] = fw["paired"]
+        if fw.get('resume') is True:
+            self.resumable.add(device)
         allowed = fw['ready'] and (not fw['paired'] or (
             msg['radio_valid'] and msg['state'] == 'OFF' and age < 30000))
         until = now + (10 if not fw['paired'] else min(10, (30000-age)/1000))
         self.reports[device] = (now, installed, allowed, fw['confirmed'], until)
         job = self.jobs.get(device)
+        # The last notification can be lost when the board reboots. Only
+        # accept the actual target running in a new authenticated session.
+        if (job and job.phase == 'sending' and job.sent == len(job.image)
+                and session != job.session and installed == identity(job.manifest)):
+            self.rebooting(device, job)
         if job and job.phase == 'rebooting' and session != job.session and fw['confirmed']:
             if installed == identity(job.manifest):
                 self.finish(device, 'installed')
@@ -197,13 +215,26 @@ class Updates:
         item, image = self.catalog
         self.records[device] = dict(attempt=attempt or secrets.token_hex(16), target=identity(item))
         self.save(device, 'sending')
-        self.jobs[device] = Transfer(session, item, image, self.clock() + 25)
+        transfer_id = secrets.token_hex(16) if device in self.resumable else None
+        timeout = RESUME_TIMEOUT if transfer_id else 25
+        self.jobs[device] = Transfer(session, item, image, self.clock() + timeout, transfer_id=transfer_id)
         self.results.pop(device, None)
-        return dict(type='ota', expires_at=int(wall) + 15, **item)
+        offer = dict(type='ota', expires_at=int(wall) + 15, **item)
+        if transfer_id:
+            offer['transfer'] = transfer_id
+        return offer
+
+    def rebooting(self, device, job):
+        job.phase = 'rebooting'
+        job.acknowledged = job.sent
+        job.deadline = self.clock() + 155
+        self.save(device, 'rebooting')
 
     def handle(self, device, session, msg):
         job = self.jobs.get(device)
-        if (not job or not self.busy(device) or session != job.session
+        if (not job or not self.busy(device) or job.phase != 'sending'
+                or (not job.transfer_id and session != job.session)
+                or job.transfer_id != msg.get('transfer')
                 or not positive(msg.get('build')) or msg['build'] != job.manifest['build']):
             raise ValueError('unknown transfer')
         if msg['type'] == 'ota_failed':
@@ -218,11 +249,11 @@ class Updates:
                     reason = 'interrupted'
             self.finish(device, 'failed', reason)
         elif msg['type'] == 'ota_reboot' and job.sent == len(job.image) and job.phase == 'sending':
-            job.phase = 'rebooting'
-            job.acknowledged = job.sent
-            job.deadline = self.clock() + 155
-            self.save(device, 'rebooting')
+            job.session = session
+            self.rebooting(device, job)
         elif msg['type'] == 'ota_next':
-            return job.reply(msg, self.clock())
+            packet = job.reply(msg, self.clock())
+            job.session = session
+            return packet
         else:
             raise ValueError('invalid transfer state')
