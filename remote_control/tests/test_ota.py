@@ -174,6 +174,27 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
     asyncTearDown = cases.CloudServiceTests.asyncTearDown
     register = cases.CloudServiceTests.register
 
+    async def test_valid_telemetry_returns_ack_without_confirming_radio(self):
+        from aiohttp import WSMsgType
+        device = await self.register()
+        channel = '/v1/device-channel/' + device['device_id']
+        key = {'Authorization': 'Bearer ' + device['device_key']}
+        ws = await self.client.ws_connect(channel, headers=key, autoping=False)
+        msg = report(11)
+        msg['fw']['status_ack'] = True
+        for _ in range(3):
+            await ws.send_json(msg)
+            receipt = await ws.receive(timeout=2)
+            self.assertEqual(receipt.type, WSMsgType.TEXT)
+            self.assertEqual(receipt.json(), {'type': 'status_ack'})
+        online, sample, age = self.service.bridge.coordinator.telemetry(device['device_id'], self.now)
+        self.assertTrue(online)
+        self.assertIsNone(sample)
+        self.assertIsNone(age)
+        await ws.send_json({**msg, 'radio_seq': -1})
+        self.assertEqual((await ws.receive(timeout=2)).type, WSMsgType.CLOSE)
+        await ws.close()
+
     async def test_authenticated_reconnect_restores_transfer(self):
         self.service.ota.catalog = catalog(pathlib.Path(self.tmp.name))
         account = await self.register()

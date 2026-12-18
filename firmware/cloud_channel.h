@@ -52,7 +52,16 @@ public:
         return connected() && result.generation == generation();
     }
     bool otaMessage(const char* type, uint32_t build, uint32_t offset, const char* transfer, const char* failure = "");
-    bool connected() const { return connected_.load(); }
+    bool connected() const { return connected_.load() && silenceMs() < 30000u; }
+    uint32_t silenceMs() const {
+        const uint32_t last = lastInbound_.load();
+        return uint32_t(millis() - last);
+    }
+    bool acknowledged() const {
+        const uint32_t received = lastAck_.load();
+        return connected() && ackGeneration_.load() == generation() && uint32_t(millis() - received) < 20000u;
+    }
+    void end();
     bool begin(const String& host, uint16_t port, const String& deviceID, const String& deviceKey, const char* trustedRoot);
     bool take(CloudPowerCommand& command);
     bool isCurrent(const CloudPowerCommand& command) const;
@@ -73,6 +82,8 @@ private:
     esp_websocket_client_handle_t client_ = nullptr;
     std::atomic<uint32_t> generation_{0};
     std::atomic<bool> connected_{false};
+    std::atomic<uint32_t> lastInbound_{0};
+    std::atomic<uint32_t> lastAck_{0}, ackGeneration_{0};
     CloudFrameAssembler frames_;
     std::atomic<bool> offered_{false};
     OtaStart start_{};

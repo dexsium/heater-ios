@@ -5,6 +5,20 @@ using heater_wifi::Recovery;
 using Action = Recovery::Action;
 
 int main() {
+    heater_wifi::CloudRecovery cloud;
+    assert(!cloud.shouldRestart(34000, true));
+    assert(cloud.shouldRestart(35000, true));
+    assert(!cloud.shouldRestart(59000, false));
+    assert(cloud.shouldRestart(60000, false));
+    assert(!cloud.fresh(1, 4));
+    cloud.observeSession(1, 4);
+    assert(!cloud.fresh(1, 4));
+    cloud.observeSession(1, 5);
+    assert(cloud.fresh(1, 5));
+    assert(!cloud.fresh(2, 5));
+    cloud.observeSession(2, 5);
+    assert(!cloud.fresh(2, 5));
+    assert(cloud.fresh(2, 6));
     Recovery r;
     assert(r.poll(0, true, true, false, false, false) == Action::Wait);
     assert(r.poll(1, true, false, false, false, false) == Action::Wait);

@@ -454,7 +454,11 @@ class CloudService:
                             del self.pending[device_id]
                         else:
                             raise ValueError('unsupported message')
-                except (ValueError, KeyError, TypeError):
+                    # Acknowledge accepted telemetry outside the coordinator
+                    # lock. An ACK never confirms a heater command or RF state.
+                    if data.get('type') == 'status' and (data.get('fw') or {}).get('status_ack') is True:
+                        await asyncio.wait_for(ws.send_json({'type': 'status_ack'}), 5)
+                except (ValueError, KeyError, TypeError, ConnectionError, asyncio.TimeoutError):
                     break
         finally:
             async with self.lock:

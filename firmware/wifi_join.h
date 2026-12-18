@@ -9,9 +9,12 @@
 // Only the Arduino loop owns the transaction. Wi-Fi events run on another task.
 SET_LOOP_TASK_STACK_SIZE(16384);
 #include <esp_ota_ops.h>
-#define HEATER_BUILD 9
+#define HEATER_BUILD 12
 namespace heater_wifi {
 static bool cloudOnline = false;
+static bool watchdog = false;
+static uint32_t cloudRestarts = 0, silenceMs = 0;
+static std::atomic<uint32_t> drops{0};
 enum class Phase { Idle, Queued, Disconnecting, Joining, Joined, Failed };
 static Phase phase = Phase::Idle;
 static std::atomic<uint8_t> disconnectReason{0};
@@ -69,7 +72,10 @@ static void boot() {
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
     WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
         const uint8_t r = info.wifi_sta_disconnected.reason;
-        if (r != WIFI_REASON_ASSOC_LEAVE) disconnectReason.store(r);
+        if (r != WIFI_REASON_ASSOC_LEAVE) {
+            disconnectReason.store(r);
+            drops.fetch_add(1);
+        }
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     if (!staSSID.isEmpty()) {
         WiFi.mode(WIFI_STA);
@@ -267,6 +273,12 @@ static void info() {
     cJSON_AddBoolToObject(root, "cloudOTA", true);
     cJSON_AddStringToObject(root, "otaSlot", esp_ota_get_running_partition()->label);
     cJSON_AddBoolToObject(root, "cloudConnected", station && cloudOnline);
+    cJSON_AddNumberToObject(root, "wifiDrops", drops.load());
+    cJSON_AddNumberToObject(root, "cloudRestarts", cloudRestarts);
+    cJSON_AddNumberToObject(root, "cloudSilenceMs", silenceMs);
+    cJSON_AddNumberToObject(root, "resetReason", int(esp_reset_reason()));
+    cJSON_AddBoolToObject(root, "loopWatchdog", watchdog);
+    if (station) cJSON_AddNumberToObject(root, "wifiRssi", WiFi.RSSI());
     cJSON_AddNumberToObject(root, "wifiRetries", retryCount);
     cJSON_AddNumberToObject(root, "wifiRecoveries", recoveredCount);
     cJSON_AddNumberToObject(root, "wifiLastDisconnect", disconnectReason.load());

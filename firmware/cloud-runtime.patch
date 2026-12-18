@@ -323,11 +323,12 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -980,18 +861,19 @@
+@@ -980,18 +861,20 @@
      yield();
      // Expire before timer rollover can make an old state appear fresh again.
      if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
 -    server.handleClient();
++    linkHealth();
 +    heater_ota::tick();
 +    otaLocked = heater_ota::active();
 +    if (!otaLocked) server.handleClient();

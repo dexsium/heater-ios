@@ -5,6 +5,27 @@
 namespace heater_wifi {
 
 // Called by the Arduino loop only. Manual provisioning always has priority.
+class CloudRecovery {
+public:
+    bool shouldRestart(uint32_t silenceMs, bool updating) const {
+        return silenceMs >= (updating ? 35000u : 60000u);
+    }
+    void observeSession(uint32_t generation, uint64_t sequence) {
+        if (!known || generation != current) {
+            known = true;
+            current = generation;
+            baseline = sequence;
+        }
+    }
+    bool fresh(uint32_t generation, uint64_t sequence) const {
+        return known && current == generation && sequence > baseline;
+    }
+private:
+    bool known = false;
+    uint32_t current = 0;
+    uint64_t baseline = 0;
+};
+
 class Recovery {
 public:
     enum class Action { Wait, Retry, Setup, Restored };

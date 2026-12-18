@@ -1,5 +1,5 @@
 [Unit]
-Description=Renew the heater IP certificate
+Description=Renew the heater DNS certificate
 After=network-online.target
 
 [Service]

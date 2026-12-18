@@ -35,6 +35,13 @@ bool CloudChannel::begin(const String& host, uint16_t port, const String& device
     // The default WebSocket stack overflowed during the TLS handshake on ESP32.
     config.task_stack = 16 * 1024;
     config.buffer_size = 512;
+    config.keep_alive_enable = true;
+    config.keep_alive_idle = 10;
+    config.keep_alive_interval = 5;
+    config.keep_alive_count = 3;
+    config.ping_interval_sec = 8;
+    config.pingpong_timeout_sec = 25;
+    lastInbound_.store(millis());
     client_ = esp_websocket_client_init(&config);
     if (!client_) { vQueueDelete(queue_); queue_ = nullptr; return false; }
     if (esp_websocket_register_events(client_, WEBSOCKET_EVENT_ANY, &CloudChannel::event, this) != ESP_OK ||
@@ -46,11 +53,26 @@ bool CloudChannel::begin(const String& host, uint16_t port, const String& device
     return true;
 }
 
+// Only the loop task calls end(). Join the transport before releasing its
+// queue. No command or partial packet may cross the session boundary.
+void CloudChannel::end() {
+    if (!client_) return;
+    esp_websocket_client_destroy(client_);
+    client_ = nullptr;
+    connected_.store(false);
+    generation_.fetch_add(1);
+    offered_.store(false);
+    frames_.reset();
+    if (block.available()) block.release();
+    if (queue_) { vQueueDelete(queue_); queue_ = nullptr; }
+}
+
 void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eventData) {
     auto* self = static_cast<CloudChannel*>(arg);
     if (eventID == WEBSOCKET_EVENT_CONNECTED) {
         self->frames_.reset();
         self->generation_.fetch_add(1);
+        self->lastInbound_.store(millis());
         self->connected_.store(true);
         return;
     }
@@ -62,6 +84,10 @@ void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eve
     }
     if (eventID != WEBSOCKET_EVENT_DATA || !self->connected_.load()) return;
     auto* data = static_cast<esp_websocket_event_data_t*>(eventData);
+    // Incoming data, including an empty PONG, proves the peer can reply.
+    // Outgoing telemetry alone must never reset the receive deadline.
+    self->lastInbound_.store(millis());
+    if (data->op_code == 9 || data->op_code == 10) return;
     if (data->op_code == 2 || (data->op_code == 0 && data->payload_len > 511)) {
         self->block.feed(self->generation(), data->payload_offset, data->payload_len,
                          data->data_ptr, data->data_len);
@@ -74,6 +100,12 @@ void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eve
     cJSON* root = cJSON_ParseWithLength(self->frames_.data(), self->frames_.size());
     if (!root || !cJSON_IsObject(root)) { cJSON_Delete(root); return; }
     cJSON* type = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (cJSON_IsString(type) && !strcmp(type->valuestring, "status_ack")) {
+        self->lastAck_.store(millis());
+        self->ackGeneration_.store(self->generation());
+        cJSON_Delete(root);
+        return;
+    }
     if (cJSON_IsString(type) && !strcmp(type->valuestring, "ota")) {
         if (!self->offered_.load()) {
             self->start_.generation = self->generation();
@@ -118,14 +150,14 @@ void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eve
 bool CloudChannel::take(CloudPowerCommand& command) {
     if (!queue_) return false;
     while (xQueueReceive(queue_, &command, 0) == pdTRUE) {
-        if (connected_.load() && command.generation == generation_.load()) return true;
+        if (connected() && command.generation == generation_.load()) return true;
     }
     return false;
 }
 
 bool CloudChannel::isCurrent(const CloudPowerCommand& command) const {
     const time_t now = time(nullptr);
-    return connected_.load() && command.generation == generation_.load() && now >= 1700000000 &&
+    return connected() && command.generation == generation_.load() && now >= 1700000000 &&
            static_cast<uint64_t>(now) <= command.expiresAt;
 }
 
@@ -203,7 +235,7 @@ bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs,
         "{\"type\":\"status\",\"state\":\"%s\",\"radio_valid\":%s,\"radio_age_ms\":%lu,\"radio_seq\":%llu,"
         "\"voltage\":%.1f,\"ambient\":%.1f,\"case\":%.1f,\"setpoint\":%.1f,\"pump\":%.1f,"
         "\"mode\":\"%s\",\"version\":\"%s\",\"errorName\":\"%s\","
-        "\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true}}",
+        "\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true,\"status_ack\":true}}",
         state, valid ? "true" : "false", static_cast<unsigned long>(ageMs), static_cast<unsigned long long>(sequence),
         telemetry.voltage, telemetry.ambient, telemetry.caseTemperature, telemetry.setpoint, telemetry.pump,
         telemetry.mode, telemetry.version, telemetry.errorName,

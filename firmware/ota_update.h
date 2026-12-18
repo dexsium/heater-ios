@@ -59,7 +59,7 @@ static void setup() {
 static void checkTrial() {
     if (!trial) return;
     const uint32_t now = millis();
-    if (!cloudChannel.connected() || useAP || WiFi.status() != WL_CONNECTED) connectedAt = 0;
+    if (!cloudChannel.acknowledged() || useAP || WiFi.status() != WL_CONNECTED) connectedAt = 0;
     else if (!connectedAt) connectedAt = now;
     else if (uint32_t(now - connectedAt) >= 12000u && cloudConfigured &&
              esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {

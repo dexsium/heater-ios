@@ -4,6 +4,7 @@
 // be provisioned separately over a protected channel; there is deliberately no
 // local HTTP endpoint accepting cloud keys. Not validated with real hardware.
 #include <Preferences.h>
+#include <esp_task_wdt.h>
 #include <time.h>
 #include "cloud_channel.h"
 #include "cloud_nvs_store.h"
@@ -38,7 +39,13 @@ static void cloudSendAdjustment(CloudAction action) {
 #include "factory_reset.h"
 #include "ota_update.h"
 
+static heater_wifi::CloudRecovery cloudRecovery;
 static void cloudSetup() {
+    // Subscribe after boot-time Wi-Fi setup. A live loop keeps feeding the
+    // watchdog regardless of internet availability, including during OTA.
+    heater_wifi::watchdog = esp_task_wdt_init(40, true) == ESP_OK &&
+        (esp_task_wdt_status(nullptr) == ESP_OK || esp_task_wdt_add(nullptr) == ESP_OK);
+    Serial.printf("[Link] watchdog=%d reset=%d\n", int(heater_wifi::watchdog), int(esp_reset_reason()));
     heater_reset::routes();
     cloudProvisionRoutes();
     Preferences config;
@@ -59,6 +66,15 @@ static void cloudSetup() {
         cloudID = id->valuestring;
         cloudKey = key->valuestring;
         cloudPort = static_cast<uint16_t>(port->valueint);
+        // Existing enrollment remains valid after the database move. Map only
+        // our retired origins, never a user-configured third-party server.
+        if ((cloudHost == "heater-162-35-229-162.sslip.io" && cloudPort == 10444) ||
+            (cloudHost == "162.35.229.162" && cloudPort == 10443)) {
+            cloudHost = "heater-45-92-160-227.sslip.io";
+            cloudPort = 10444;
+        }
+        if (cloudHost == "heater-45-92-160-227.sslip.io" && cloudPort == 10444)
+            Serial.println("[Link] destination=RU");
     }
     cJSON_Delete(root);
     if (cloudHost.isEmpty() || cloudID.isEmpty() || cloudKey.isEmpty() || !cloudStore.begin()) return;
@@ -66,16 +82,49 @@ static void cloudSetup() {
     configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
 }
 
+static void linkHealth() {
+    if (heater_wifi::watchdog) esp_task_wdt_reset();
+    static uint32_t last = 0, previousDrops = 0;
+    static bool wifi = false, cloud = false;
+    uint32_t now = millis();
+    uint32_t drops = heater_wifi::drops.load();
+    bool online = heater_wifi::connected();
+    bool peer = online && !useAP && cloudChannel.acknowledged();
+    heater_wifi::cloudOnline = peer;
+    heater_wifi::silenceMs = cloudStarted ? cloudChannel.silenceMs() : 0;
+    if (now - last < 15000u && drops == previousDrops && wifi == online && cloud == peer) return;
+    previousDrops = drops;
+    wifi = online;
+    cloud = peer;
+    last = now;
+    Serial.printf("[Link] t=%u sta=%u ap=%u rssi=%d drops=%u why=%u cloud=%u quiet=%u heap=%u\n",
+        unsigned(now/1000), unsigned(online), unsigned(useAP), online ? int(WiFi.RSSI()) : 0,
+        unsigned(drops), unsigned(heater_wifi::disconnectReason.load()), unsigned(peer),
+        unsigned(heater_wifi::silenceMs/1000), unsigned(ESP.getFreeHeap()));
+}
+
 static void cloudTick() {
     heater_reset::expire();
-    heater_wifi::cloudOnline = cloudChannel.connected();
     cloudPairingActive(); // Discard any expired ephemeral setup key, even before configuration.
     if (!cloudConfigured || useAP || WiFi.status() != WL_CONNECTED) return;
+    if (cloudStarted && cloudRecovery.shouldRestart(cloudChannel.silenceMs(), heater_ota::active())) {
+        Serial.println("[Link] restarting transport");
+        cloudChannel.end();
+        cloudStarted = false;
+        ++heater_wifi::cloudRestarts;
+    }
     if (!cloudStarted) {
+        static uint32_t lastAttempt = 0;
+        if (lastAttempt && millis() - lastAttempt < 5000u) return;
+        lastAttempt = millis();
         if (time(nullptr) < 1700000000) return;
         cloudStarted = cloudChannel.begin(cloudHost, cloudPort, cloudID, cloudKey, ISRG_ROOT_X1);
         if (!cloudStarted) return;
     }
+    if (!cloudChannel.connected()) return;
+    const uint32_t generation = cloudChannel.generation();
+    cloudRecovery.observeSession(generation, radioStateSequence);
+    const bool fresh = radioStateValid && cloudRecovery.fresh(generation, radioStateSequence);
     const uint32_t now = millis();
     const uint32_t age = radioStateValid ? static_cast<uint32_t>(now - radioStateUpdate) : 0;
     if (static_cast<uint32_t>(now - cloudLastReport) >= 3000u) {
@@ -85,15 +134,18 @@ static void cloudTick() {
             heaterStatus.pumpFreq / 10.0f, heaterStatus.autoMode ? "AUTO" : "MANUAL",
             heaterVersion.c_str(), getErrorName(heaterStatus.errorCode),
             HEATER_VERSION, HEATER_BUILD, heaterPaired, !heater_ota::active() && heater_ota::safe(), !heater_ota::trial};
-        if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), radioStateValid, age, radioStateSequence, telemetry)) {
-            cloudExecutor.observed(radioStateValid, age, cloudHeaterState(), radioStateSequence);
-            cloudAdjustment.observed(radioStateValid, age, radioStateSequence, heaterStatus.autoMode,
+        if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), fresh, age, radioStateSequence, telemetry)) {
+            cloudExecutor.observed(fresh, age, cloudHeaterState(), radioStateSequence);
+            cloudAdjustment.observed(fresh, age, radioStateSequence, heaterStatus.autoMode,
                                      heaterStatus.setpoint, heaterStatus.pumpFreq / 10.0f);
         }
     }
     CloudPowerCommand command;
     if (!cloudChannel.take(command)) return;
-    if (heater_ota::active()) { cloudChannel.reject(command); return; }
+    if (heater_ota::active() || command.generation != generation || !fresh) {
+        cloudChannel.reject(command);
+        return;
+    }
     const uint64_t baseline = radioStateSequence;
     if (command.action == CloudAction::Reconcile) {
         const auto state = cloudHeaterState();
