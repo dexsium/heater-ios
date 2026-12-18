@@ -6,6 +6,8 @@ import struct
 import tempfile
 import unittest
 
+from aiohttp import ClientSession
+
 from remote_control.ota import TARGET, Updates, release
 from remote_control.tests import test_cloud_service as cases
 
@@ -120,6 +122,69 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = cases.CloudServiceTests.asyncSetUp
     asyncTearDown = cases.CloudServiceTests.asyncTearDown
     register = cases.CloudServiceTests.register
+
+    async def test_phone_can_quit_and_reopen_while_the_module_downloads(self):
+        manifest, _ = catalog(pathlib.Path(self.tmp.name))
+        # A full-size test image with a short last packet, like the 4 MB board release.
+        image = b'\xe9' + bytes(range(256)) * 4239 + bytes(95)
+        manifest.update(size=len(image), sha256=hashlib.sha256(image).hexdigest())
+        self.service.ota.catalog = manifest, image
+        registration = await self.register()
+        device = registration['device_id']
+        url = self.client.make_url('/v1/devices/' + device + '/firmware')
+        channel = '/v1/device-channel/' + device
+        key = {'Authorization': 'Bearer ' + registration['device_key']}
+        attempt = '1234abcd' * 4
+
+        async def reopen():
+            async with ClientSession(headers=self.headers) as phone:
+                async with phone.get(url) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                    return await response.json()
+
+        ws = await self.client.ws_connect(channel, headers=key)
+        await ws.send_json(report())
+        for _ in range(50):
+            if (await reopen())['canInstall']:
+                break
+            await asyncio.sleep(.01)
+        async with ClientSession(headers=self.headers) as phone:
+            async with phone.post(url, json=dict(build=5, attempt=attempt)) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual((await response.json())['attempt'], attempt)
+
+        # Only the module's WebSocket remains. A returning phone sends GETs only.
+        self.assertEqual((await ws.receive_json(timeout=2))['type'], 'ota')
+        received = bytearray()
+        checkpoints = iter([46, 73, 82, 99])
+        next_check = next(checkpoints)
+        while len(received) < len(image):
+            offset = len(received)
+            await ws.send_json(dict(type='ota_next', build=5, offset=offset))
+            packet = await ws.receive_bytes(timeout=2)
+            self.assertEqual(struct.unpack('>II', packet[:8]), (5, offset))
+            received.extend(packet[8:])
+            if offset * 100 // len(image) == next_check:
+                state = await reopen()
+                self.assertEqual((state['attempt'], state['phase'], state['progress']),
+                                 (attempt, 'sending', next_check))
+                self.assertFalse(state['canInstall'])
+                next_check = next(checkpoints, None)
+        self.assertIsNone(next_check)
+        self.assertEqual(received, image)
+        await ws.send_json(dict(type='ota_reboot', build=5))
+        await ws.close()
+        state = await reopen()
+        self.assertEqual((state['phase'], state['progress']), ('rebooting', 100))
+        ws = await self.client.ws_connect(channel, headers=key)
+        await ws.send_json(report(5, confirmed=False))
+        self.assertEqual((await reopen())['phase'], 'rebooting')
+        await ws.send_json(report(5))
+        await ws.close()
+        state = await reopen()
+        self.assertEqual((state['attempt'], state['phase']), (attempt, 'installed'))
+        self.assertIsNone(state['failure'])
 
     async def test_authenticated_transfer_control_lock_and_boot_confirmation(self):
         manifest, image = catalog(pathlib.Path(self.tmp.name))
