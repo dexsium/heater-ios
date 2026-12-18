@@ -1,0 +1,138 @@
+import asyncio
+import hashlib
+import json
+import pathlib
+import struct
+import tempfile
+import unittest
+
+from remote_control.ota import TARGET, Updates, release
+from remote_control.tests import test_cloud_service as cases
+
+
+def catalog(folder):
+    image = b'\xe9' + bytes(range(256)) * 34
+    item = dict(build=5, version='1.5.0', target=TARGET, size=len(image),
+                sha256=hashlib.sha256(image).hexdigest(), signature='ac' * 71)
+    (folder / '5.bin').write_bytes(image)
+    (folder / 'latest.json').write_text(json.dumps(item))
+    return item, image
+
+
+def report(build=4, paired=False, confirmed=True):
+    return dict(type='status', state='OFF', radio_age_ms=0, radio_valid=paired, radio_seq=1,
+                fw=dict(version='1.5.0', build=build, paired=paired, ready=True, confirmed=confirmed))
+
+
+class OtaTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = pathlib.Path(tmp.name)
+        self.item, self.data = catalog(self.path)
+        self.now = 1
+        self.ota = Updates(self.path, lambda: self.now)
+
+    def test_corrupt_catalog_refused(self):
+        (self.path / '5.bin').write_bytes(self.data[:-1] + b'\x01')
+        with self.assertRaises(ValueError):
+            release(self.path)
+
+    def test_safety_freshness_and_legacy(self):
+        def state(msg, age=0, elapsed=0, blocked=False):
+            self.ota.report('d', 's', msg, age)
+            self.now += elapsed
+            return self.ota.describe('d', True, blocked)
+        self.assertEqual(state({})['reason'], 'usb')
+        self.assertEqual(state(report(5))['reason'], 'current')
+        self.assertEqual(state(report(6))['reason'], 'current')
+        self.assertTrue(state(report())['canInstall'])
+        self.assertFalse(state(report(), blocked=True)['canInstall'])
+        self.assertEqual(state(report(), elapsed=10)['reason'], 'offline')
+        self.assertTrue(state(report(paired=True))['canInstall'])
+        self.assertFalse(state(report(paired=True), 29999, 1)['canInstall'])
+        for change in [dict(state='RUNNING'), dict(state='COOLING'), dict(radio_valid=False)]:
+            self.assertEqual(state({**report(paired=True), **change})['reason'], 'unsafe')
+
+    def test_wrong_session_duplicate_timeout_and_disconnect(self):
+        u = self.ota
+        u.begin('d', 's', 1800000000)
+        msg = dict(type='ota_next', build=5, offset=0)
+        with self.assertRaises(ValueError):
+            u.handle('d', 'other', msg)
+        u.handle('d', 's', msg)
+        for bad in [msg, {**msg, 'build': 6}, {**msg, 'offset': True}, {'type': 'ota_reboot', 'build': 5}]:
+            with self.assertRaises(ValueError):
+                u.handle('d', 's', bad)
+        self.now += 26
+        self.assertFalse(u.busy('d'))
+        self.assertEqual(u.results['d'], 'failed')
+        u.begin('d', 's', 1800000000)
+        u.disconnect('d')
+        self.assertFalse(u.busy('d'))
+
+    def test_rollback_never_reports_success(self):
+        self.ota.begin('d', 's', 1800000000)
+        for i in range(0, len(self.data), 4096):
+            self.ota.handle('d', 's', dict(type='ota_next', build=5, offset=i))
+        self.ota.handle('d', 's', dict(type='ota_reboot', build=5))
+        self.ota.disconnect('d')
+        self.ota.report('d', 'new', report(4), 0)
+        self.assertEqual(self.ota.results['d'], 'failed')
+
+
+class RouteTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = cases.CloudServiceTests.asyncSetUp
+    asyncTearDown = cases.CloudServiceTests.asyncTearDown
+    register = cases.CloudServiceTests.register
+
+    async def test_authenticated_transfer_control_lock_and_boot_confirmation(self):
+        manifest, image = catalog(pathlib.Path(self.tmp.name))
+        self.service.ota.catalog = manifest, image
+        registration = await self.register()
+        base = '/v1/devices/' + registration['device_id']
+        url = base + '/firmware'
+        key = {'Authorization': 'Bearer ' + registration['device_key']}
+        channel = '/v1/device-channel/' + registration['device_id']
+        ws = await self.client.ws_connect(channel, headers=key)
+        other = await (await self.client.post('/v1/accounts')).json()
+        for headers, status in [({}, 401), ({'Authorization': 'Bearer ' + other['owner_token']}, 404)]:
+            self.assertEqual((await self.client.get(url, headers=headers)).status, status)
+            self.assertEqual((await self.client.post(url, headers=headers, json={'build': 5})).status, status)
+
+        async def wait(field, value):
+            for _ in range(50):
+                state = await (await self.client.get(url, headers=self.headers)).json()
+                if state[field] == value:
+                    return state
+                await asyncio.sleep(.01)
+            self.fail(str(state))
+
+        await ws.send_json(report())
+        await wait('canInstall', True)
+        for build, status in [(True, 400), (4, 409), (5, 200), (5, 409)]:
+            response = await self.client.post(url, headers=self.headers, json={'build': build})
+            self.assertEqual(response.status, status)
+        start = await ws.receive_json(timeout=2)
+        self.assertEqual(start, dict(manifest, type='ota', expires_at=1800000015))
+        self.assertLess(len(json.dumps(start)), 512)
+        power = dict(command_id='aaaaabbbbbcccccddddde', desired_on=True)
+        self.assertEqual((await self.client.post(base + '/power', json=power, headers=self.headers)).status, 409)
+        data = b''
+        while len(data) < len(image):
+            await ws.send_json(dict(type='ota_next', build=5, offset=len(data)))
+            packet = await ws.receive_bytes(timeout=2)
+            self.assertEqual(struct.unpack('>II', packet[:8]), (5, len(data)))
+            data += packet[8:]
+        self.assertEqual(data, image)
+        await ws.send_json(dict(type='ota_reboot', build=5))
+        await wait('phase', 'rebooting')
+        await ws.close()
+        ws = await self.client.ws_connect(channel, headers=key)
+        await ws.send_json(report(5, confirmed=False))
+        state = await wait('installed', {'version': '1.5.0', 'build': 5})
+        self.assertEqual(state['phase'], 'rebooting')
+        await ws.send_json(report(5))
+        state = await wait('phase', 'installed')
+        self.assertFalse(state['canInstall'])
+        await ws.close()

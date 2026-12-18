@@ -62,6 +62,11 @@ void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eve
     }
     if (eventID != WEBSOCKET_EVENT_DATA || !self->connected_.load()) return;
     auto* data = static_cast<esp_websocket_event_data_t*>(eventData);
+    if (data->op_code == 2 || (data->op_code == 0 && data->payload_len > 511)) {
+        self->block.feed(self->generation(), data->payload_offset, data->payload_len,
+                         data->data_ptr, data->data_len);
+        return;
+    }
     if (data->payload_offset < 0 || data->payload_len < 0 || data->data_len < 0 ||
         !self->frames_.feed(data->op_code, static_cast<size_t>(data->payload_offset),
                             static_cast<size_t>(data->payload_len), data->data_ptr,
@@ -69,6 +74,15 @@ void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eve
     cJSON* root = cJSON_ParseWithLength(self->frames_.data(), self->frames_.size());
     if (!root || !cJSON_IsObject(root)) { cJSON_Delete(root); return; }
     cJSON* type = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (cJSON_IsString(type) && !strcmp(type->valuestring, "ota")) {
+        if (!self->offered_.load()) {
+            self->start_.generation = self->generation();
+            strlcpy(self->start_.text, self->frames_.data(), sizeof(self->start_.text));
+            self->offered_.store(true);
+        }
+        cJSON_Delete(root);
+        return;
+    }
     cJSON* id = cJSON_GetObjectItemCaseSensitive(root, "id");
     cJSON* desired = cJSON_GetObjectItemCaseSensitive(root, "desired_on");
     cJSON* expected = cJSON_GetObjectItemCaseSensitive(root, "expected_on");
@@ -157,6 +171,13 @@ bool CloudChannel::reconciled(const CloudPowerCommand& command) {
     return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);
 }
 
+bool CloudChannel::otaMessage(const char* type, uint32_t build, uint32_t offset) {
+    char message[110];
+    const int n = snprintf(message, sizeof(message),
+        "{\"type\":\"%s\",\"build\":%u,\"offset\":%u}", type, unsigned(build), unsigned(offset));
+    return n > 0 && n < int(sizeof(message)) && send(message);
+}
+
 bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs, uint64_t sequence,
                                   const CloudTelemetry& telemetry) {
     if (!state || sequence > 9007199254740991ULL || !telemetry.mode || !telemetry.version || !telemetry.errorName ||
@@ -178,9 +199,13 @@ bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs,
     const int count = snprintf(buffer, sizeof(buffer),
         "{\"type\":\"status\",\"state\":\"%s\",\"radio_valid\":%s,\"radio_age_ms\":%lu,\"radio_seq\":%llu,"
         "\"voltage\":%.1f,\"ambient\":%.1f,\"case\":%.1f,\"setpoint\":%.1f,\"pump\":%.1f,"
-        "\"mode\":\"%s\",\"version\":\"%s\",\"errorName\":\"%s\"}",
+        "\"mode\":\"%s\",\"version\":\"%s\",\"errorName\":\"%s\","
+        "\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s}}",
         state, valid ? "true" : "false", static_cast<unsigned long>(ageMs), static_cast<unsigned long long>(sequence),
         telemetry.voltage, telemetry.ambient, telemetry.caseTemperature, telemetry.setpoint, telemetry.pump,
-        telemetry.mode, telemetry.version, telemetry.errorName);
+        telemetry.mode, telemetry.version, telemetry.errorName,
+        telemetry.firmware ? telemetry.firmware : "0.0.0", unsigned(telemetry.build),
+        telemetry.paired ? "true" : "false", telemetry.ready ? "true" : "false",
+        telemetry.confirmed ? "true" : "false");
     return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);
 }

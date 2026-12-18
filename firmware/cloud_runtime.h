@@ -36,6 +36,7 @@ static void cloudSendAdjustment(CloudAction action) {
 }
 
 #include "factory_reset.h"
+#include "ota_update.h"
 
 static void cloudSetup() {
     heater_reset::routes();
@@ -82,7 +83,8 @@ static void cloudTick() {
         CloudTelemetry telemetry = {heaterStatus.voltage / 10.0f, static_cast<float>(heaterStatus.ambientTemp),
             static_cast<float>(heaterStatus.caseTemp), static_cast<float>(heaterStatus.setpoint),
             heaterStatus.pumpFreq / 10.0f, heaterStatus.autoMode ? "AUTO" : "MANUAL",
-            heaterVersion.c_str(), getErrorName(heaterStatus.errorCode)};
+            heaterVersion.c_str(), getErrorName(heaterStatus.errorCode),
+            HEATER_VERSION, HEATER_BUILD, heaterPaired, !heater_ota::active() && heater_ota::safe(), !heater_ota::trial};
         if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), radioStateValid, age, radioStateSequence, telemetry)) {
             cloudExecutor.observed(radioStateValid, age, cloudHeaterState(), radioStateSequence);
             cloudAdjustment.observed(radioStateValid, age, radioStateSequence, heaterStatus.autoMode,
@@ -91,6 +93,7 @@ static void cloudTick() {
     }
     CloudPowerCommand command;
     if (!cloudChannel.take(command)) return;
+    if (heater_ota::active()) { cloudChannel.reject(command); return; }
     const uint64_t baseline = radioStateSequence;
     if (command.action == CloudAction::Reconcile) {
         const auto state = cloudHeaterState();

@@ -21,6 +21,8 @@ jobs:
           "$RUNNER_TEMP/cloud-power-test"
           g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/cloud_frame_assembler_test.cpp -o "$RUNNER_TEMP/cloud-frame-test"
           "$RUNNER_TEMP/cloud-frame-test"
+          g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/ota_frame_test.cpp -o "$RUNNER_TEMP/ota-frame-test"
+          "$RUNNER_TEMP/ota-frame-test"
           g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/reset_guard_test.cpp -o "$RUNNER_TEMP/reset-guard-test"
           "$RUNNER_TEMP/reset-guard-test"
       - name: Подготовка закреплённой версии DieselPilot
@@ -39,13 +41,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/cloud-fixture/src"
           cp firmware/cloud-test-platformio.ini "$RUNNER_TEMP/cloud-fixture/platformio.ini"
-          cp firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/remote_power_guard.h "$RUNNER_TEMP/cloud-fixture/src/"
+          cp firmware/ota_frame.h firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/remote_power_guard.h "$RUNNER_TEMP/cloud-fixture/src/"
           cp firmware/tests/cloud_fixture.cpp "$RUNNER_TEMP/cloud-fixture/src/main.cpp"
           python3 -m platformio run -d "$RUNNER_TEMP/cloud-fixture" -e esp32dev
       - name: Проверка сборки интеграции с DieselPilot
         run: |
           git -C "$RUNNER_TEMP/DieselPilot" apply "$GITHUB_WORKSPACE/firmware/cloud-runtime.patch"
-          cp firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_runtime.h firmware/reset_guard.h firmware/factory_reset.h firmware/cloud_pairing_v2.h firmware/wifi_join.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/cloud_adjustment_executor.h firmware/remote_power_guard.h firmware/isrg_root.h "$RUNNER_TEMP/DieselPilot/src/"
+          cp firmware/ota_frame.h firmware/ota_update.h firmware/ota_public_key.h firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_runtime.h firmware/reset_guard.h firmware/factory_reset.h firmware/cloud_pairing_v2.h firmware/wifi_join.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/cloud_adjustment_executor.h firmware/remote_power_guard.h firmware/isrg_root.h "$RUNNER_TEMP/DieselPilot/src/"
           python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev
           python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev -t buildfs
           mkdir -p "$RUNNER_TEMP/Heater-ESP32"

@@ -1,5 +1,34 @@
 --- a/src/DieselPilot_V1_3-FS.ino
 +++ b/src/DieselPilot_V1_3-FS.ino
+@@ -13,7 +13,7 @@
+  * - Real-time heater control
+  * - MQTT integration (Home Assistant ready)
+  * - ERROR CODE DECODING (BYTE[7])
+- * - OTA firmware updates (ArduinoOTA / espota — password protected)
++ * - Signed cloud firmware updates
+  *
+  * Hardware:
+  * - ESP32
+@@ -23,8 +23,8 @@
+  * ═══════════════════════════════════════════════════════════════════════════
+  *                  Version: V1.3 - FREE
+  * ═══════════════════════════════════════════════════════════════════════════
+- * This is the open-source edition (no cloud). Remote access is provided via
+- * local Web GUI, MQTT and on-network OTA updates.
++ * Heater cloud edition. Remote access is provided via
++ * local Web GUI, MQTT and the Heater app.
+  */
+ 
+ #include <WiFi.h>
+@@ -36,7 +36,7 @@
+ #include <Wire.h>
+ #include <U8g2lib.h>
+ #include <LittleFS.h>
+-#include <ArduinoOTA.h>          // OTA firmware updates (espota protocol)
++
+ 
+ // ═══════════════════════════════════════════════════════════════════════════
+ // HARDWARE CONFIG
 @@ -54,7 +54,7 @@
  #define PIN_SCL   22
  
@@ -9,16 +38,17 @@
  
  // Commands
  #define CMD_WAKEUP 0x23
-@@ -113,7 +113,7 @@
+@@ -113,7 +113,8 @@
  // GLOBAL VARIABLES
  // ═══════════════════════════════════════════════════════════════════════════
  
 -String version = "1.3";
-+String version = "1.4.0";
++#define HEATER_VERSION "1.5.0"
++String version = HEATER_VERSION;
  
  // WiFi
  String apSSID = "Diesel-Pilot";
-@@ -155,6 +155,7 @@
+@@ -155,6 +156,7 @@
  // Age only a frame that actually reports heater state.
  unsigned long radioStateUpdate = 0;
  bool radioStateValid = false;
@@ -26,7 +56,18 @@
  
  // Error History
  struct ErrorHistoryEntry {
-@@ -381,6 +382,7 @@
+@@ -180,9 +182,7 @@
+ // OTA VARIABLES
+ // ═══════════════════════════════════════════════════════════════════════════
+ 
+-bool   otaEnabled  = false;             // Master ON/OFF switch (saved in NVS)
+-String otaPassword = "";                // Password required to flash (saved in NVS)
+-bool   otaRunning  = false;             // ArduinoOTA.begin() has been called
++static bool otaLocked = false;
+ 
+ // ═══════════════════════════════════════════════════════════════════════════
+ // ERROR CODE DECODER
+@@ -381,6 +381,7 @@
      heaterStatus.lastUpdate = millis();
      if ((cmd == 0x32 && sub == 0x20) || (cmd == 0x31 && (sub == 0x60 || sub == 0x00 || sub == 0x20))) {
          radioStateUpdate = millis();
@@ -34,9 +75,11 @@
          radioStateValid = true;
      }
  }
-@@ -426,6 +428,7 @@
+@@ -425,7 +426,9 @@
+ }
  
  void sendCommand(uint8_t cmd) {
++    if (otaLocked && cmd != CMD_WAKEUP) return;
      if(!heaterPaired) return;
 +    if (cmd == CMD_POWER) radioStateValid = false;
      if(heaterVersion == "V1") {
@@ -50,7 +93,107 @@
              radioStateValid = true;
              addErrorToHistory(heaterStatus.errorCode);
              if(mqttEnabled && mqtt.connected()) publishMQTT();
-@@ -812,40 +816,26 @@
+@@ -538,54 +542,6 @@
+ }
+ 
+ // ═══════════════════════════════════════════════════════════════════════════
+-// OTA FUNCTIONS  (ArduinoOTA / espota — local network firmware updates)
+-// ═══════════════════════════════════════════════════════════════════════════
+-
+-// Initialize OTA subsystem (called from setup after WiFi, and on enable)
+-void setupOTA() {
+-    if(!otaEnabled || otaRunning) return;
+-
+-    ArduinoOTA.setHostname(deviceName.c_str());
+-    if(otaPassword.length() > 0) ArduinoOTA.setPassword(otaPassword.c_str());
+-
+-    ArduinoOTA.onStart([]() {
+-        displayLine1 = "OTA UPDATE";
+-        displayLine2 = "Starting...";
+-        displayLine3 = "";
+-        displayLine4 = "";
+-        updateDisplay();
+-        Serial.println("OTA: Update started");
+-    });
+-    ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+-        int pct = total ? (progress * 100) / total : 0;
+-        displayLine2 = "Flashing " + String(pct) + "%";
+-        updateDisplay();
+-    });
+-    ArduinoOTA.onEnd([]() {
+-        displayLine2 = "Done!";
+-        displayLine3 = "Rebooting...";
+-        updateDisplay();
+-        Serial.println("\nOTA: Update complete");
+-    });
+-    ArduinoOTA.onError([](ota_error_t error) {
+-        displayLine2 = "OTA FAILED!";
+-        displayLine3 = "Err " + String(error);
+-        updateDisplay();
+-        Serial.printf("OTA: Error[%u]\n", error);
+-    });
+-
+-    ArduinoOTA.begin();
+-    otaRunning = true;
+-    Serial.println("OTA: Enabled — hostname=" + deviceName +
+-                   ", password=" + String(otaPassword.length() > 0 ? "[set]" : "[none]"));
+-}
+-
+-// Called from loop() — services OTA requests
+-void loopOTA() {
+-    if(otaEnabled && otaRunning) ArduinoOTA.handle();
+-}
+-
+-// ═══════════════════════════════════════════════════════════════════════════
+ // MQTT FUNCTIONS
+ // ═══════════════════════════════════════════════════════════════════════════
+ 
+@@ -647,7 +603,7 @@
+     if(heaterPaired && heaterStatus.lastUpdate > 0) {
+         String footer = useAP ? "AP " : "WiFi ";
+         if(mqttEnabled && mqtt.connected())   footer += "| MQTT ";
+-        if(otaEnabled)                        footer += "| OTA";
++        if(otaLocked)                         footer += "| OTA";
+         display.drawStr(2, 63, footer.c_str());
+     }
+     display.sendBuffer();
+@@ -686,31 +642,10 @@
+ }
+ 
+ void handleAPI_OTAStatus() {
+-    // Returns OTA state for GUI
+-    String json = "{";
+-    json += "\"enabled\":" + String(otaEnabled ? "true" : "false") + ",";
+-    json += "\"running\":" + String(otaRunning ? "true" : "false") + ",";
+-    json += "\"hasPassword\":" + String(otaPassword.length() > 0 ? "true" : "false") + ",";
+-    json += "\"hostname\":\"" + deviceName + "\",";
+-    json += "\"ip\":\"" + (useAP ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\"";
+-    json += "}";
+-    server.send(200, "application/json", json);
+-}
+-
+-void handleAPI_OTAConfig() {
+-    // Toggle OTA ON/OFF and (optionally) set the flashing password.
+-    otaEnabled = (server.arg("enabled") == "1");
+-
+-    // Password is authoritative when supplied; empty value clears it (no auth).
+-    if(server.hasArg("password")) otaPassword = server.arg("password");
+-
+-    prefs.putBool("otaEnabled", otaEnabled);
+-    prefs.putString("otaPass", otaPassword);
+-
+-    // Reboot so ArduinoOTA starts/stops cleanly with the new settings.
+-    server.send(200, "text/plain", "OTA saved! Rebooting...");
+-    delay(1000); ESP.restart();
+-}
++    server.send(200, "application/json", "{\"enabled\":false,\"running\":false,\"signedCloud\":true}");
++}
++
++void handleAPI_OTAConfig() { server.send(410, "text/plain", "Use signed updates in Heater"); }
+ 
+ void handleAPI_Command() {
+     String cmd = server.arg("c");
+@@ -812,40 +747,26 @@
      if(mqttEnabled) connectMQTT();
  }
  
@@ -98,7 +241,18 @@
      delay(1000);
      Serial.println("\n\n═══════════════════════════════════════");
      Serial.println("    DIESEL PILOT V" + (String)version + " FREE");
-@@ -904,43 +894,7 @@
+@@ -885,10 +806,6 @@
+     mqttUser        = prefs.getString("mqttUser", "");
+     mqttPassword    = prefs.getString("mqttPass", "");
+     mqttEnabled     = prefs.getBool("mqttEnabled", false);
+-    // OTA preferences
+-    otaEnabled      = prefs.getBool("otaEnabled", false);
+-    otaPassword     = prefs.getString("otaPass", "");
+-
+     if(heaterVersion == "V1") {
+         if(prefs.getBytes("addrV1", myAddrV1, 3) != 3) {
+             myAddrV1[0] = 0x19; myAddrV1[1] = 0x52; myAddrV1[2] = 0x4B;
+@@ -904,51 +821,14 @@
      else if(heaterVersion == "V1") cc1101_init_V1();
      else cc1101_init();
  
@@ -143,7 +297,16 @@
  
      displayLine4 = heaterPaired ? (heaterVersion + " Paired!") : (heaterVersion + " Not paired");
      updateDisplay();
-@@ -957,13 +911,14 @@
+ 
+     if(mqttEnabled) connectMQTT();
+ 
+-    // OTA init (after WiFi — works in both AP and STA)
+-    setupOTA();
++    heater_ota::setup();
+ 
+     // Register HTTP routes
+     server.on("/", handleRoot);
+@@ -957,13 +837,14 @@
      server.on("/api/cmd",          handleAPI_Command);
      server.on("/api/pair/auto",    handleAPI_PairAuto);
      server.on("/api/pair/manual",  handleAPI_PairManual);
@@ -160,12 +323,29 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -981,6 +936,8 @@
+@@ -980,18 +861,19 @@
+     yield();
      // Expire before timer rollover can make an old state appear fresh again.
      if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
-     server.handleClient();
+-    server.handleClient();
++    heater_ota::tick();
++    otaLocked = heater_ota::active();
++    if (!otaLocked) server.handleClient();
 +    heater_wifi::tick();
 +    if (!heater_wifi::busy()) cloudTick();
      // MQTT
-     if(mqttEnabled && !mqtt.connected()) {
+-    if(mqttEnabled && !mqtt.connected()) {
++    if(!otaLocked && mqttEnabled && !mqtt.connected()) {
          if(millis() - lastMQTTRetry > mqttRetryInterval) {
+             lastMQTTRetry = millis();
+             connectMQTT();
+         }
+     }
+-    if(mqttEnabled && mqtt.connected()) mqtt.loop();
+-
+-    // OTA
+-    loopOTA();
++    if(!otaLocked && mqttEnabled && mqtt.connected()) mqtt.loop();
+ 
+     // Heater status update
+     if(millis() - lastHeaterUpdate > 3000 && heaterPaired) {

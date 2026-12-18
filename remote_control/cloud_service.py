@@ -15,6 +15,7 @@ from collections import deque
 
 from aiohttp import web, WSMsgType
 
+from remote_control.ota import Updates
 from remote_control.bridge import AccessDenied, Bridge
 from remote_control.command_ledger import CommandConflict
 from remote_control.coordinator import Outcome
@@ -22,7 +23,7 @@ from remote_control.enrollment import EnrollmentError
 
 
 class CloudService:
-    def __init__(self, enrollment, ledger, accounts, *, clock=time.monotonic, wall=time.time, device_limit=100):
+    def __init__(self, enrollment, ledger, accounts, *, clock=time.monotonic, wall=time.time, device_limit=100, firmware_dir=None):
         self.enrollment = enrollment
         self.bridge = Bridge(enrollment, ledger, clock)
         self.accounts = accounts
@@ -32,6 +33,7 @@ class CloudService:
         self.lock = asyncio.Lock()
         self.sockets = {}
         self.pending = {}
+        self.ota = Updates(firmware_dir, clock)
         self.radio_sequences = {}
         self.radio_samples = {}
         self.telemetry_fields = {}
@@ -44,6 +46,8 @@ class CloudService:
             web.get('/v1/devices', self.list_devices),
             web.get('/v1/modules/{module_id}', self.find_module),
             web.get('/v1/devices/{device_id}/status', self.status),
+            web.get('/v1/devices/{device_id}/firmware', self.firmware),
+            web.post('/v1/devices/{device_id}/firmware', self.firmware),
             web.post('/v1/devices/{device_id}/power', self.power),
             web.post('/v1/devices/{device_id}/adjustment', self.adjustment),
             web.post('/v1/devices/{device_id}/reconcile', self.reconcile),
@@ -174,6 +178,33 @@ class CloudService:
             result['errorName'] = value
         return result
 
+    async def firmware(self, request):
+        owner = self.require_owner(request)
+        device = request.match_info['device_id']
+        install = request.method == 'POST'
+        body = await self.json_object(request) if install else {}
+        async with self.lock:
+            if not self.enrollment.is_owner(device, owner):
+                raise web.HTTPNotFound()
+            connection = self.sockets.get(device)
+            online = bool(connection and not connection[1].closed)
+            blocked = (device in self.pending or self.bridge.coordinator.ledger.unresolved(device)
+                       or self.enrollment.reset_pending(device, self.wall()))
+            info = self.ota.describe(device, online, blocked)
+            if install:
+                if set(body) != {'build'} or type(body['build']) is not int:
+                    raise web.HTTPBadRequest()
+                if not info['canInstall'] or body['build'] != info['latest']['build']:
+                    raise web.HTTPConflict()
+                message = self.ota.begin(device, connection[0], self.wall())
+                try:
+                    await asyncio.wait_for(connection[1].send_json(message), 2)
+                except (OSError, asyncio.TimeoutError, RuntimeError):
+                    self.ota.finish(device, 'failed')
+                    raise web.HTTPServiceUnavailable()
+                info = self.ota.describe(device, online, blocked)
+            return web.json_response(info, headers={'Cache-Control': 'no-store'})
+
     async def factory_reset(self, request):
         owner = self.require_owner(request)
         device_id = request.match_info['device_id']
@@ -190,7 +221,7 @@ class CloudService:
                     raise web.HTTPBadRequest()
                 if self.enrollment.find_module(owner, module) != device_id:
                     raise web.HTTPNotFound()
-                if device_id in self.pending or self.bridge.coordinator.ledger.unresolved(device_id):
+                if self.ota.busy(device_id) or device_id in self.pending or self.bridge.coordinator.ledger.unresolved(device_id):
                     return web.json_response({'result': 'busy'}, headers=headers)
                 proof = self.enrollment.authorize_reset(owner, module, device_id, nonce, self.wall())
                 return web.json_response({'result': 'authorized', 'authorization': proof}, headers=headers)
@@ -218,7 +249,7 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
-            if self.enrollment.reset_pending(device_id, self.wall()) and self.enrollment.is_owner(device_id, owner_id):
+            if (self.ota.busy(device_id) or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPConflict()
             try:
                 outcome, session_id = self.bridge.request_power(owner_id, device_id, command_id, desired_on)
@@ -252,7 +283,7 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
-            if self.enrollment.reset_pending(device_id, self.wall()) and self.enrollment.is_owner(device_id, owner_id):
+            if (self.ota.busy(device_id) or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPConflict()
             try:
                 outcome, session_id, value = self.bridge.request_adjustment(owner_id, device_id, command_id, action, target_mode)
@@ -286,7 +317,7 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
-            if self.enrollment.reset_pending(device_id, self.wall()) and self.enrollment.is_owner(device_id, owner_id):
+            if (self.ota.busy(device_id) or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPConflict()
             if not self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPNotFound()
@@ -329,6 +360,7 @@ class CloudService:
             async with self.lock:
                 if not self.enrollment.authenticate_device(device_id, key):
                     return ws
+                self.ota.disconnect(device_id)
                 old = self.sockets.get(device_id)
                 self.sockets[device_id] = (session, ws)
                 self.radio_sequences[device_id] = (session, -1)
@@ -343,6 +375,14 @@ class CloudService:
                     data = message.json()
                     if not isinstance(data, dict):
                         raise ValueError('unsupported message')
+                    if data.get('type') in ('ota_next', 'ota_failed', 'ota_reboot'):
+                        async with self.lock:
+                            if self.sockets.get(device_id, (None,))[0] != session:
+                                break
+                            packet = self.ota.handle(device_id, session, data)
+                        if packet:
+                            await asyncio.wait_for(ws.send_bytes(packet), 5)
+                        continue
                     async with self.lock:
                         if self.sockets.get(device_id, (None,))[0] != session:
                             break
@@ -367,6 +407,7 @@ class CloudService:
                             self.radio_sequences[device_id] = (session, sequence)
                             self.radio_samples[device_id] = {'sequence': sequence, 'state': data['state'],
                                                               'age': age, 'time': now}
+                            self.ota.report(device_id, session, data, age)
                             self.telemetry_fields[device_id] = fields
                             pending = self.pending.get(device_id)
                             confirmed = False
@@ -408,6 +449,7 @@ class CloudService:
         finally:
             async with self.lock:
                 if self.sockets.get(device_id, (None,))[0] == session:
+                    self.ota.disconnect(device_id)
                     self.sockets.pop(device_id, None)
                     self.radio_sequences.pop(device_id, None)
                     self.radio_samples.pop(device_id, None)

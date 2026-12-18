@@ -5,8 +5,8 @@ import pathlib
 import re
 
 FIRMWARE = pathlib.Path(__file__).resolve().parent.parent / "firmware"
-VERSION = re.compile(r'(?m)^\+String version = "(\d+)\.(\d+)\.(\d+)";$')
-BUILD = re.compile(r'(?m)^    cJSON_AddNumberToObject\(root, "firmwareBuild", (\d+)\);$')
+VERSION = re.compile(r'(?m)^\+#define HEATER_VERSION "(\d+)\.(\d+)\.(\d+)"$')
+BUILD = re.compile(r'(?m)^#define HEATER_BUILD (\d+)$')
 
 
 def bump(folder: pathlib.Path, kind: str, dry_run: bool = False) -> str:
@@ -32,9 +32,9 @@ def bump(folder: pathlib.Path, kind: str, dry_run: bool = False) -> str:
     version = f"{major}.{minor}.{fix}"
     if not dry_run:
         if kind != "build":
-            patch.write_text(VERSION.sub(f'+String version = "{version}";', source), encoding="utf-8", newline="\n")
+            patch.write_text(VERSION.sub(f'+#define HEATER_VERSION "{version}"', source), encoding="utf-8", newline="\n")
         try:
-            header.write_text(BUILD.sub(f'    cJSON_AddNumberToObject(root, "firmwareBuild", {build});', info),
+            header.write_text(BUILD.sub(f'#define HEATER_BUILD {build}', info),
                               encoding="utf-8", newline="\n")
         except OSError:
             if kind != "build":

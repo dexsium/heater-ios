@@ -26,7 +26,7 @@ def main():
     service = CloudService(EnrollmentStore(args.state_dir / 'enrollment.sqlite'),
                            CommandLedger(args.state_dir / 'commands.sqlite'),
                            AccountStore(args.state_dir / 'accounts.sqlite'),
-                           clock=time.monotonic, wall=time.time)
+                           clock=time.monotonic, wall=time.time, firmware_dir=args.state_dir / 'firmware')
     web.run_app(service.app(), host='127.0.0.1', port=args.port, access_log=None, print=None)
 
 

@@ -15,16 +15,16 @@ class FirmwareVersionTests(unittest.TestCase):
         self.folder = pathlib.Path(tmp.name)
         self.patch = self.folder / "cloud-runtime.patch"
         self.header = self.folder / "wifi_join.h"
-        self.patch.write_text('-String version = "1.3";\n+String version = "1.3.1";\n')
-        self.header.write_text('    cJSON_AddNumberToObject(root, "firmwareBuild", 2);\n')
+        self.patch.write_text('-String version = "1.3";\n+#define HEATER_VERSION "1.3.1"\n')
+        self.header.write_text('#define HEATER_BUILD 2\n')
 
     def test_increments(self):
         for kind, version, number in (("build", "1.3.1", 3), ("patch", "1.3.2", 4),
                                       ("minor", "1.4.0", 5), ("major", "2.0.0", 6)):
             self.assertEqual(module.bump(self.folder, kind), f"{version} (сборка {number})")
-            self.assertIn(f'+String version = "{version}";', self.patch.read_text())
+            self.assertIn(f'+#define HEATER_VERSION "{version}"', self.patch.read_text())
             self.assertIn('-String version = "1.3";', self.patch.read_text())
-            self.assertIn(f'"firmwareBuild", {number});', self.header.read_text())
+            self.assertIn(f'#define HEATER_BUILD {number}', self.header.read_text())
 
     def test_preview_does_not_change_sources(self):
         before = (self.patch.read_bytes(), self.header.read_bytes())

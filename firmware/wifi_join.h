@@ -7,6 +7,8 @@
 
 // Only the Arduino loop owns the transaction. Wi-Fi events run on another task.
 SET_LOOP_TASK_STACK_SIZE(16384);
+#include <esp_ota_ops.h>
+#define HEATER_BUILD 5
 namespace heater_wifi {
 static bool cloudOnline = false;
 enum class Phase { Idle, Queued, Disconnecting, Joining, Joined, Failed };
@@ -221,10 +223,12 @@ static void info() {
     if (phase == Phase::Joined && connected()) cJSON_AddStringToObject(root, "homeIP", WiFi.localIP().toString().c_str());
     cJSON_AddStringToObject(root, "ip", (useAP ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str());
     cJSON_AddStringToObject(root, "mqtt", mqttEnabled && mqtt.connected() ? "Connected" : "Disconnected");
-    cJSON_AddStringToObject(root, "ota", otaEnabled ? "Enabled" : "Disabled");
+    cJSON_AddStringToObject(root, "ota", "SignedCloud");
     cJSON_AddStringToObject(root, "uptime", (String(millis() / 60000) + " min").c_str());
     cJSON_AddStringToObject(root, "version", version.c_str());
-    cJSON_AddNumberToObject(root, "firmwareBuild", 3);
+    cJSON_AddNumberToObject(root, "firmwareBuild", HEATER_BUILD);
+    cJSON_AddBoolToObject(root, "cloudOTA", true);
+    cJSON_AddStringToObject(root, "otaSlot", esp_ota_get_running_partition()->label);
     cJSON_AddBoolToObject(root, "cloudConnected", station && cloudOnline);
     cJSON_AddBoolToObject(root, "wifiScan", true);
     char* body = cJSON_PrintUnformatted(root);

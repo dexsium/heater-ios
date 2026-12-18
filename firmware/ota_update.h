@@ -1,0 +1,188 @@
+#pragma once
+
+#include <esp_ota_ops.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/sha256.h>
+#include "ota_public_key.h"
+
+// Arduino normally confirms an image before setup(). Wait for the main loop
+// and an authenticated cloud connection instead.
+extern "C" bool verifyRollbackLater() { return true; }
+
+#define OTA_STRINGIFY_IMPL(x) #x
+#define OTA_STRINGIFY(x) OTA_STRINGIFY_IMPL(x)
+namespace heater_ota {
+static const char target[] = "heater-esp32-4m-v1";
+static const char identity[] = "heater-esp32-4m-v1|" HEATER_VERSION "|" OTA_STRINGIFY(HEATER_BUILD);
+static bool trial = false, usable = false;
+static uint32_t startedAt, connectedAt, lastPacket, generation, build, size, offset;
+static esp_ota_handle_t handle = 0;
+static const esp_partition_t* slot = nullptr;
+static uint8_t expected[32];
+
+static bool active() { return trial || handle != 0; }
+
+static void setup() {
+    const auto* running = esp_ota_get_running_partition();
+    slot = esp_ota_get_next_update_partition(nullptr);
+    if (!running || !slot || slot == running || slot->size != 0x140000 || running->size != slot->size ||
+        !((running->address == 0x10000 && slot->address == 0x150000) ||
+          (running->address == 0x150000 && slot->address == 0x10000))) return;
+    esp_ota_img_states_t state;
+    const esp_err_t result = esp_ota_get_state_partition(running, &state);
+    if (result == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
+        trial = true;
+        startedAt = millis();
+    } else if (result == ESP_ERR_NOT_FOUND && running->address == 0x10000) {
+        // Standard USB installations can have empty otadata. Register the
+        // working slot as the rollback candidate before the first OTA.
+        if (esp_ota_set_boot_partition(running) != ESP_OK ||
+            esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
+    } else if (result != ESP_OK || (state != ESP_OTA_IMG_VALID && state != ESP_OTA_IMG_UNDEFINED)) {
+        return;
+    }
+    usable = true;
+    Serial.println(identity);
+}
+
+static void checkTrial() {
+    if (!trial) return;
+    const uint32_t now = millis();
+    if (!cloudChannel.connected() || useAP || WiFi.status() != WL_CONNECTED) connectedAt = 0;
+    else if (!connectedAt) connectedAt = now;
+    else if (uint32_t(now - connectedAt) >= 12000u && cloudConfigured &&
+             esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+        trial = false;
+        return;
+    }
+    if (uint32_t(now - startedAt) >= 120000u) {
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+        ESP.restart();
+    }
+}
+
+static bool safe() {
+    return usable && !trial && cloudChannel.connected() && !useAP && WiFi.status() == WL_CONNECTED &&
+           heater_reset::challenge.isEmpty() && heater_reset::canReset();
+}
+
+static uint32_t number(cJSON* root, const char* field) {
+    cJSON* value = cJSON_GetObjectItemCaseSensitive(root, field);
+    if (!cJSON_IsNumber(value) || !(value->valuedouble > 0 && value->valuedouble <= 2147483647.0) ||
+        value->valuedouble != double(value->valueint)) return 0;
+    return uint32_t(value->valueint);
+}
+
+static const char* text(cJSON* root, const char* field) {
+    cJSON* item = cJSON_GetObjectItemCaseSensitive(root, field);
+    return cJSON_IsString(item) ? item->valuestring : "";
+}
+
+static bool decode(const char* input, uint8_t* output, size_t length) {
+    if (strlen(input) != length * 2) return false;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned value = 0;
+        for (unsigned j = 0; j < 2; ++j) {
+            char c = input[i*2+j];
+            if (c >= '0' && c <= '9') value = value * 16 + c - '0';
+            else if (c >= 'a' && c <= 'f') value = value * 16 + c - 'a' + 10;
+            else return false;
+        }
+        output[i] = uint8_t(value);
+    }
+    return true;
+}
+
+static bool verify(cJSON* root) {
+    size = number(root, "size");
+    const uint32_t now = uint32_t(time(nullptr)), expires = number(root, "expires_at");
+    const char* digest = text(root, "sha256");
+    const char* signature = text(root, "signature");
+    const char* release = text(root, "version");
+    const size_t length = strlen(signature) / 2;
+    uint8_t der[72], hash[32];
+    if (!safe() || strcmp(target, text(root, "target")) || build <= HEATER_BUILD ||
+        !size || size > slot->size || now < 1700000000u || expires < now || expires - now > 30 ||
+        !*release || strlen(release) > 17 || strspn(release, "0123456789.") != strlen(release) ||
+        !decode(digest, expected, 32) || length < 68 || length > sizeof(der) ||
+        !decode(signature, der, length)) return false;
+    char message[160];
+    const int n = snprintf(message, sizeof(message), "heater-ota-v1|%s|%s|%u|%u|%s",
+                           target, release, unsigned(build), unsigned(size), digest);
+    if (n <= 0 || n >= int(sizeof(message)) ||
+        mbedtls_sha256_ret(reinterpret_cast<uint8_t*>(message), n, hash, 0) != 0) return false;
+    mbedtls_pk_context key;
+    mbedtls_pk_init(&key);
+    const bool valid = mbedtls_pk_parse_public_key(&key, reinterpret_cast<const uint8_t*>(OTA_PUBLIC_KEY),
+                                                   sizeof(OTA_PUBLIC_KEY)) == 0 &&
+                       mbedtls_pk_verify(&key, MBEDTLS_MD_SHA256, hash, 32, der, length) == 0;
+    mbedtls_pk_free(&key);
+    return valid;
+}
+
+static bool imageMatches() {
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    uint8_t buffer[1024], hash[32];
+    bool ok = mbedtls_sha256_starts_ret(&ctx, 0) == 0;
+    for (uint32_t i = 0; ok && i < size; i += sizeof(buffer)) {
+        const size_t n = size - i < sizeof(buffer) ? size - i : sizeof(buffer);
+        ok = esp_partition_read(slot, i, buffer, n) == ESP_OK &&
+             mbedtls_sha256_update_ret(&ctx, buffer, n) == 0;
+        if (!(i % 65536)) delay(1);
+    }
+    ok = ok && mbedtls_sha256_finish_ret(&ctx, hash) == 0 && !memcmp(hash, expected, 32);
+    mbedtls_sha256_free(&ctx);
+    return ok;
+}
+
+static void fail() {
+    if (handle) esp_ota_abort(handle);
+    handle = 0;
+    if (generation == cloudChannel.generation() && build) cloudChannel.otaMessage("ota_failed", build, offset);
+}
+
+static void request() {
+    lastPacket = millis();
+    if (!cloudChannel.otaMessage("ota_next", build, offset)) fail();
+}
+
+static void tick() {
+    checkTrial();
+    OtaFrame& frame = cloudChannel.block;
+    OtaStart start;
+    if (!handle) {
+        if (frame.available()) frame.release();
+        if (!cloudChannel.offer(start)) return;
+        generation = start.generation;
+        offset = 0;
+        cJSON* msg = cJSON_Parse(start.text);
+        build = number(msg, "build");
+        const bool valid = msg && verify(msg);
+        cJSON_Delete(msg);
+        if (!valid || generation != cloudChannel.generation() ||
+            esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) { fail(); return; }
+        request();
+        return;
+    }
+    if (!cloudChannel.connected() || generation != cloudChannel.generation() ||
+        uint32_t(millis() - lastPacket) >= 15000u || useAP || WiFi.status() != WL_CONNECTED ||
+        (heaterPaired && (!radioStateValid || heaterStatus.state != STATE_OFF ||
+                         uint32_t(millis() - radioStateUpdate) >= 30000u))) { fail(); return; }
+    if (!frame.available()) return;
+    const bool ok = frame.generation() == generation && frame.word(0) == build && frame.word(4) == offset &&
+                    frame.length() == (size-offset > 4096u ? 4096u : size-offset) &&
+                    esp_ota_write(handle, frame.payload(), frame.length()) == ESP_OK;
+    if (ok) offset += frame.length();
+    frame.release();
+    if (!ok) { fail(); return; }
+    if (offset < size) { request(); return; }
+    const esp_err_t finished = esp_ota_end(handle);
+    handle = 0;
+    if (finished != ESP_OK || !imageMatches() || !safe() || generation != cloudChannel.generation() ||
+        esp_ota_set_boot_partition(slot) != ESP_OK) { fail(); return; }
+    cloudChannel.otaMessage("ota_reboot", build, offset);
+    delay(300);
+    ESP.restart();
+}
+}
