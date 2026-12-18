@@ -12,6 +12,7 @@ struct AdaptiveVerticalScroll<Content: View>: View {
             ScrollView { content }
                 .scrollIndicators(.hidden, axes: .vertical)
                 .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                .accessibilityIdentifier("adaptiveOverflowScroll")
         }
     }
 }

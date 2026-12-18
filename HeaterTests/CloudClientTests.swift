@@ -32,7 +32,15 @@ final class CloudClientTests: XCTestCase {
         let registration = try JSONDecoder().decode(CloudDeviceRegistration.self,
             from: Data(#"{"device_id":"device","device_key":"secret"}"#.utf8))
         defer { try? PendingCloudRegistrationStore.remove(address: address, moduleID: moduleID) }
-        try PendingCloudRegistrationStore.save(registration, address: address, moduleID: moduleID)
+        do { try PendingCloudRegistrationStore.save(registration, address: address, moduleID: moduleID) }
+        catch let error as NSError {
+            #if targetEnvironment(simulator)
+            if error.domain == NSOSStatusErrorDomain && error.code == -34018 {
+                throw XCTSkip("Симулятор без подписанного entitlement связки ключей; проверка требуется на подписанном приложении.")
+            }
+            #endif
+            throw error
+        }
         let loaded = try XCTUnwrap(PendingCloudRegistrationStore.load(address: address, moduleID: moduleID))
         XCTAssertEqual(loaded.deviceID, registration.deviceID)
         XCTAssertEqual(loaded.deviceKey, registration.deviceKey)

@@ -89,7 +89,7 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(heading.frame.minY, before, accuracy: 1.0)
     }
 
-    func testDemoDashboardDoesNotMoveWhenItFits() {
+    func testDemoDashboardDoesNotMoveWhenItFits() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-empty"]
         app.launch()
@@ -97,6 +97,9 @@ final class DemoTests: XCTestCase {
         let marker = app.staticTexts["В помещении"]
         XCTAssertTrue(marker.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Остановить отопитель"].isHittable)
+        if app.scrollViews["adaptiveOverflowScroll"].exists {
+            throw XCTSkip("Экран на этом устройстве не помещается и корректно использует прокрутку.")
+        }
         let before = marker.frame.minY
         app.swipeUp()
         XCTAssertEqual(marker.frame.minY, before, accuracy: 1.0)
@@ -136,7 +139,10 @@ final class DemoTests: XCTestCase {
         waitForExpectations(timeout: 10)
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
-        XCTAssertTrue(app.staticTexts["126 °C"].waitForExistence(timeout: 10))
+        let row = app.descendants(matching: .any)["diagnosticsHeatExchanger"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "value == %@", "126 °C"), evaluatedWith: row)
+        waitForExpectations(timeout: 20)
     }
 
     func testFixtureStaleCaseTemperatureIsUnavailable() {

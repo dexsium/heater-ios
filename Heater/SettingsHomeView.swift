@@ -3,6 +3,7 @@ import UserNotifications
 
 struct SettingsHomeView: View {
     @EnvironmentObject private var store: HeaterStore
+    @Environment(\.scenePhase) private var scenePhase
     let deviceID: UUID
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
@@ -26,6 +27,14 @@ struct SettingsHomeView: View {
                 }
             } else { Text("Устройство удалено") }
         }.navigationTitle("Настройки")
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    guard let device else { return }
+                    await store.refresh(device)
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                }
+            }
     }
 }
 
@@ -114,6 +123,9 @@ private struct DiagnosticsView: View {
         List {
             LabeledContent("Питание", value: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных" : "Нет данных")
             LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Теплообменник")
+                .accessibilityValue(store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
                 .accessibilityIdentifier("diagnosticsHeatExchanger")
             LabeledContent("Частота насоса", value: store.status?.pumpFrequencyText ?? "Нет данных")
             LabeledContent("Вентилятор", value: "Нет данных")
