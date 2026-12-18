@@ -45,9 +45,17 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl status_bar "$ID" override --time '9:41' --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100
-      - name: Снимок главного экрана
+      - name: Проверка кнопки «Демо» и показаний на главном экране
         if: ${{ !inputs.ota }}
-        run: xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath Preview.xcresult -only-testing:HeaterUITests/DemoTests/testDashboardPreview CODE_SIGNING_ALLOWED=NO
+        timeout-minutes: 20
+        run: |
+          xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath build -resultBundlePath Preview.xcresult -parallel-testing-enabled NO \
+            -only-testing:HeaterUITests/DemoTests/testDemoWithSavedDevice \
+            -only-testing:HeaterUITests/DemoTests/testDemoOpensWhenTappingEitherSideOfButton \
+            -only-testing:HeaterUITests/DemoTests/testDashboardPreview \
+            -only-testing:HeaterUITests/DemoTests/testControllerStillVisibleWhenHeaterIsStale \
+            CODE_SIGNING_ALLOWED=NO
       - name: Повторное открытие во время установки
         if: inputs.ota
         timeout-minutes: 10
