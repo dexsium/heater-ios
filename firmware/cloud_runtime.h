@@ -35,7 +35,10 @@ static void cloudSendAdjustment(CloudAction action) {
     else if (action == CloudAction::ModeAuto || action == CloudAction::ModeManual) sendCommand(CMD_MODE);
 }
 
+#include "factory_reset.h"
+
 static void cloudSetup() {
+    heater_reset::routes();
     cloudProvisionRoutes();
     Preferences config;
     if (!config.begin("heater-cloudcfg", true)) return;
@@ -63,6 +66,7 @@ static void cloudSetup() {
 }
 
 static void cloudTick() {
+    heater_reset::expire();
     heater_wifi::cloudOnline = cloudChannel.connected();
     cloudPairingActive(); // Discard any expired ephemeral setup key, even before configuration.
     if (!cloudConfigured || useAP || WiFi.status() != WL_CONNECTED) return;

@@ -47,6 +47,7 @@ class CloudService:
             web.post('/v1/devices/{device_id}/power', self.power),
             web.post('/v1/devices/{device_id}/adjustment', self.adjustment),
             web.post('/v1/devices/{device_id}/reconcile', self.reconcile),
+            web.post('/v1/devices/{device_id}/reset/{step:authorize|complete}', self.factory_reset),
             web.get('/v1/device-channel/{device_id}', self.device_channel),
         ])
         return app
@@ -173,6 +174,42 @@ class CloudService:
             result['errorName'] = value
         return result
 
+    async def factory_reset(self, request):
+        owner = self.require_owner(request)
+        device_id = request.match_info['device_id']
+        body = await self.json_object(request)
+        module, nonce = body.get('module_id'), body.get('nonce')
+        if (body.get('device_id') != device_id or not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', device_id)
+                or not isinstance(module, str) or not re.fullmatch(r'[A-F0-9]{12}', module)
+                or not isinstance(nonce, str) or not re.fullmatch(r'[a-f0-9]{32}', nonce)):
+            raise web.HTTPBadRequest()
+        headers = {'Cache-Control': 'no-store'}
+        async with self.lock:
+            if request.match_info['step'] == 'authorize':
+                if set(body) != {'device_id', 'module_id', 'nonce'}:
+                    raise web.HTTPBadRequest()
+                if self.enrollment.find_module(owner, module) != device_id:
+                    raise web.HTTPNotFound()
+                if device_id in self.pending or self.bridge.coordinator.ledger.unresolved(device_id):
+                    return web.json_response({'result': 'busy'}, headers=headers)
+                proof = self.enrollment.authorize_reset(owner, module, device_id, nonce, self.wall())
+                return web.json_response({'result': 'authorized', 'authorization': proof}, headers=headers)
+            receipt = body.get('receipt')
+            if (set(body) != {'device_id', 'module_id', 'nonce', 'receipt'}
+                    or not isinstance(receipt, str) or not re.fullmatch('[a-f0-9]{64}', receipt)):
+                raise web.HTTPBadRequest()
+            if not self.enrollment.finish_reset(owner, module, device_id, nonce, receipt):
+                return web.json_response({'result': 'invalid'}, headers=headers)
+            connection = self.sockets.get(device_id)
+        if connection:
+            # The registration is already revoked. Do not let a disappearing
+            # peer consume the entire HTTP timeout during its restart.
+            try:
+                await asyncio.wait_for(connection[1].close(), timeout=1)
+            except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+                pass
+        return web.json_response({'result': 'reset'}, headers=headers)
+
     async def power(self, request):
         owner_id = self.require_owner(request)
         body = await self.json_object(request)
@@ -181,6 +218,8 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
+            if self.enrollment.reset_pending(device_id, self.wall()) and self.enrollment.is_owner(device_id, owner_id):
+                raise web.HTTPConflict()
             try:
                 outcome, session_id = self.bridge.request_power(owner_id, device_id, command_id, desired_on)
             except AccessDenied:
@@ -213,6 +252,8 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
+            if self.enrollment.reset_pending(device_id, self.wall()) and self.enrollment.is_owner(device_id, owner_id):
+                raise web.HTTPConflict()
             try:
                 outcome, session_id, value = self.bridge.request_adjustment(owner_id, device_id, command_id, action, target_mode)
             except AccessDenied:
@@ -245,6 +286,8 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
+            if self.enrollment.reset_pending(device_id, self.wall()) and self.enrollment.is_owner(device_id, owner_id):
+                raise web.HTTPConflict()
             if not self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPNotFound()
             online, sample, _ = self.bridge.coordinator.telemetry(device_id, self.bridge.clock())
@@ -284,6 +327,8 @@ class CloudService:
         try:
             await ws.prepare(request)
             async with self.lock:
+                if not self.enrollment.authenticate_device(device_id, key):
+                    return ws
                 old = self.sockets.get(device_id)
                 self.sockets[device_id] = (session, ws)
                 self.radio_sequences[device_id] = (session, -1)

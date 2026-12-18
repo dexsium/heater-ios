@@ -104,6 +104,10 @@ static void cloudStartPairing(bool wifi) {
     String result = String("{\"public_key\":\"") + reinterpret_cast<char*>(public64) +
                     "\",\"session_id\":\"" + reinterpret_cast<char*>(salt64) + "\"}";
     server.sendHeader("Cache-Control", "no-store");
+    if (wifi && useAP && staSSID.isEmpty() && !configured && !prefs.isKey("resetID")) {
+        result.remove(result.length() - 1);
+        result += ",\"create_local_key\":true}";
+    }
     server.send(200, "application/json", result);
 }
 
@@ -158,7 +162,20 @@ static void cloudSavePairing(bool wifi) {
         ok = ok && cJSON_IsString(ssid) && ssid->valuestring && strlen(ssid->valuestring) > 0 && strlen(ssid->valuestring) <= 32 &&
              cJSON_IsString(password) && cloudValidWifiPassword(password->valuestring) &&
              cJSON_IsString(name) && name->valuestring && strlen(name->valuestring) > 0 && strlen(name->valuestring) <= 63;
-        if (ok) ok = heater_wifi::enqueue(ssid->valuestring, password->valuestring, name->valuestring);
+        cJSON* localID = config ? cJSON_GetObjectItemCaseSensitive(config, "local_id") : nullptr;
+        cJSON* localKey = config ? cJSON_GetObjectItemCaseSensitive(config, "local_key") : nullptr;
+        const bool createKey = localID || localKey;
+        if (ok && createKey) {
+            Preferences stored;
+            ok = useAP && staSSID.isEmpty() && !prefs.isKey("resetID") &&
+                 cJSON_IsString(localID) && cloudSafeField(localID->valuestring, 36, 36, false) &&
+                 cJSON_IsString(localKey) && cloudSafeField(localKey->valuestring, 43, 43, false) &&
+                 stored.begin("heater-cloudcfg", false) && !stored.isKey("config");
+        }
+        if (ok) ok = heater_wifi::enqueue(ssid->valuestring, password->valuestring, name->valuestring,
+            createKey ? localID->valuestring : "", createKey ? localKey->valuestring : "");
+        if (cJSON_IsString(localKey) && localKey->valuestring)
+            mbedtls_platform_zeroize(localKey->valuestring, strlen(localKey->valuestring));
         if (cJSON_IsString(password) && password->valuestring)
             mbedtls_platform_zeroize(password->valuestring, strlen(password->valuestring));
         cJSON_Delete(config); mbedtls_platform_zeroize(plaintext, sizeof(plaintext));

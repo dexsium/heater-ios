@@ -14,7 +14,7 @@
  // ═══════════════════════════════════════════════════════════════════════════
  
 -String version = "1.3";
-+String version = "1.3.1";
++String version = "1.4.0";
  
  // WiFi
  String apSSID = "Diesel-Pilot";
@@ -34,7 +34,15 @@
          radioStateValid = true;
      }
  }
-@@ -504,6 +506,7 @@
+@@ -426,6 +428,7 @@
+ 
+ void sendCommand(uint8_t cmd) {
+     if(!heaterPaired) return;
++    if (cmd == CMD_POWER) radioStateValid = false;
+     if(heaterVersion == "V1") {
+         lastCommandTimeV1 = millis();
+         if(cmd == CMD_POWER) {
+@@ -504,6 +507,7 @@
              heaterStatus.rssi = (buf[23] - (buf[23] >= 128 ? 256 : 0)) / 2 - 74;
              heaterStatus.lastUpdate = millis();
              radioStateUpdate = millis();
@@ -42,7 +50,7 @@
              radioStateValid = true;
              addErrorToHistory(heaterStatus.errorCode);
              if(mqttEnabled && mqtt.connected()) publishMQTT();
-@@ -812,18 +815,9 @@
+@@ -812,40 +816,26 @@
      if(mqttEnabled) connectMQTT();
  }
  
@@ -64,7 +72,20 @@
  
  void handleAPI_Reboot() {
      server.send(200, "text/plain", "Rebooting...");
-@@ -843,6 +837,8 @@
+     delay(500); ESP.restart();
+ }
+ 
+-void handleAPI_Factory() {
+-    server.send(200, "text/plain", "Factory reset in progress...");
+-    Serial.println("\n⚠️ FACTORY RESET");
+-    prefs.clear();
+-    displayLine1 = "FACTORY RESET"; displayLine2 = "Clearing...";
+-    displayLine3 = "All settings"; displayLine4 = "erased!";
+-    updateDisplay(); delay(2000);
+-    ESP.restart();
+-}
++
+ 
  // ═══════════════════════════════════════════════════════════════════════════
  // SETUP
  // ═══════════════════════════════════════════════════════════════════════════
@@ -73,7 +94,11 @@
  
  void setup() {
      Serial.begin(115200);
-@@ -904,43 +900,7 @@
++    heater_reset::recover();
+     delay(1000);
+     Serial.println("\n\n═══════════════════════════════════════");
+     Serial.println("    DIESEL PILOT V" + (String)version + " FREE");
+@@ -904,43 +894,7 @@
      else if(heaterVersion == "V1") cc1101_init_V1();
      else cc1101_init();
  
@@ -118,14 +143,15 @@
  
      displayLine4 = heaterPaired ? (heaterVersion + " Paired!") : (heaterVersion + " Not paired");
      updateDisplay();
-@@ -957,13 +917,14 @@
+@@ -957,13 +911,14 @@
      server.on("/api/cmd",          handleAPI_Command);
      server.on("/api/pair/auto",    handleAPI_PairAuto);
      server.on("/api/pair/manual",  handleAPI_PairManual);
 -    server.on("/api/wifi",         handleAPI_WiFi);
 +    server.on("/api/wifi", HTTP_ANY, []() { server.send(410, "text/plain", "Secure setup required"); });
      server.on("/api/mqtt",         handleAPI_MQTT);
-     server.on("/api/factory",      handleAPI_Factory);
+-    server.on("/api/factory",      handleAPI_Factory);
++    server.on("/api/factory", HTTP_ANY, []() { server.send(410, "text/plain", "Use authenticated reset"); });
      server.on("/api/reboot",       handleAPI_Reboot);
      // OTA endpoints
      server.on("/api/ota/status",   handleAPI_OTAStatus);
@@ -134,7 +160,7 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -981,6 +942,8 @@
+@@ -981,6 +936,8 @@
      // Expire before timer rollover can make an old state appear fresh again.
      if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
      server.handleClient();

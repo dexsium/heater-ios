@@ -35,6 +35,9 @@ class EnrollmentStore:
             columns = {row[1] for row in db.execute('PRAGMA table_info(enrolled_devices)')}
             if 'module_id' not in columns:
                 db.execute('ALTER TABLE enrolled_devices ADD COLUMN module_id TEXT')
+            if 'reset_until' not in columns:
+                db.execute('ALTER TABLE enrolled_devices ADD COLUMN reset_until REAL NOT NULL DEFAULT 0')
+            db.execute('CREATE TABLE IF NOT EXISTS reset_receipts(device_id TEXT PRIMARY KEY, fingerprint BLOB NOT NULL)')
             db.execute('CREATE UNIQUE INDEX IF NOT EXISTS unique_owner_module ON enrolled_devices(owner_id, module_id) WHERE owner_id IS NOT NULL AND module_id IS NOT NULL')
 
     def provision(self, device_id, now, lifetime_seconds=300, module_id=None):
@@ -48,6 +51,8 @@ class EnrollmentStore:
         key, claim = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         try:
             with closing(sqlite3.connect(self.path)) as db, db:
+                if db.execute('SELECT 1 FROM reset_receipts WHERE device_id=?', (device_id,)).fetchone():
+                    raise EnrollmentError('retired device')
                 db.execute('INSERT INTO enrolled_devices (device_id, device_key_hash, owner_id, claim_hash, claim_expires, module_id) VALUES (?, ?, NULL, ?, ?, ?)',
                            (device_id, _digest(key), _digest(claim), now + lifetime_seconds, module_id))
         except sqlite3.IntegrityError as exc:
@@ -60,6 +65,8 @@ class EnrollmentStore:
             key_hash = _digest(key)
             with closing(sqlite3.connect(self.path, isolation_level=None)) as db, db:
                 db.execute('BEGIN IMMEDIATE')
+                if db.execute('SELECT 1 FROM reset_receipts WHERE device_id=?', (device_id,)).fetchone():
+                    raise EnrollmentError('retired device')
                 row = db.execute('SELECT device_id, device_key_hash FROM enrolled_devices WHERE owner_id = ? AND module_id = ?',
                                  (owner_id, module_id)).fetchone()
                 if row:
@@ -123,3 +130,42 @@ class EnrollmentStore:
     def discard_unclaimed(self, device_id):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('DELETE FROM enrolled_devices WHERE device_id = ? AND owner_id IS NULL', (device_id,))
+
+    @staticmethod
+    def _reset_mac(key_hash, purpose, module_id, device_id, nonce):
+        text = f'heater-reset-v1|{purpose}|{module_id}|{device_id}|{nonce}'
+        return hmac.digest(key_hash, text.encode('ascii'), 'sha256').hex()
+
+    def authorize_reset(self, owner_id, module_id, device_id, nonce, now):
+        with closing(sqlite3.connect(self.path, isolation_level=None)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT device_key_hash FROM enrolled_devices WHERE owner_id=? AND module_id=? AND device_id=?',
+                             (owner_id, module_id, device_id)).fetchone()
+            if not row:
+                raise EnrollmentError('unknown device')
+            # Outlast the single-use challenge on the ESP32, including a service restart.
+            db.execute('UPDATE enrolled_devices SET reset_until=? WHERE device_id=?', (now + 35, device_id))
+            return self._reset_mac(row[0], 'authorize', module_id, device_id, nonce)
+
+    def reset_pending(self, device_id, now):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute('SELECT reset_until FROM enrolled_devices WHERE device_id=?', (device_id,)).fetchone()
+            return bool(row and row[0] > now)
+
+    def finish_reset(self, owner_id, module_id, device_id, nonce, receipt):
+        # A lost HTTP response can be retried without retaining the device key.
+        fingerprint = _digest(f'{owner_id}|{module_id}|{device_id}|{nonce}|{receipt}')
+        with closing(sqlite3.connect(self.path, isolation_level=None)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT device_key_hash,reset_until FROM enrolled_devices WHERE owner_id=? AND module_id=? AND device_id=?',
+                             (owner_id, module_id, device_id)).fetchone()
+            if not row:
+                old = db.execute('SELECT fingerprint FROM reset_receipts WHERE device_id=?', (device_id,)).fetchone()
+                return bool(old and hmac.compare_digest(old[0], fingerprint))
+            expected = self._reset_mac(row[0], 'done', module_id, device_id, nonce)
+            if not row[1] or not hmac.compare_digest(expected, receipt):
+                return False
+            db.execute('INSERT INTO reset_receipts(device_id,fingerprint) VALUES(?,?)', (device_id, fingerprint))
+            db.execute('DELETE FROM enrolled_devices WHERE owner_id=? AND module_id=? AND device_id=?',
+                       (owner_id, module_id, device_id))
+            return True

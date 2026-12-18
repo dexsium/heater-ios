@@ -33,6 +33,105 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         return await response.json()
 
+
+    async def test_reset_requires_exact_owner_module_and_distinct_receipt(self):
+        import hmac
+        import hashlib
+        from remote_control.enrollment import EnrollmentError
+        device_id, key = '11111111-1111-1111-1111-111111111111', 'k' * 43
+        module = 'ABCDEF012345'
+        initial = {'device_id': device_id, 'device_key': key, 'module_id': module}
+        registration = await self.client.post('/v1/devices', headers=self.headers, json=initial)
+        self.assertEqual(registration.status, 200)
+        other_device = await self.register()
+        account = await self.client.post('/v1/accounts')
+        other = {'Authorization': 'Bearer ' + (await account.json())['owner_token']}
+        base = '/v1/devices/' + device_id
+        start = base + '/reset/authorize'
+        finish = base + '/reset/complete'
+        payload = {'module_id': module, 'device_id': device_id, 'nonce': '0123456789abcdef' * 2}
+        for headers, change, status in [({}, {}, 401), (other, {}, 404), (self.headers, {'module_id': 'ABCDEF012344'}, 404),
+                                         (self.headers, {'nonce': 'broken'}, 400),
+                                         (self.headers, {'device_id': other_device['device_id']}, 400)]:
+            response = await self.client.post(start, headers=headers, json={**payload, **change})
+            self.assertEqual(response.status, status)
+        response = await self.client.post(start, headers=self.headers, json=payload)
+        permit = (await response.json())['authorization']
+        self.assertEqual(permit, '21a210d33340ab25fb5ec82b5dcf8aec886de7b40752da8bb4aeda4279deacd1')
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        store = self.service.enrollment
+        self.assertTrue(store.authenticate_device(device_id, key))
+        for route, body in [('power', {'command_id': 'test1234567890123456', 'desired_on': True}),
+                            ('adjustment', {'command_id': 'test1234567890123456', 'action': 'up'})]:
+            blocked = await self.client.post(base + '/' + route, headers=self.headers, json=body)
+            self.assertEqual(blocked.status, 409)
+        signature = hmac.digest(hashlib.sha256(key.encode()).digest(),
+            f"heater-reset-v1|done|{module}|{device_id}|{payload['nonce']}".encode(), 'sha256').hex()
+        for headers, proof, nonce in [(self.headers, permit, payload['nonce']), (other, signature, payload['nonce']),
+                                      (self.headers, signature, 'f' * 32)]:
+            result = await self.client.post(finish, headers=headers, json={**payload, 'nonce': nonce, 'receipt': proof})
+            self.assertEqual((await result.json())['result'], 'invalid')
+            self.assertTrue(store.authenticate_device(device_id, key))
+        # A receipt recovered from the AP after an outage is still valid.
+        self.assertFalse(store.reset_pending(device_id, self.service.wall() + 36))
+        for _ in range(2):
+            result = await self.client.post(finish, headers=self.headers, json={**payload, 'receipt': signature})
+            self.assertEqual((await result.json())['result'], 'reset')
+            self.assertFalse(store.authenticate_device(device_id, key))
+        self.assertEqual((await self.client.get(base + '/status', headers=self.headers)).status, 404)
+        self.assertTrue(store.authenticate_device(other_device['device_id'], other_device['device_key']))
+        self.assertEqual((await self.client.post('/v1/devices', headers=self.headers, json=initial)).status, 409)
+        with self.assertRaises(EnrollmentError):
+            store.provision(device_id, 1)
+        fresh = {**initial, 'device_id': '22222222-2222-2222-2222-222222222222', 'device_key': 'n' * 43}
+        self.assertEqual((await self.client.post('/v1/devices', headers=self.headers, json=fresh)).status, 200)
+        await self.client.post(finish, headers=self.headers, json={**payload, 'receipt': signature})
+        self.assertTrue(store.authenticate_device(fresh['device_id'], fresh['device_key']))
+
+    async def test_reset_closes_only_the_retired_session(self):
+        import asyncio
+        import hashlib
+        import hmac
+        from aiohttp import WSServerHandshakeError, WSMsgType
+        module = '123456789ABC'
+        response = await self.client.post('/v1/devices', headers=self.headers, json={'module_id': module})
+        config = await response.json()
+        device, key = config['device_id'], config['device_key']
+        channel = '/v1/device-channel/' + device
+        headers = {'Authorization': 'Bearer ' + key}
+        ws = await self.client.ws_connect(channel, headers=headers)
+        additional = await self.register()
+        other = await self.client.ws_connect('/v1/device-channel/' + additional['device_id'],
+            headers={'Authorization': 'Bearer ' + additional['device_key']})
+        url = '/v1/devices/' + device + '/reset/'
+        params = {'device_id': device, 'module_id': module, 'nonce': 'b' * 32}
+        auth = await self.client.post(url + 'authorize', headers=self.headers, json=params)
+        self.assertEqual((await auth.json())['result'], 'authorized')
+        self.assertFalse(ws.closed)
+        params['receipt'] = hmac.digest(hashlib.sha256(key.encode()).digest(),
+            f"heater-reset-v1|done|{module}|{device}|{params['nonce']}".encode(), 'sha256').hex()
+        response, closed = await asyncio.gather(
+            self.client.post(url + 'complete', headers=self.headers, json=params), ws.receive(timeout=3))
+        self.assertEqual((await response.json())['result'], 'reset')
+        self.assertIn(closed.type, (WSMsgType.CLOSE, WSMsgType.CLOSED))
+        with self.assertRaises(WSServerHandshakeError) as error:
+            await self.client.ws_connect(channel, headers=headers)
+        self.assertEqual(error.exception.status, 401)
+        self.assertFalse(other.closed)
+        await other.close()
+
+    async def test_reset_never_overrides_an_unconfirmed_command(self):
+        module = '000123ABCDEF'
+        response = await self.client.post('/v1/devices', headers=self.headers, json={'module_id': module})
+        registration = await response.json()
+        device_id = registration['device_id']
+        self.service.bridge.coordinator.ledger.reserve_dispatch('preserve-in-flight', device_id, True)
+        result = await self.client.post('/v1/devices/' + device_id + '/reset/authorize', headers=self.headers,
+            json={'module_id': module, 'device_id': device_id, 'nonce': 'b' * 32})
+        self.assertEqual(await result.json(), {'result': 'busy'})
+        self.assertTrue(self.service.enrollment.authenticate_device(device_id, registration['device_key']))
+        self.assertFalse(self.service.enrollment.reset_pending(device_id, self.service.wall()))
+
     async def test_authenticated_live_device_and_once_only_command(self):
         denied = await self.client.post('/v1/devices')
         self.assertEqual(denied.status, 401)

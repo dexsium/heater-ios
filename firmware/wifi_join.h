@@ -16,7 +16,7 @@ static const char* failure = nullptr;
 static uint32_t since = 0;
 static uint32_t lostSince = 0;
 static bool retried = false;
-static String candidate, secret, name;
+static String candidate, secret, name, localID, localKey;
 
 static bool busy() {
     return phase != Phase::Idle && phase != Phase::Failed;
@@ -91,11 +91,16 @@ static void boot() {
 
 static void clearCandidate() {
     if (secret.length()) mbedtls_platform_zeroize(secret.begin(), secret.length());
+    if (localKey.length()) mbedtls_platform_zeroize(localKey.begin(), localKey.length());
+    localKey = ""; localID = "";
     secret = ""; candidate = ""; name = "";
 }
 
-static bool enqueue(const char* ssid, const char* password, const char* device) {
+static bool enqueue(const char* ssid, const char* password, const char* device,
+                    const char* keyID = "", const char* key = "") {
     if (busy()) return false;
+    localID = keyID; localKey = key;
+    if (localID != keyID || localKey != key) { clearCandidate(); return false; }
     candidate = ssid; secret = password; name = device;
     if (candidate != ssid || secret != password || name != device) { clearCandidate(); return false; }
     phase = Phase::Queued;
@@ -110,8 +115,14 @@ static bool saveVerified() {
     prefs.putString("staSSID", candidate);
     if (prefs.getString("deviceName", "") == name && prefs.getString("staPass", "\xff") == secret &&
         prefs.getString("staSSID", "") == candidate) {
-        deviceName = name; staSSID = candidate; staPassword = secret;
-        return true;
+        // Save an owner key only on the first verified join. A change of
+        // network must never replace an existing local or cloud identity.
+        if (localID.isEmpty() || (!prefs.isKey("resetID") &&
+            prefs.putString("resetKey", localKey) == localKey.length() &&
+            prefs.putString("resetID", localID) == localID.length())) {
+            deviceName = name; staSSID = candidate; staPassword = secret;
+            return true;
+        }
     }
     prefs.putString("deviceName", deviceName);
     prefs.putString("staPass", staPassword);
@@ -213,7 +224,7 @@ static void info() {
     cJSON_AddStringToObject(root, "ota", otaEnabled ? "Enabled" : "Disabled");
     cJSON_AddStringToObject(root, "uptime", (String(millis() / 60000) + " min").c_str());
     cJSON_AddStringToObject(root, "version", version.c_str());
-    cJSON_AddNumberToObject(root, "firmwareBuild", 2);
+    cJSON_AddNumberToObject(root, "firmwareBuild", 3);
     cJSON_AddBoolToObject(root, "cloudConnected", station && cloudOnline);
     cJSON_AddBoolToObject(root, "wifiScan", true);
     char* body = cJSON_PrintUnformatted(root);
