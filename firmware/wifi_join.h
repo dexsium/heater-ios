@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include "wifi_recovery.h"
 #include <cJSON.h>
 #include <ESPmDNS.h>
 #include <mbedtls/platform_util.h>
@@ -8,7 +9,7 @@
 // Only the Arduino loop owns the transaction. Wi-Fi events run on another task.
 SET_LOOP_TASK_STACK_SIZE(16384);
 #include <esp_ota_ops.h>
-#define HEATER_BUILD 8
+#define HEATER_BUILD 9
 namespace heater_wifi {
 static bool cloudOnline = false;
 enum class Phase { Idle, Queued, Disconnecting, Joining, Joined, Failed };
@@ -16,7 +17,9 @@ static Phase phase = Phase::Idle;
 static std::atomic<uint8_t> disconnectReason{0};
 static const char* failure = nullptr;
 static uint32_t since = 0;
-static uint32_t lostSince = 0;
+static Recovery recovery;
+static uint32_t retryCount = 0, recoveredCount = 0;
+static uint32_t lastPoll = 0;
 static bool retried = false;
 static String candidate, secret, name, localID, localKey;
 
@@ -79,6 +82,7 @@ static void boot() {
         if (connected()) {
             useAP = false;
             WiFi.setAutoReconnect(true);
+            WiFi.setSleep(false);
             advertise();
             displayLine2 = "IP:";
             displayLine3 = WiFi.localIP().toString();
@@ -105,6 +109,7 @@ static bool enqueue(const char* ssid, const char* password, const char* device,
     if (localID != keyID || localKey != key) { clearCandidate(); return false; }
     candidate = ssid; secret = password; name = device;
     if (candidate != ssid || secret != password || name != device) { clearCandidate(); return false; }
+    recovery.reset();
     phase = Phase::Queued;
     since = millis();
     failure = nullptr;
@@ -150,13 +155,44 @@ static void tick() {
     switch (phase) {
         case Phase::Idle:
         case Phase::Failed:
-            if (useAP || connected()) { lostSince = 0; return; }
-            if (!lostSince) lostSince = now;
-            if (now - lostSince > 45000u) {
-                if (!failure) failure = reason();
-                phase = Phase::Failed;
-                MDNS.end();
-                openSetup();
+            if (uint32_t(now - lastPoll) < 500u) return;
+            lastPoll = now;
+            switch (recovery.poll(now, !staSSID.isEmpty(), connected(), useAP,
+                                  useAP && WiFi.softAPgetStationNum() != 0, otaLocked)) {
+                case Recovery::Action::Wait: break;
+                case Recovery::Action::Retry:
+                    ++retryCount;
+                    Serial.printf("[WiFi] retry=%u ap=%u reason=%u\n", unsigned(retryCount),
+                                  unsigned(useAP), unsigned(disconnectReason.load()));
+                    // Keep the setup AP and NVS intact. Only retry verified credentials.
+                    WiFi.disconnect(false, false);
+                    WiFi.begin(staSSID.c_str(), staPassword.c_str());
+                    break;
+                case Recovery::Action::Setup:
+                    if (!failure) failure = reason();
+                    phase = Phase::Failed;
+                    MDNS.end();
+                    openSetup();
+                    break;
+                case Recovery::Action::Restored:
+                    if (useAP) {
+                        if (WiFi.SSID() != staSSID) { WiFi.disconnect(false, false); return; }
+                        WiFi.softAPdisconnect(true);
+                        useAP = false;
+                        failure = nullptr;
+                        phase = Phase::Idle;
+                    } else {
+                        MDNS.end();
+                    }
+                    WiFi.setAutoReconnect(true);
+                    WiFi.setSleep(false);
+                    advertise();
+                    if (time(nullptr) < 1700000000) configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
+                    displayLine2 = "IP:";
+                    displayLine3 = WiFi.localIP().toString();
+                    ++recoveredCount;
+                    Serial.printf("[WiFi] restored=%u\n", unsigned(recoveredCount));
+                    break;
             }
             return;
         case Phase::Queued:
@@ -202,7 +238,8 @@ static void tick() {
             displayLine2 = "IP:";
             displayLine3 = WiFi.localIP().toString();
             phase = Phase::Idle;
-            lostSince = 0;
+            WiFi.setSleep(false);
+            recovery.reset();
             return;
     }
 }
@@ -230,6 +267,9 @@ static void info() {
     cJSON_AddBoolToObject(root, "cloudOTA", true);
     cJSON_AddStringToObject(root, "otaSlot", esp_ota_get_running_partition()->label);
     cJSON_AddBoolToObject(root, "cloudConnected", station && cloudOnline);
+    cJSON_AddNumberToObject(root, "wifiRetries", retryCount);
+    cJSON_AddNumberToObject(root, "wifiRecoveries", recoveredCount);
+    cJSON_AddNumberToObject(root, "wifiLastDisconnect", disconnectReason.load());
     cJSON_AddBoolToObject(root, "wifiScan", true);
     char* body = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);

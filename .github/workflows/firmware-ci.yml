@@ -16,6 +16,8 @@ jobs:
       - name: Проверка правил удалённой команды
         run: |
           python3 scripts/test-firmware-version.py
+          g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/wifi_recovery_test.cpp -o "$RUNNER_TEMP/wifi-recovery-test"
+          "$RUNNER_TEMP/wifi-recovery-test"
           g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/remote_power_guard_test.cpp -o "$RUNNER_TEMP/remote-power-test"
           "$RUNNER_TEMP/remote-power-test"
           g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/cloud_power_executor_test.cpp -o "$RUNNER_TEMP/cloud-power-test"
@@ -48,7 +50,7 @@ jobs:
       - name: Проверка сборки интеграции с DieselPilot
         run: |
           git -C "$RUNNER_TEMP/DieselPilot" apply "$GITHUB_WORKSPACE/firmware/cloud-runtime.patch"
-          cp firmware/ota_frame.h firmware/ota_update.h firmware/ota_public_key.h firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_runtime.h firmware/reset_guard.h firmware/factory_reset.h firmware/cloud_pairing_v2.h firmware/wifi_join.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/cloud_adjustment_executor.h firmware/remote_power_guard.h firmware/isrg_root.h "$RUNNER_TEMP/DieselPilot/src/"
+          cp firmware/ota_frame.h firmware/ota_update.h firmware/ota_public_key.h firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_runtime.h firmware/reset_guard.h firmware/factory_reset.h firmware/cloud_pairing_v2.h firmware/wifi_join.h firmware/wifi_recovery.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/cloud_adjustment_executor.h firmware/remote_power_guard.h firmware/isrg_root.h "$RUNNER_TEMP/DieselPilot/src/"
           python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev
           python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev -t buildfs
           mkdir -p "$RUNNER_TEMP/Heater-ESP32"
