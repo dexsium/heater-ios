@@ -34,6 +34,50 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         return await response.json()
 
 
+    async def test_controller_without_heater_expires_and_recovers(self):
+        config = await self.register()
+        device = config['device_id']
+        ws = await self.client.ws_connect('/v1/device-channel/' + device,
+            headers={'Authorization': 'Bearer ' + config['device_key']})
+        url = '/v1/devices/' + device + '/status'
+        async def read():
+            return await (await self.client.get(url, headers=self.headers)).json()
+
+        async def report(value):
+            await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': False,
+                'radio_age_ms': 0, 'radio_seq': 0, 'ambient': 99, 'sht31': value,
+                'fw': {'version': '1.6.0', 'build': 13, 'paired': False, 'ready': True,
+                       'confirmed': True, 'status_ack': True}})
+            self.assertEqual((await ws.receive_json(timeout=2))['type'], 'status_ack')
+
+        value = {'temperature': -2.75, 'humidity': 0, 'ageMs': 500}
+        await report(value)
+        status = await read()
+        self.assertEqual(status['sht31'], value)
+        self.assertFalse(status['radioValid'])
+        self.assertNotIn('ambient', status)
+        self.now += 12
+        self.assertEqual((await read())['sht31']['ageMs'], 12500)
+        self.now += 2.5
+        self.assertNotIn('sht31', await read())
+        await report(value)
+        self.assertEqual((await read())['sht31'], value)
+        await report(None)
+        self.assertNotIn('sht31', await read())
+        await report(value)
+        await ws.close()
+        self.assertNotIn('sht31', await read())
+
+    def test_invalid_sensor_is_ignored_without_rejecting_heater_status(self):
+        valid = {'temperature': 0, 'humidity': 100, 'ageMs': 0}
+        self.assertEqual(CloudService.climate(valid), valid)
+        for change in [{'temperature': None}, {'temperature': -41}, {'temperature': True},
+                       {'humidity': float('nan')}, {'humidity': 101}, {'humidity': '50'},
+                       {'ageMs': 15000}, {'ageMs': False}, {'ageMs': -1}]:
+            self.assertIsNone(CloudService.climate({**valid, **change}))
+        self.assertIsNone(CloudService.climate(valid, -0.1))
+        self.assertIsNone(CloudService.climate({}))
+
     async def test_reset_requires_exact_owner_module_and_distinct_receipt(self):
         import hmac
         import hashlib

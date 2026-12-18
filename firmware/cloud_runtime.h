@@ -12,6 +12,34 @@
 #include "isrg_root.h"
 #include "cloud_pairing_v2.h"
 
+// Short boot diagnostic for a connected station. An unanswered ICMP
+// probe alone never changes device availability or triggers a reset.
+#include <ping/ping_sock.h>
+namespace heater_link {
+static std::atomic<uint32_t> replies{0}, missed{0}, rtt{0};
+static void probeGateway() {
+    if (!heater_wifi::connected() || useAP || WiFi.gatewayIP() == IPAddress(0, 0, 0, 0)) return;
+    esp_ping_config_t options = ESP_PING_DEFAULT_CONFIG();
+    options.count = 180;
+    options.interval_ms = 5000;
+    options.timeout_ms = 1200;
+    options.data_size = 16;
+    if (!ipaddr_aton(WiFi.gatewayIP().toString().c_str(), &options.target_addr)) return;
+    esp_ping_callbacks_t cb = {};
+    cb.on_ping_success = [](esp_ping_handle_t h, void*) {
+        uint32_t ms = 0;
+        esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &ms, sizeof(ms));
+        rtt.store(ms);
+        ++replies;
+    };
+    cb.on_ping_timeout = [](esp_ping_handle_t, void*) { ++missed; };
+    cb.on_ping_end = [](esp_ping_handle_t h, void*) { esp_ping_delete_session(h); };
+    esp_ping_handle_t h = nullptr;
+    if (esp_ping_new_session(&options, &cb, &h) == ESP_OK && esp_ping_start(h) != ESP_OK)
+        esp_ping_delete_session(h);
+}
+}
+
 static CloudChannel cloudChannel;
 static NvsRemoteCommandStore cloudStore;
 static RemotePowerExecutor cloudExecutor(cloudStore);
@@ -79,6 +107,7 @@ static void cloudSetup() {
     cJSON_Delete(root);
     if (cloudHost.isEmpty() || cloudID.isEmpty() || cloudKey.isEmpty() || !cloudStore.begin()) return;
     cloudConfigured = true;
+    heater_link::probeGateway();
     configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
 }
 
@@ -97,6 +126,8 @@ static void linkHealth() {
     wifi = online;
     cloud = peer;
     last = now;
+    Serial.printf("[Link] gateway_ok=%u gateway_missed=%u last_ms=%u\n",
+        unsigned(heater_link::replies.load()), unsigned(heater_link::missed.load()), unsigned(heater_link::rtt.load()));
     Serial.printf("[Link] t=%u sta=%u ap=%u rssi=%d drops=%u why=%u cloud=%u quiet=%u heap=%u\n",
         unsigned(now/1000), unsigned(online), unsigned(useAP), online ? int(WiFi.RSSI()) : 0,
         unsigned(drops), unsigned(heater_wifi::disconnectReason.load()), unsigned(peer),
@@ -133,7 +164,8 @@ static void cloudTick() {
             static_cast<float>(heaterStatus.caseTemp), static_cast<float>(heaterStatus.setpoint),
             heaterStatus.pumpFreq / 10.0f, heaterStatus.autoMode ? "AUTO" : "MANUAL",
             heaterVersion.c_str(), getErrorName(heaterStatus.errorCode),
-            HEATER_VERSION, HEATER_BUILD, heaterPaired, !heater_ota::active() && heater_ota::safe(), !heater_ota::trial};
+            HEATER_VERSION, HEATER_BUILD, heaterPaired, !heater_ota::active() && heater_ota::safe(), !heater_ota::trial,
+            controllerSensor.current(now)};
         if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), fresh, age, radioStateSequence, telemetry)) {
             cloudExecutor.observed(fresh, age, cloudHeaterState(), radioStateSequence);
             cloudAdjustment.observed(fresh, age, radioStateSequence, heaterStatus.autoMode,

@@ -1,4 +1,5 @@
 #include "cloud_channel.h"
+#include <esp_transport_ssl.h>
 #include <cJSON.h>
 #include <cstring>
 #include <ctime>
@@ -15,7 +16,7 @@ bool CloudChannel::safeToken(const String& value, size_t minimum, size_t maximum
 }
 
 bool CloudChannel::begin(const String& host, uint16_t port, const String& deviceID, const String& deviceKey, const char* trustedRoot) {
-    if (client_ || !trustedRoot || !*trustedRoot || time(nullptr) < 1700000000 ||
+    if (running_.load() || !trustedRoot || !*trustedRoot || time(nullptr) < 1700000000 ||
         !safeToken(deviceID, 16, 128) || !safeToken(deviceKey, 43, 128) || !port || host.length() == 0 || host.length() > 253)
         return false;
     for (size_t i = 0; i < host.length(); ++i) {
@@ -23,80 +24,140 @@ bool CloudChannel::begin(const String& host, uint16_t port, const String& device
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
               (c >= '0' && c <= '9') || c == '-' || c == '.')) return false;
     }
-    uri_ = "wss://" + host + ":" + String(port) + "/v1/device-channel/" + deviceID;
+    host_ = host;
+    port_ = port;
+    trust_ = trustedRoot;
+    path_ = "/v1/device-channel/" + deviceID;
     headers_ = "Authorization: Bearer " + deviceKey + "\r\n";
-    queue_ = xQueueCreate(4, sizeof(CloudPowerCommand));
-    if (!queue_) return false;
-    esp_websocket_client_config_t config = {};
-    config.uri = uri_.c_str();
-    config.headers = headers_.c_str();
-    config.cert_pem = trustedRoot;
-    config.skip_cert_common_name_check = false;
-    // The default WebSocket stack overflowed during the TLS handshake on ESP32.
-    config.task_stack = 16 * 1024;
-    config.buffer_size = 512;
-    config.keep_alive_enable = true;
-    config.keep_alive_idle = 10;
-    config.keep_alive_interval = 5;
-    config.keep_alive_count = 3;
-    config.ping_interval_sec = 8;
-    config.pingpong_timeout_sec = 25;
+    if (!queue_) queue_ = xQueueCreate(4, sizeof(CloudPowerCommand));
+    if (!outbox_) outbox_ = xQueueCreate(1, sizeof(Outbound));
+    if (!receipts_) receipts_ = xQueueCreate(1, sizeof(Receipt));
+    if (!queue_ || !outbox_ || !receipts_) return false;
+    xQueueReset(queue_);
+    xQueueReset(outbox_);
+    xQueueReset(receipts_);
     lastInbound_.store(millis());
-    client_ = esp_websocket_client_init(&config);
-    if (!client_) { vQueueDelete(queue_); queue_ = nullptr; return false; }
-    if (esp_websocket_register_events(client_, WEBSOCKET_EVENT_ANY, &CloudChannel::event, this) != ESP_OK ||
-        esp_websocket_client_start(client_) != ESP_OK) {
-        esp_websocket_client_destroy(client_); client_ = nullptr;
-        vQueueDelete(queue_); queue_ = nullptr;
+    stopping_.store(false);
+    running_.store(true);
+    if (xTaskCreate(worker, "heater-wss", 16384, this, 4, nullptr) != pdPASS) {
+        running_.store(false);
         return false;
     }
     return true;
 }
 
-// Only the loop task calls end(). Join the transport before releasing its
-// queue. No command or partial packet may cross the session boundary.
+// The network task alone owns TLS. A failed write cannot close a socket
+// that another task is polling. Wait for disposal before reusing state.
 void CloudChannel::end() {
-    if (!client_) return;
-    esp_websocket_client_destroy(client_);
-    client_ = nullptr;
-    connected_.store(false);
-    generation_.fetch_add(1);
+    stopping_.store(true);
+    while (running_.load()) delay(10);
     offered_.store(false);
-    frames_.reset();
     if (block.available()) block.release();
-    if (queue_) { vQueueDelete(queue_); queue_ = nullptr; }
 }
 
-void CloudChannel::event(void* arg, esp_event_base_t, int32_t eventID, void* eventData) {
-    auto* self = static_cast<CloudChannel*>(arg);
-    if (eventID == WEBSOCKET_EVENT_CONNECTED) {
-        self->frames_.reset();
-        self->generation_.fetch_add(1);
-        self->lastInbound_.store(millis());
-        self->connected_.store(true);
+void CloudChannel::worker(void* context) {
+    auto& channel = *static_cast<CloudChannel*>(context);
+    uint32_t backoff = 1000;
+    while (!channel.stopping_.load()) {
+        const uint32_t before = channel.generation();
+        esp_transport_handle_t tls = esp_transport_ssl_init();
+        esp_transport_handle_t ws = tls ? esp_transport_ws_init(tls) : nullptr;
+        if (ws) {
+            // IDF 4.4 adds the terminating NUL when installing the PEM.
+            esp_transport_ssl_set_cert_data(tls, channel.trust_, strlen(channel.trust_));
+            esp_transport_ws_config_t cfg = {};
+            cfg.ws_path = channel.path_.c_str();
+            cfg.headers = channel.headers_.c_str();
+            cfg.propagate_control_frames = true;
+            if (esp_transport_ws_set_config(ws, &cfg) == ESP_OK) channel.communicate(ws);
+            channel.connected_.store(false);
+            channel.generation_.fetch_add(1);
+            channel.frames_.reset();
+            esp_transport_close(ws);
+            esp_transport_destroy(ws);
+        }
+        if (tls) esp_transport_destroy(tls);
+        const bool handshake = channel.generation() - before == 2;
+        backoff = handshake ? 1000 : (backoff < 4000 ? backoff * 2 : 8000);
+        for (uint32_t i = 0; i < backoff && !channel.stopping_.load(); i += 50) delay(50);
+    }
+    channel.running_.store(false);
+    vTaskDelete(nullptr);
+}
+
+void CloudChannel::communicate(esp_transport_handle_t ws) {
+    const uint32_t dial = millis();
+    if (esp_transport_connect(ws, host_.c_str(), port_, 9000) < 0) {
+        Serial.printf("[Link] dial_failed_ms=%u errno=%d\n", unsigned(millis()-dial), errno);
         return;
     }
-    if (eventID == WEBSOCKET_EVENT_DISCONNECTED || eventID == WEBSOCKET_EVENT_CLOSED || eventID == WEBSOCKET_EVENT_ERROR) {
-        self->frames_.reset();
-        self->connected_.store(false);
-        self->generation_.fetch_add(1);
-        return;
+    Serial.printf("[Link] dial_ms=%u\n", unsigned(millis()-dial));
+    const uint32_t session = generation_.fetch_add(1) + 1;
+    lastInbound_.store(millis());
+    connected_.store(true);
+    while (!stopping_.load()) {
+        if (silenceMs() >= 15000u) {
+            Serial.println("[Link] server_silent");
+            return;
+        }
+        Outbound msg;
+        if (xQueueReceive(outbox_, &msg, 0) == pdTRUE) {
+            if (msg.session != session || uint32_t(millis()-msg.created) >= 2500u) {
+                const Receipt expired = {msg.ticket, false};
+                xQueueOverwrite(receipts_, &expired);
+                continue;
+            }
+            const auto opcode = ws_transport_opcodes_t(WS_TRANSPORT_OPCODES_TEXT | WS_TRANSPORT_OPCODES_FIN);
+            const int written = esp_transport_ws_send_raw(ws, opcode, msg.data, msg.length, 2200);
+            const Receipt receipt = {msg.ticket, written == msg.length};
+            xQueueOverwrite(receipts_, &receipt);
+            if (!receipt.ok) {
+                Serial.printf("[Link] write_failure=%d errno=%d\n", written, errno);
+                return;
+            }
+        }
+        const int ready = esp_transport_poll_read(ws, 20);
+        if (ready < 0 || (ready > 0 && !receive(ws, session))) {
+            Serial.printf("[Link] read_failure=%d errno=%d\n", ready, errno);
+            return;
+        }
     }
-    if (eventID != WEBSOCKET_EVENT_DATA || !self->connected_.load()) return;
-    auto* data = static_cast<esp_websocket_event_data_t*>(eventData);
-    // Incoming data, including an empty PONG, proves the peer can reply.
-    // Outgoing telemetry alone must never reset the receive deadline.
-    self->lastInbound_.store(millis());
-    if (data->op_code == 9 || data->op_code == 10) return;
-    if (data->op_code == 2 || (data->op_code == 0 && data->payload_len > 511)) {
-        self->block.feed(self->generation(), data->payload_offset, data->payload_len,
-                         data->data_ptr, data->data_len);
-        return;
-    }
-    if (data->payload_offset < 0 || data->payload_len < 0 || data->data_len < 0 ||
-        !self->frames_.feed(data->op_code, static_cast<size_t>(data->payload_offset),
-                            static_cast<size_t>(data->payload_len), data->data_ptr,
-                            static_cast<size_t>(data->data_len))) return;
+}
+
+bool CloudChannel::receive(esp_transport_handle_t ws, uint32_t session) {
+    char buffer[1024];
+    uint32_t received = 0;
+    int total = 0;
+    const uint32_t start = millis();
+    do {
+        if (stopping_.load() || uint32_t(millis()-start) >= 6000u) return false;
+        const int n = esp_transport_read(ws, buffer, sizeof(buffer), 3000);
+        const auto opcode = esp_transport_ws_get_read_opcode(ws);
+        const int length = esp_transport_ws_get_read_payload_len(ws);
+        if (n < 0 || length < 0 || length > 4104 || (received && length != total)) return false;
+        total = length;
+        if (opcode == WS_TRANSPORT_OPCODES_PING || opcode == WS_TRANSPORT_OPCODES_PONG) {
+            if (n != total || n > 125 || received) return false;
+            if (opcode == WS_TRANSPORT_OPCODES_PING) {
+                const auto pong = ws_transport_opcodes_t(WS_TRANSPORT_OPCODES_PONG | WS_TRANSPORT_OPCODES_FIN);
+                if (esp_transport_ws_send_raw(ws, pong, buffer, n, 2000) != n) return false;
+            }
+            return true;
+        }
+        if (n == 0 || received + n > uint32_t(total)) return false;
+        if (opcode == WS_TRANSPORT_OPCODES_BINARY) {
+            block.feed(session, received, total, buffer, n);
+        } else if (opcode == WS_TRANSPORT_OPCODES_TEXT && total < 512) {
+            if (frames_.feed(1, received, total, buffer, n)) parse();
+        } else return false;
+        received += n;
+    } while (received < uint32_t(total));
+    lastInbound_.store(millis());
+    return true;
+}
+
+void CloudChannel::parse() {
+    auto* self = this;
     cJSON* root = cJSON_ParseWithLength(self->frames_.data(), self->frames_.size());
     if (!root || !cJSON_IsObject(root)) { cJSON_Delete(root); return; }
     cJSON* type = cJSON_GetObjectItemCaseSensitive(root, "type");
@@ -162,9 +223,21 @@ bool CloudChannel::isCurrent(const CloudPowerCommand& command) const {
 }
 
 bool CloudChannel::send(const char* data) {
-    if (!connected_.load() || !client_) return false;
-    const size_t length = strlen(data);
-    return esp_websocket_client_send_text(client_, data, length, pdMS_TO_TICKS(100)) == static_cast<int>(length);
+    if (!connected() || !outbox_ || !receipts_) return false;
+    Outbound msg = {};
+    msg.session = generation();
+    msg.created = millis();
+    msg.ticket = ++ticket_;
+    msg.length = strlen(data);
+    if (!msg.length || size_t(msg.length) >= sizeof(msg.data)) return false;
+    memcpy(msg.data, data, msg.length);
+    if (xQueueSend(outbox_, &msg, 0) != pdTRUE) return false;
+    Receipt receipt;
+    while (connected() && generation() == msg.session && uint32_t(millis()-msg.created) < 2800u) {
+        if (xQueueReceive(receipts_, &receipt, pdMS_TO_TICKS(50)) == pdTRUE &&
+            receipt.ticket == msg.ticket) return receipt.ok && generation() == msg.session;
+    }
+    return false;
 }
 
 bool CloudChannel::report(const char* state, bool valid, uint32_t ageMs, uint64_t sequence) {
@@ -209,8 +282,7 @@ bool CloudChannel::otaMessage(const char* type, uint32_t build, uint32_t offset,
         "{\"type\":\"%s\",\"build\":%u,\"offset\":%u,\"failure\":\"%s\"%s%s%s}",
         type, unsigned(build), unsigned(offset), failure, *transfer ? ",\"transfer\":\"" : "",
         transfer, *transfer ? "\"" : "");
-    return connected() && client_ && n > 0 && n < int(sizeof(message)) &&
-           esp_websocket_client_send_text(client_, message, n, pdMS_TO_TICKS(2500)) == n;
+    return n > 0 && n < int(sizeof(message)) && send(message);
 }
 
 bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs, uint64_t sequence,
@@ -230,16 +302,17 @@ bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs,
         char c = telemetry.errorName[i];
         if (!((c >= 'A' && c <= 'Z') || c == ' ' || c == '_')) return false;
     }
-    char buffer[500];
+    char climate[96], buffer[640];
+    telemetry.climate.json(climate);
     const int count = snprintf(buffer, sizeof(buffer),
         "{\"type\":\"status\",\"state\":\"%s\",\"radio_valid\":%s,\"radio_age_ms\":%lu,\"radio_seq\":%llu,"
         "\"voltage\":%.1f,\"ambient\":%.1f,\"case\":%.1f,\"setpoint\":%.1f,\"pump\":%.1f,"
         "\"mode\":\"%s\",\"version\":\"%s\",\"errorName\":\"%s\","
-        "\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true,\"status_ack\":true}}",
+        "%s\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true,\"status_ack\":true}}",
         state, valid ? "true" : "false", static_cast<unsigned long>(ageMs), static_cast<unsigned long long>(sequence),
         telemetry.voltage, telemetry.ambient, telemetry.caseTemperature, telemetry.setpoint, telemetry.pump,
         telemetry.mode, telemetry.version, telemetry.errorName,
-        telemetry.firmware ? telemetry.firmware : "0.0.0", unsigned(telemetry.build),
+        climate, telemetry.firmware ? telemetry.firmware : "0.0.0", unsigned(telemetry.build),
         telemetry.paired ? "true" : "false", telemetry.ready ? "true" : "false",
         telemetry.confirmed ? "true" : "false");
     return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);

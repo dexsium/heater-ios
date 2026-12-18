@@ -4,7 +4,8 @@
 // provisioning, persistent command deduplication and RF confirmation exist.
 #include <Arduino.h>
 #include <atomic>
-#include <esp_websocket_client.h>
+#include <esp_transport_ws.h>
+#include "sht31.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "cloud_frame_assembler.h"
@@ -34,6 +35,7 @@ struct CloudTelemetry {
     bool paired;
     bool ready;
     bool confirmed;
+    heater_climate::Sample climate;
 };
 
 struct OtaStart {
@@ -73,13 +75,26 @@ public:
     bool reconciled(const CloudPowerCommand& command);
 
 private:
-    static void event(void* arg, esp_event_base_t base, int32_t eventID, void* eventData);
+    static void worker(void* context);
+    void communicate(esp_transport_handle_t ws);
+    bool receive(esp_transport_handle_t ws, uint32_t session);
+    void parse();
     static bool safeToken(const String& value, size_t minimum, size_t maximum);
     bool send(const char* data);
-    String uri_;
+    struct Outbound {
+        uint32_t session, ticket, created;
+        int length;
+        char data[640];
+    };
+    struct Receipt { uint32_t ticket; bool ok; };
+    QueueHandle_t outbox_ = nullptr, receipts_ = nullptr;
+    std::atomic<bool> running_{false}, stopping_{false};
+    uint32_t ticket_ = 0;
+    String host_, path_;
+    uint16_t port_ = 0;
+    const char* trust_ = nullptr;
     String headers_;
     QueueHandle_t queue_ = nullptr;
-    esp_websocket_client_handle_t client_ = nullptr;
     std::atomic<uint32_t> generation_{0};
     std::atomic<bool> connected_{false};
     std::atomic<uint32_t> lastInbound_{0};

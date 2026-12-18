@@ -150,13 +150,34 @@ class CloudService:
         async with self.lock:
             if not self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPNotFound()
-            online, sample, age = self.bridge.coordinator.telemetry(device_id, self.bridge.clock())
+            now = self.bridge.clock()
+            online, sample, age = self.bridge.coordinator.telemetry(device_id, now)
             result = {'online': online, 'state': sample.state if sample else None,
                       'radioValid': sample is not None, 'radioAgeMs': age,
                       'commandPending': self.bridge.coordinator.ledger.unresolved(device_id)}
             if sample:
                 result.update(self.telemetry_fields.get(device_id, {}))
+            report = self.radio_samples.get(device_id)
+            if online and report:
+                sensor = self.climate(report.get('sht31'), now - report['time'])
+                if sensor is not None:
+                    result['sht31'] = sensor
             return web.json_response(result, headers={'Cache-Control': 'no-store'})
+
+    @staticmethod
+    def climate(value, elapsed=0):
+        """Only forward complete controller readings, independent of RF status."""
+        if not isinstance(value, dict) or not math.isfinite(elapsed) or not 0 <= elapsed < 15:
+            return None
+        t, rh, age = (value.get(k) for k in ('temperature', 'humidity', 'ageMs'))
+        if (type(t) not in (int, float) or not -40 <= t <= 125 or
+                type(rh) not in (int, float) or not 0 <= rh <= 100 or
+                type(age) is not int or not 0 <= age < 15_000):
+            return None
+        age += int(elapsed * 1000)
+        if age >= 15_000:
+            return None
+        return {'temperature': t, 'humidity': rh, 'ageMs': age}
 
     @staticmethod
     def fields(data):
@@ -416,7 +437,8 @@ class CloudService:
                                 break
                             self.radio_sequences[device_id] = (session, sequence)
                             self.radio_samples[device_id] = {'sequence': sequence, 'state': data['state'],
-                                                              'age': age, 'time': now}
+                                                              'age': age, 'time': now,
+                                                              'sht31': self.climate(data.get('sht31'))}
                             self.ota.report(device_id, session, data, age)
                             self.telemetry_fields[device_id] = fields
                             pending = self.pending.get(device_id)
