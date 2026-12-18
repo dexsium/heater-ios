@@ -112,16 +112,16 @@ struct FirmwareUpdateView: View {
         do {
             info = try await request(build)
             checkingAfterTimeout = false
-            error = nil
+            self.error = nil
         } catch is CancellationError {
             return
         } catch CloudClient.Failure.notFound {
-            error = "Сервер не нашёл пульт или пока не поддерживает обновления."
+            self.error = "Сервер не нашёл пульт или пока не поддерживает обновления."
         } catch let failure as URLError where failure.code == .userAuthenticationRequired {
-            error = "Для обновления подключите пульт к удалённому управлению."
+            self.error = "Для обновления подключите пульт к удалённому управлению."
         } catch {
             if build != nil { checkingAfterTimeout = true }
-            error = info?.installing == true || checkingAfterTimeout
+            self.error = info?.installing == true || checkingAfterTimeout
                 ? "Ждём ответ сервера. Повторно отправлять команду не нужно."
                 : "Нет ответа от сервера. Проверьте интернет и повторите проверку."
         }
