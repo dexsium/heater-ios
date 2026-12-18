@@ -38,6 +38,13 @@ jobs:
       - name: Приложение с тестовым ответом сервера
         if: inputs.ota
         run: xcodebuild build -configuration Debug -jobs 2 -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Сборка приложения и тестов до запуска симулятора
+        if: ${{ !inputs.ota }}
+        timeout-minutes: 15
+        run: |
+          xcodebuild build-for-testing -jobs 2 -scheme Heater \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO
       - name: Запуск симулятора
         timeout-minutes: 15
         run: |
@@ -49,7 +56,7 @@ jobs:
         if: ${{ !inputs.ota }}
         timeout-minutes: 20
         run: |
-          xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+          xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath build -resultBundlePath Preview.xcresult -parallel-testing-enabled NO \
             -only-testing:HeaterUITests/DemoTests/testDemoWithSavedDevice \
             -only-testing:HeaterUITests/DemoTests/testDemoOpensWhenTappingEitherSideOfButton \
