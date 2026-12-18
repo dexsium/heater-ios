@@ -19,6 +19,28 @@ int main() {
     cloud.observeSession(2, 5);
     assert(!cloud.fresh(2, 5));
     assert(cloud.fresh(2, 6));
+    heater_wifi::GatewayRecovery gateway;
+    // A router that always filters ICMP, a healthy cloud, a responding router,
+    // or a blocked interval (OTA, provisioning) must not trigger Wi-Fi reset.
+    assert(!gateway.poll(0, true, false, 0, 0));
+    assert(!gateway.poll(25000, true, false, 0, 5));
+    assert(!gateway.poll(26000, true, false, 1, 5));
+    assert(!gateway.poll(51000, true, false, 2, 9));
+    assert(!gateway.poll(76000, true, true, 2, 14));
+    assert(!gateway.poll(77000, true, false, 2, 14));
+    assert(!gateway.poll(99000, false, false, 2, 18));
+    assert(!gateway.poll(100000, true, false, 2, 18));
+    assert(!gateway.poll(119999, true, false, 2, 22));
+    assert(gateway.poll(120000, true, false, 2, 22));
+    assert(!gateway.poll(160000, true, false, 2, 30));
+    assert(!gateway.poll(299999, true, false, 2, 58));
+    assert(!gateway.poll(300000, true, false, 3, 60));
+    assert(!gateway.poll(321000, true, false, 3, 63));
+    assert(gateway.poll(325000, true, false, 3, 64));
+    heater_wifi::GatewayRecovery wrap;
+    assert(!wrap.poll(UINT32_MAX-9999u, true, false, 1, 0));
+    assert(wrap.poll(10000, true, false, 1, 4));
+
     Recovery r;
     assert(r.poll(0, true, true, false, false, false) == Action::Wait);
     assert(r.poll(1, true, false, false, false, false) == Action::Wait);

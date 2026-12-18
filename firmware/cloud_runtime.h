@@ -12,19 +12,34 @@
 #include "isrg_root.h"
 #include "cloud_pairing_v2.h"
 
-// Short boot diagnostic for a connected station. An unanswered ICMP
-// probe alone never changes device availability or triggers a reset.
+// Probe only the controller's own gateway in bounded batches. Resume
+// after the boot diagnostic only if cloud replies go missing again.
 #include <ping/ping_sock.h>
 namespace heater_link {
 static std::atomic<uint32_t> replies{0}, missed{0}, rtt{0};
-static void probeGateway() {
-    if (!heater_wifi::connected() || useAP || WiFi.gatewayIP() == IPAddress(0, 0, 0, 0)) return;
+static std::atomic<bool> probing{false};
+static uint32_t previousGateway = 0;
+static void probeGateway(uint32_t now, bool peer) {
+    static uint32_t last = 0;
+    static bool started = false, bootTest = true;
+    if (now >= 900000u) bootTest = false;
+    if (probing.load() || (started && uint32_t(now-last) < 5000u) ||
+        (!bootTest && peer) || !heater_wifi::connected() || useAP || heater_wifi::busy()) return;
+    const IPAddress gateway = WiFi.gatewayIP();
+    if (!uint32_t(gateway)) return;
+    last = now;
+    started = true;
+    if (previousGateway != uint32_t(gateway)) {
+        previousGateway = uint32_t(gateway);
+        replies.store(0);
+        missed.store(0);
+    }
     esp_ping_config_t options = ESP_PING_DEFAULT_CONFIG();
-    options.count = 180;
+    options.count = 8;
     options.interval_ms = 5000;
     options.timeout_ms = 1200;
     options.data_size = 16;
-    if (!ipaddr_aton(WiFi.gatewayIP().toString().c_str(), &options.target_addr)) return;
+    if (!ipaddr_aton(gateway.toString().c_str(), &options.target_addr)) return;
     esp_ping_callbacks_t cb = {};
     cb.on_ping_success = [](esp_ping_handle_t h, void*) {
         uint32_t ms = 0;
@@ -33,10 +48,18 @@ static void probeGateway() {
         ++replies;
     };
     cb.on_ping_timeout = [](esp_ping_handle_t, void*) { ++missed; };
-    cb.on_ping_end = [](esp_ping_handle_t h, void*) { esp_ping_delete_session(h); };
-    esp_ping_handle_t h = nullptr;
-    if (esp_ping_new_session(&options, &cb, &h) == ESP_OK && esp_ping_start(h) != ESP_OK)
+    cb.on_ping_end = [](esp_ping_handle_t h, void*) {
         esp_ping_delete_session(h);
+        probing.store(false);
+    };
+    esp_ping_handle_t h = nullptr;
+    if (esp_ping_new_session(&options, &cb, &h) == ESP_OK) {
+        probing.store(true);
+        if (esp_ping_start(h) != ESP_OK) {
+            esp_ping_delete_session(h);
+            probing.store(false);
+        }
+    }
 }
 }
 
@@ -107,7 +130,6 @@ static void cloudSetup() {
     cJSON_Delete(root);
     if (cloudHost.isEmpty() || cloudID.isEmpty() || cloudKey.isEmpty() || !cloudStore.begin()) return;
     cloudConfigured = true;
-    heater_link::probeGateway();
     configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
 }
 
@@ -120,12 +142,20 @@ static void linkHealth() {
     bool online = heater_wifi::connected();
     bool peer = online && !useAP && cloudChannel.acknowledged();
     heater_wifi::cloudOnline = peer;
+    if (cloudConfigured) heater_link::probeGateway(now, peer);
     heater_wifi::silenceMs = cloudStarted ? cloudChannel.silenceMs() : 0;
     if (now - last < 15000u && drops == previousDrops && wifi == online && cloud == peer) return;
     previousDrops = drops;
     wifi = online;
     cloud = peer;
     last = now;
+    if (online) {
+        wifi_ps_type_t power = WIFI_PS_NONE;
+        wifi_bandwidth_t width = WIFI_BW_HT20;
+        if (esp_wifi_get_ps(&power) == ESP_OK && esp_wifi_get_bandwidth(WIFI_IF_STA, &width) == ESP_OK)
+            Serial.printf("[Link] channel=%d ht20=%d power_save=%d repairs=%u\n",
+                WiFi.channel(), int(width == WIFI_BW_HT20), int(power), unsigned(heater_wifi::linkRepairs));
+    }
     Serial.printf("[Link] gateway_ok=%u gateway_missed=%u last_ms=%u\n",
         unsigned(heater_link::replies.load()), unsigned(heater_link::missed.load()), unsigned(heater_link::rtt.load()));
     Serial.printf("[Link] t=%u sta=%u ap=%u rssi=%d drops=%u why=%u cloud=%u quiet=%u heap=%u\n",
@@ -137,13 +167,30 @@ static void linkHealth() {
 static void cloudTick() {
     heater_reset::expire();
     cloudPairingActive(); // Discard any expired ephemeral setup key, even before configuration.
-    if (!cloudConfigured || useAP || WiFi.status() != WL_CONNECTED) return;
-    if (cloudStarted && cloudRecovery.shouldRestart(cloudChannel.silenceMs(), heater_ota::active())) {
-        Serial.println("[Link] restarting transport");
-        cloudChannel.end();
+    static heater_wifi::GatewayRecovery gateway;
+    static bool stopping = false;
+    const bool station = cloudConfigured && !useAP && heater_wifi::connected();
+    const bool canRepair = station && !heater_wifi::busy() && !heater_ota::active() &&
+        heater_reset::challenge.isEmpty() && heater_link::previousGateway == uint32_t(WiFi.gatewayIP());
+    if (gateway.poll(millis(), canRepair, cloudChannel.acknowledged(),
+                     heater_link::replies.load(), heater_link::missed.load())) {
+        ++heater_wifi::linkRepairs;
+        stopping = cloudStarted;
+        const bool accepted = WiFi.reconnect();
+        Serial.printf("[WiFi] link_repair=%u accepted=%d\n", unsigned(heater_wifi::linkRepairs), int(accepted));
+        if (stopping) cloudChannel.end();
+        return;
+    }
+    if (cloudStarted && (stopping || !station ||
+        cloudRecovery.shouldRestart(cloudChannel.silenceMs(), heater_ota::active()))) {
+        if (!stopping) Serial.println("[Link] restarting transport");
+        stopping = true;
+        if (!cloudChannel.end()) return;
+        stopping = false;
         cloudStarted = false;
         ++heater_wifi::cloudRestarts;
     }
+    if (!station) return;
     if (!cloudStarted) {
         static uint32_t lastAttempt = 0;
         if (lastAttempt && millis() - lastAttempt < 5000u) return;

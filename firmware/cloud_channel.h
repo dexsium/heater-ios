@@ -54,7 +54,7 @@ public:
         return connected() && result.generation == generation();
     }
     bool otaMessage(const char* type, uint32_t build, uint32_t offset, const char* transfer, const char* failure = "");
-    bool connected() const { return connected_.load() && silenceMs() < 30000u; }
+    bool connected() const { return !stopping_.load() && connected_.load() && silenceMs() < 30000u; }
     uint32_t silenceMs() const {
         const uint32_t last = lastInbound_.load();
         return uint32_t(millis() - last);
@@ -63,7 +63,7 @@ public:
         const uint32_t received = lastAck_.load();
         return connected() && ackGeneration_.load() == generation() && uint32_t(millis() - received) < 20000u;
     }
-    void end();
+    bool end();
     bool begin(const String& host, uint16_t port, const String& deviceID, const String& deviceKey, const char* trustedRoot);
     bool take(CloudPowerCommand& command);
     bool isCurrent(const CloudPowerCommand& command) const;

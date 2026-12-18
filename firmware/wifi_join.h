@@ -4,12 +4,13 @@
 #include "wifi_recovery.h"
 #include <cJSON.h>
 #include <ESPmDNS.h>
+#include <esp_wifi.h>
 #include <mbedtls/platform_util.h>
 
 // Only the Arduino loop owns the transaction. Wi-Fi events run on another task.
 SET_LOOP_TASK_STACK_SIZE(16384);
 #include <esp_ota_ops.h>
-#define HEATER_BUILD 14
+#define HEATER_BUILD 15
 namespace heater_wifi {
 static bool cloudOnline = false;
 static bool watchdog = false;
@@ -21,7 +22,7 @@ static std::atomic<uint8_t> disconnectReason{0};
 static const char* failure = nullptr;
 static uint32_t since = 0;
 static Recovery recovery;
-static uint32_t retryCount = 0, recoveredCount = 0;
+static uint32_t retryCount = 0, recoveredCount = 0, linkRepairs = 0;
 static uint32_t lastPoll = 0;
 static bool retried = false;
 static String candidate, secret, name, localID, localKey;
@@ -55,10 +56,17 @@ static void advertise() {
     }
 }
 
+static void narrowChannel() {
+    // Less overlap in crowded 2.4 GHz networks. Only change this station.
+    const auto result = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    Serial.printf("[WiFi] ht20=%u\n", unsigned(result == ESP_OK));
+}
+
 static void openSetup() {
     WiFi.setAutoReconnect(false);
     WiFi.disconnect();
     WiFi.mode(WIFI_AP_STA);
+    narrowChannel();
     useAP = true;
     if (!WiFi.softAP(apSSID.c_str(), apPassword.c_str())) Serial.println("WiFi: AP start failed");
     Serial.printf("WiFi: AP, result=%s, reason=%u\n", failure ? failure : "setup", unsigned(disconnectReason.load()));
@@ -79,6 +87,7 @@ static void boot() {
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     if (!staSSID.isEmpty()) {
         WiFi.mode(WIFI_STA);
+        narrowChannel();
         WiFi.setAutoReconnect(false);
         for (int attempt = 0; attempt < 2 && !connected(); ++attempt) {
             WiFi.begin(staSSID.c_str(), staPassword.c_str());
@@ -281,6 +290,7 @@ static void info() {
     if (station) cJSON_AddNumberToObject(root, "wifiRssi", WiFi.RSSI());
     cJSON_AddNumberToObject(root, "wifiRetries", retryCount);
     cJSON_AddNumberToObject(root, "wifiRecoveries", recoveredCount);
+    cJSON_AddNumberToObject(root, "wifiLinkRepairs", linkRepairs);
     cJSON_AddNumberToObject(root, "wifiLastDisconnect", disconnectReason.load());
     cJSON_AddBoolToObject(root, "wifiScan", true);
     char* body = cJSON_PrintUnformatted(root);

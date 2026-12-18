@@ -48,11 +48,13 @@ bool CloudChannel::begin(const String& host, uint16_t port, const String& device
 
 // The network task alone owns TLS. A failed write cannot close a socket
 // that another task is polling. Wait for disposal before reusing state.
-void CloudChannel::end() {
+bool CloudChannel::end() {
     stopping_.store(true);
-    while (running_.load()) delay(10);
+    // Never stall radio processing or the loop watchdog on a TLS timeout.
+    if (running_.load()) return false;
     offered_.store(false);
     if (block.available()) block.release();
+    return true;
 }
 
 void CloudChannel::worker(void* context) {

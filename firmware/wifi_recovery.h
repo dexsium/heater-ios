@@ -26,6 +26,34 @@ private:
     uint64_t baseline = 0;
 };
 
+// A Wi-Fi association can survive a broken data path. Never act on ICMP
+// silence alone, or on cloud loss while the router is still responding.
+class GatewayRecovery {
+    uint32_t lastRepair = 0, since = 0, previousReplies = 0, baseline = 0;
+    bool cooldown = false, observing = false;
+public:
+    bool poll(uint32_t now, bool eligible, bool cloudAvailable,
+              uint32_t replies, uint32_t missed) {
+        if (cooldown && uint32_t(now - lastRepair) >= 180000u) cooldown = false;
+        if (!eligible || cloudAvailable || !replies || cooldown) {
+            observing = false;
+            return false;
+        }
+        if (!observing || previousReplies != replies) {
+            previousReplies = replies;
+            observing = true;
+            baseline = missed;
+            since = now;
+            return false;
+        }
+        if (uint32_t(now - since) < 20000u || uint32_t(missed - baseline) < 4u) return false;
+        observing = false;
+        cooldown = true;
+        lastRepair = now;
+        return true;
+    }
+};
+
 class Recovery {
 public:
     enum class Action { Wait, Retry, Setup, Restored };
