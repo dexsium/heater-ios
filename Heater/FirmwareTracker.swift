@@ -31,6 +31,8 @@ struct FirmwareNotice: Codable, Identifiable {
     @Published private(set) var states: [UUID: FirmwareInfo] = [:]
     @Published private(set) var errors: [UUID: String] = [:]
     @Published private(set) var submitting: Set<UUID> = []
+    @Published var resumedID: UUID?
+    private var firstRead = Set<UUID>()
     private var reads = Set<UUID>()
     private var checked: [UUID: Date] = [:]
 
@@ -68,7 +70,11 @@ struct FirmwareNotice: Codable, Identifiable {
         errors[id] = nil
         states[id] = state
         let watch = journal.watches[id]
+        let reopening = firstRead.remove(id) != nil
         if state.installing {
+            if reopening && !submitting.contains(id) && resumedID == nil {
+                resumedID = id
+            }
             guard let target = state.target ?? watch?.target ?? state.latest else { return }
             let attempt = state.attempt ?? watch?.attempt ?? "legacy-\(target.build)"
             if watch?.attempt != attempt || watch?.accepted != true {
@@ -77,6 +83,7 @@ struct FirmwareNotice: Codable, Identifiable {
             }
             return
         }
+        defer { if resumedID == id { resumedID = nil } }
         if let watch, state.installed == watch.target, state.reason != "offline" {
             finish(id, attempt: watch.attempt, target: watch.target, failure: nil)
             return
@@ -105,6 +112,8 @@ struct FirmwareNotice: Codable, Identifiable {
 
     func monitor(_ devices: [SavedDevice], store: HeaterStore) async {
         let ids = Set(devices.map(\.id))
+        firstRead = ids
+        if let resumedID, !ids.contains(resumedID) { self.resumedID = nil }
         journal.watches = journal.watches.filter { ids.contains($0.key) }
         journal.seen = journal.seen.filter { ids.contains($0.key) }
         journal.notices.removeAll { !ids.contains($0.deviceID) }
@@ -196,7 +205,7 @@ struct FirmwareNotice: Codable, Identifiable {
             let active = (attempt ?? recorded) != nil
             return FirmwareInfo(installed: finished ? target : old, latest: target,
                                 phase: failed ? "failed" : finished ? "installed" : active ? "sending" : "idle",
-                                reason: finished ? "current" : nil, canInstall: !active || failed, progress: 46,
+                                reason: finished ? "current" : nil, canInstall: !active || failed, progress: args.contains("-ui-ota-advanced") ? 73 : 46,
                                 attempt: attempt ?? recorded, target: active ? target : nil,
                                 failure: failed ? "disconnected" : nil)
         }

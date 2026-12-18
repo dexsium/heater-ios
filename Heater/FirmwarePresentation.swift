@@ -14,12 +14,48 @@ struct FirmwareHost: View {
                 guard phase == .active else { return }
                 await updates.monitor(store.devices, store: store)
             }
-            .fullScreenCover(item: Binding(get: { updates.notice }, set: { _ in })) { notice in
-                FirmwareResult(notice: notice, name: store.devices.first { $0.id == notice.deviceID }?.name ?? "Отопитель") {
-                    updates.acknowledge(notice)
-                }
-                .interactiveDismissDisabled()
+            .fullScreenCover(isPresented: Binding(
+                get: { updates.notice != nil || updates.resumedID != nil }, set: { _ in }
+            )) {
+                FirmwareOverlay().environmentObject(updates).environmentObject(store)
+                    .interactiveDismissDisabled()
             }
+    }
+}
+
+private struct FirmwareOverlay: View {
+    @EnvironmentObject private var store: HeaterStore
+    @EnvironmentObject private var updates: FirmwareTracker
+    var body: some View {
+        if let notice = updates.notice {
+            FirmwareResult(notice: notice, name: store.devices.first { $0.id == notice.deviceID }?.name ?? "Отопитель") {
+                updates.acknowledge(notice)
+            }
+        } else if let id = updates.resumedID, let info = updates.states[id] {
+            VStack {
+                Spacer()
+                ScrollView {
+                    VStack(spacing: 20) {
+                        FirmwareDial(phase: info.phase, percent: info.progress)
+                        Text("Идёт обновление").font(.title.bold()).accessibilityIdentifier("resumedFirmwareTitle")
+                        Text(store.devices.first { $0.id == id }?.name ?? "Отопитель")
+                            .font(.title2.weight(.semibold))
+                        if let target = info.target ?? info.latest {
+                            Text(target.label).foregroundStyle(glow).font(.headline)
+                        }
+                        Text(updates.errors[id] ?? info.message).foregroundStyle(.secondary)
+                        Text("Можно закрыть приложение. Не отключайте питание пульта.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 24)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .frame(maxHeight: 490)
+                Spacer()
+                Button("Свернуть") { updates.resumedID = nil }.buttonStyle(ActionStyle()).padding()
+            }
+            .background(Color.black.ignoresSafeArea())
+        }
     }
 }
 

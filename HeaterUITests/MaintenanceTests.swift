@@ -27,6 +27,19 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Передача прошивки на пульт"].waitForExistence(timeout: 10))
         if !failed { capture("08-device-progress") }
         app.terminate()
+        if !failed {
+            app.launchArguments = arguments + ["-ui-ota-advanced"]
+            app.launch()
+            XCTAssertTrue(app.staticTexts["resumedFirmwareTitle"].waitForExistence(timeout: 15))
+            let ring = app.descendants(matching: .any)["firmwareDial"]
+            XCTAssertTrue(ring.waitForExistence(timeout: 7))
+            XCTAssertTrue(ring.label.contains("73"))
+            capture("11-device-resumed")
+            app.buttons["Свернуть"].tap()
+            XCTAssertTrue(badge.waitForExistence(timeout: 8))
+            XCTAssertTrue(badge.label.contains("73"))
+            app.terminate()
+        }
         app.launchArguments = arguments + [failed ? "-ui-ota-failed" : "-ui-ota-complete"]
         app.launch()
         let title = app.staticTexts["firmwareResultTitle"]
