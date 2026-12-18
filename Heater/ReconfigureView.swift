@@ -31,6 +31,7 @@ struct ReconfigureView: View {
                 }
                 Section {
                     Text("Выполняйте настройку в доверенной локальной сети.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Если модуль недоступен в домашней сети, подключите iPhone к сети Diesel-Pilot и повторите настройку.").font(.footnote).foregroundStyle(.secondary)
                     Button("Передать настройки") { Task { await send() } }.disabled(ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
                 }
             } else {
@@ -74,12 +75,24 @@ struct ReconfigureView: View {
         sending = true
         defer { sending = false; password = "" }
         do {
-            let info = try await store.api.info(host: device.host)
+            var targetHost = device.host
+            let info: ModuleInfo
+            do { info = try await store.api.info(host: targetHost) }
+            catch {
+                guard let expected = device.moduleID, targetHost != "192.168.4.1" else { throw error }
+                let fallback = try await store.api.info(host: "192.168.4.1")
+                guard fallback.moduleID == expected, fallback.wifiMode == "AP" else {
+                    issue = "Точка доступа принадлежит другому модулю. Настройки не отправлены."
+                    return
+                }
+                targetHost = "192.168.4.1"
+                info = fallback
+            }
             if let expected = device.moduleID, info.moduleID != expected {
                 issue = "По сохранённому адресу найден другой модуль. Настройки не отправлены."
                 return
             }
-            try await store.api.configureWiFi(host: device.host, ssid: ssid, password: password, deviceName: info.hostname ?? "DieselPilot")
+            try await store.api.configureWiFi(host: targetHost, ssid: ssid, password: password, deviceName: info.hostname ?? "DieselPilot")
             issue = nil
         } catch CloudProvisioner.Failure.secureWiFiUnavailable {
             issue = "Защищённая настройка недоступна. Проверьте связь с модулем и обновите его прошивку."

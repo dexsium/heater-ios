@@ -209,10 +209,16 @@ struct Dashboard: View {
                             tile("Свеча накала", "Нет данных", "bolt")
                         }
                         HStack { tile("Прокачка топлива", "Нет данных", "priming", horizontal: true); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING", horizontal: true) }
-                        if store.status?.state == "OFF" {
+                        if store.status?.fresh == true && store.status?.state == "OFF" {
                             Button("Запустить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
-                        } else {
+                        } else if store.status?.fresh == true && store.status?.state == "RUNNING" {
                             Button { Task { await store.command("power", device: device) } } label: { Label("Остановить отопитель", systemImage: "stop") }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
+                        } else {
+                            Text("Нет подтверждённых данных о состоянии")
+                                .font(.headline).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(panel, in: RoundedRectangle(cornerRadius: 14))
+                                .accessibilityIdentifier("unknownHeaterState")
                         }
                         DashboardFooter(voltage: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении", error: store.status?.russianError ?? "Нет данных об ошибках")
                     }.padding(.horizontal, 12).padding(.vertical, 6)

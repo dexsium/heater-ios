@@ -1,6 +1,16 @@
 import XCTest
 
 final class DemoTests: XCTestCase {
+    func testUnavailableHeaterDoesNotLookRunning() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-offline"]
+        app.launch()
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10)); device.tap()
+        XCTAssertTrue(app.staticTexts["unknownHeaterState"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Остановить отопитель"].exists)
+        XCTAssertFalse(app.buttons["Запустить отопитель"].exists)
+    }
     func testDemoOpensWhenTappingEitherSideOfButton() {
         let app = XCUIApplication()
         for side in [0, 1] {
