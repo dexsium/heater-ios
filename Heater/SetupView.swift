@@ -309,27 +309,36 @@ struct SetupView: View {
     }
     func finishCloudPairing() async {
         working = true; defer { working = false }
+        var stage = "подготовка подключения"
         do {
             guard let url = URL(string: cloudAddress) else { throw CloudClient.Failure.invalidURL }
             if cloudToken.isEmpty {
+                stage = "чтение ключа владельца"
                 if let saved = try CloudTokenStore.load(account: cloudAddress) { cloudToken = saved }
                 else {
+                    stage = "связь с сервером"
                     cloudToken = try await CloudClient.createAccount(baseURL: url)
+                    stage = "сохранение ключа владельца"
                     try CloudTokenStore.save(cloudToken, account: cloudAddress)
                 }
             }
             let client = try CloudClient(baseURL: url, ownerToken: cloudToken)
+            stage = "проверка идентификатора модуля"
             guard let moduleID = expectedModuleID else { throw CloudClient.Failure.invalidDevice }
             if cloudRegistration == nil {
+                stage = "восстановление регистрации"
                 cloudRegistration = try PendingCloudRegistrationStore.load(address: cloudAddress, moduleID: moduleID)
             }
+            stage = "поиск модуля на сервере"
             if let existing = try await client.existingDeviceID(moduleID: moduleID) {
+                stage = "проверка настроек модуля"
                 if try await CloudProvisioner.configuredDeviceID(moduleHost: host) == existing {
                     saveCloudDevice(id: existing)
                     return
                 }
                 guard cloudRegistration?.deviceID == existing else { throw CloudProvisioner.Failure.response }
             }
+            stage = "связь с модулем"
             let pairSession = try await CloudProvisioner.start(moduleHost: host)
             let registration: CloudDeviceRegistration
             if let existing = cloudRegistration { registration = existing }
@@ -337,13 +346,17 @@ struct SetupView: View {
                 registration = try CloudDeviceRegistration.generate()
                 cloudRegistration = registration
             }
+            stage = "сохранение ключа устройства"
             try PendingCloudRegistrationStore.save(registration, address: cloudAddress, moduleID: moduleID)
+            stage = "регистрация модуля на сервере"
             let registered = try await client.registerDevice(moduleID: moduleID, registration: registration)
             guard registered.deviceID == registration.deviceID, registered.deviceKey == registration.deviceKey else {
                 throw CloudClient.Failure.response
             }
+            stage = "сохранение ключа владельца"
             try CloudTokenStore.save(cloudToken, account: cloudAddress)
             do {
+                stage = "передача настроек модулю"
                 try await CloudProvisioner.configure(moduleHost: host, serverURL: url,
                                                      registration: registration, pairSession: pairSession)
             } catch let failure as CloudProvisioner.Failure {
@@ -355,7 +368,14 @@ struct SetupView: View {
             }
             saveCloudDevice()
         } catch {
-            self.error = "Не удалось завершить подключение. Проверьте интернет и связь с модулем. Если модуль уже перезагрузился, сохраните устройство и проверьте его позже."
+            let failure = error as NSError
+            if failure.domain == NSOSStatusErrorDomain {
+                self.error = "Не удалось сохранить защищённый ключ (ошибка \(failure.code)). Этап: \(stage). Проверьте подпись приложения и попробуйте снова."
+            } else if failure.domain == NSURLErrorDomain {
+                self.error = "Нет связи или ответ не получен (ошибка \(failure.code)). Этап: \(stage). Проверьте интернет и подключение к домашней сети."
+            } else {
+                self.error = "Не удалось завершить подключение. Этап: \(stage). Проверьте интернет и связь с модулем. Можно сохранить устройство для домашней сети."
+            }
         }
     }
     func saveCloudDevice() {
