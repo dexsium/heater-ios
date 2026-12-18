@@ -1,6 +1,11 @@
 name: iOS dashboard preview
 on:
   workflow_dispatch:
+    inputs:
+      ota:
+        description: 'Проверить экраны обновления после закрытия приложения без XCTest'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['Heater/**', 'HeaterUITests/DemoTests.swift', 'project.yml', '.github/workflows/ios-dashboard-preview.yml']
@@ -20,14 +25,64 @@ jobs:
           "$RUNNER_TEMP/XcodeGen/.build/release/xcodegen" generate
       - name: Выбор iPhone
         run: |
-          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; a=[x for k,v in d.items() if "iOS-27-" in k for x in v if x["name"].startswith("iPhone") and x["isAvailable"]]; print(next((x["udid"] for x in a if x["name"] == "iPhone 15"), a[0]["udid"]))')
-          ID=$(xcrun simctl clone "$ID" "Heater-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          NAME="Heater-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c 'import json,sys; print(next(x["identifier"] for x in json.load(sys.stdin)["runtimes"] if "iOS-27-" in x["identifier"] and x["isAvailable"]))')
+          if ! ID=$(xcrun simctl create "$NAME" com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$RUNTIME"); then
+            SOURCE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-27-" in k for x in v if x["name"].startswith("iPhone") and x["isAvailable"]))')
+            xcrun simctl list devices available | grep "$SOURCE"
+            ID=$(xcrun simctl clone "$SOURCE" "$NAME")
+          else
+            echo "iPhone 15, $RUNTIME"
+          fi
           echo "SIMULATOR_ID=$ID" >> "$GITHUB_ENV"
+      - name: Приложение с тестовым ответом сервера
+        if: inputs.ota
+        run: xcodebuild build -configuration Debug -jobs 2 -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Запуск симулятора
+        timeout-minutes: 15
+        run: |
+          ID="$SIMULATOR_ID"
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl status_bar "$ID" override --time '9:41' --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100
       - name: Снимок главного экрана
+        if: ${{ !inputs.ota }}
         run: xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath Preview.xcresult -only-testing:HeaterUITests/DemoTests/testDashboardPreview CODE_SIGNING_ALLOWED=NO
+      - name: Повторное открытие во время установки
+        if: inputs.ota
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p Preview
+          ID="$SIMULATOR_ID"
+          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
+          phone() {
+            xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios -ui-test-device -ui-mock-api -ui-ota-fixture "$@"
+          }
+          capture() {
+            xcrun simctl io "$ID" screenshot "Preview/$1.png"
+          }
+          phone -ui-ota-reset
+          sleep 12
+          capture 07-device-update
+          # The test API reads the attempt from UserDefaults' argument domain.
+          # No credentials or real network requests are involved.
+          ATTEMPT=abcdef0123456789abcdef0123456789
+          phone -test-ota-attempt "$ATTEMPT"
+          sleep 6
+          capture 08-device-progress
+          xcrun simctl terminate "$ID" ru.heater.ios
+          phone -test-ota-attempt "$ATTEMPT" -ui-ota-advanced
+          sleep 5
+          capture 11-device-resumed
+          sleep 14
+          capture 12-device-live-progress
+          phone -test-ota-attempt "$ATTEMPT" -ui-ota-complete
+          sleep 6
+          capture 09-device-complete
+          phone -test-ota-attempt "$ATTEMPT" -ui-ota-reset -ui-ota-failed
+          sleep 6
+          capture 10-device-failed
       - name: Экспорт снимка
         if: always()
         run: |
