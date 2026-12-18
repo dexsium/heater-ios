@@ -122,7 +122,8 @@ struct DemoView: View {
                 Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
                 Text(page == .noResponse ? "—°" : "9°").font(.system(size: 76, weight: .bold)).foregroundStyle(accent)
                 Text("В помещении").foregroundStyle(.secondary)
-            }.padding(12).background { DashboardCardBackground(color: card, accent: accent) }
+            }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: card, accent: accent) }
+                .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
             HeatExchangerCard(value: page == .noResponse ? "— °C" : "126 °C", hasData: page != .noResponse)
             if page != .noResponse {
                     HStack {

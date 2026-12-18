@@ -114,6 +114,10 @@ final class DemoTests: XCTestCase {
         let value = NSPredicate(format: "value == %@", "126 °C")
         expectation(for: value, evaluatedWith: card)
         waitForExpectations(timeout: 10)
+        let ambient = app.otherElements["ambientTemperatureCard"]
+        XCTAssertTrue(ambient.exists)
+        XCTAssertEqual(ambient.frame.minX, card.frame.minX, accuracy: 1)
+        XCTAssertEqual(ambient.frame.maxX, card.frame.maxX, accuracy: 1)
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         capture.name = "dashboard-preview"
         capture.lifetime = .keepAlways
