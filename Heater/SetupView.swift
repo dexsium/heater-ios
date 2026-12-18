@@ -5,6 +5,7 @@ struct SetupView: View {
     @EnvironmentObject var store: HeaterStore
     @StateObject private var discovery = ModuleDiscovery()
     @Environment(\.dismiss) var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var step = 0
     @State private var host = "192.168.4.1"
     @State private var ssid = ""
@@ -21,8 +22,12 @@ struct SetupView: View {
     @State private var error: String?
     @State private var working = false
     @State private var pairingTask: Task<Void, Never>?
+    @State private var hotspotCheckTask: Task<Void, Never>?
+    @State private var awaitingHotspot = false
     @State private var pairingModuleOnline = false
-    @State private var attemptedAutomaticPairing = false
+    @State private var availableNetworks: [String] = []
+    @State private var scanningNetworks = false
+    @State private var networkScanMessage: String?
     @State private var cloudAddress = CloudDefaults.address
     @State private var cloudToken = ""
     @State private var cloudRegistration: CloudDeviceRegistration?
@@ -34,7 +39,7 @@ struct SetupView: View {
                     switch step {
                     case 0:
                         Text("Подключите модуль").font(.title.bold())
-                        Text("Подключитесь к сети Diesel-Pilot в настройках Wi‑Fi или укажите адрес модуля, уже подключённого к вашей сети.")
+                        Text("Для нового модуля сначала подключитесь к его сети Diesel-Pilot. Поиск в домашней сети найдёт только уже подключённые модули.")
                         Button("Подключиться к Diesel-Pilot") { connectHotspot() }.buttonStyle(ActionStyle())
                         TextField("IP или имя .local", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                         Button("Проверить модуль") { Task { await checkModule() } }.buttonStyle(ActionStyle())
@@ -51,6 +56,15 @@ struct SetupView: View {
                     case 1:
                         Text("Домашняя сеть").font(.title.bold())
                         Text("Введите имя сети 2,4 ГГц. Настройку выполняйте в доверенной сети.")
+                        if scanningNetworks { ProgressView("Поиск сетей Wi‑Fi…") }
+                        ForEach(availableNetworks, id: \.self) { network in
+                            Button { ssid = network } label: {
+                                Label(network, systemImage: ssid == network ? "checkmark.circle.fill" : "wifi")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        if let networkScanMessage { Text(networkScanMessage).font(.footnote).foregroundStyle(.secondary) }
+                        Button("Обновить список сетей") { Task { await scanNetworks() } }.disabled(scanningNetworks)
                         TextField("Имя сети Wi‑Fi", text: $ssid).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
                         HStack {
                             Group {
@@ -85,10 +99,11 @@ struct SetupView: View {
                         if error != nil { Button("Не удалось подключиться к Wi‑Fi") { step = 7; error = nil } }
                     case 3:
                         Text("Привязка отопителя").font(.title.bold())
-                        Text("Приложение ищет сигнал отопителя. Команда запуска не отправляется. Если сигнал не найден, проверьте радиосвязь и выберите нужный протокол.")
+                        Text("Подключение к домашней сети подтверждено. Привяжите отопитель, когда он будет включён и готов к настройке, или отложите этот шаг.")
                         Picker("Протокол", selection: $protocolVersion) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented)
                         Button("Начать привязку") { step = 8; pairingTask = Task { await pair() } }.buttonStyle(ActionStyle())
                         Button("Проверить существующую привязку") { Task { await verifyRadio() } }
+                        Button("Привязать отопитель позже") { step = 4; error = nil }
                     case 4:
                         Text("Устройство добавлено").font(.title.bold())
                         TextField("Название", text: $name).textFieldStyle(.roundedBorder)
@@ -134,37 +149,78 @@ struct SetupView: View {
                     }
                 }
                 .onChange(of: host) { _, _ in confirmModule = false }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active && awaitingHotspot && step == 0 { startHotspotCheck() }
+                }
                 .onChange(of: discovery.candidates.map(\.host)) { _, _ in
                     if step == 2 { Task { await matchDiscoveredModule() } }
                 }
                 .task(id: step) {
-                    if step == 3 && !attemptedAutomaticPairing {
-                        attemptedAutomaticPairing = true
-                        if let status = try? await store.readStatus(host: host), status.fresh {
-                            error = nil; step = 4
-                        } else {
-                            step = 8
-                            pairingTask = Task { await pair() }
-                        }
-                        return
-                    }
+                    if step == 1 { await scanNetworks(); return }
                     while step == 2 && !Task.isCancelled {
                         if !discovery.searching { discovery.start() }
                         try? await Task.sleep(nanoseconds: 12_000_000_000)
                     }
                 }
-                .onDisappear { discovery.stop(); pairingTask?.cancel() }
+                .onDisappear { discovery.stop(); pairingTask?.cancel(); hotspotCheckTask?.cancel() }
+        }
+    }
+    func scanNetworks() async {
+        guard !scanningNetworks else { return }
+        scanningNetworks = true
+        defer { scanningNetworks = false }
+        do {
+            let data = try await store.api.request(host: host, path: "/api/wifi/networks", query: [], timeout: 20)
+            let response = try JSONDecoder().decode(WiFiScanResponse.self, from: data)
+            var seen = Set<String>()
+            availableNetworks = response.networks.filter { !$0.isEmpty && $0 != "Diesel-Pilot" && seen.insert($0).inserted }
+            networkScanMessage = availableNetworks.isEmpty ? "Сети не найдены. Можно ввести название вручную." : "Выберите домашнюю сеть 2,4 ГГц или введите название вручную."
+        } catch {
+            availableNetworks = []
+            networkScanMessage = "Список сетей недоступен. Введите название вручную."
         }
     }
     func connectHotspot() {
+        awaitingHotspot = true
+        error = nil
+        if ProcessInfo.processInfo.arguments.contains("-ui-mock-hotspot") {
+            startHotspotCheck()
+            return
+        }
         let configuration = NEHotspotConfiguration(ssid: "Diesel-Pilot", passphrase: "12345678", isWEP: false)
         configuration.joinOnce = true
         NEHotspotConfigurationManager.shared.apply(configuration) { result in
             Task { @MainActor in
                 if let result = result as NSError?, !(result.domain == NEHotspotConfigurationErrorDomain && result.code == NEHotspotConfigurationError.alreadyAssociated.rawValue) {
                     error = "Не удалось подключиться автоматически. Откройте «Настройки → Wi‑Fi», выберите Diesel-Pilot и вернитесь в приложение."
+                } else {
+                    startHotspotCheck()
                 }
             }
+        }
+    }
+    func startHotspotCheck() {
+        hotspotCheckTask?.cancel()
+        hotspotCheckTask = Task { @MainActor in
+            working = true
+            defer { if !Task.isCancelled { working = false } }
+            host = "192.168.4.1"
+            for attempt in 0..<10 {
+                guard !Task.isCancelled, step == 0 else { return }
+                if let info = try? await store.api.info(host: host) {
+                    guard !Task.isCancelled, step == 0 else { return }
+                    moduleName = info.hostname ?? "DieselPilot"
+                    expectedModuleID = info.moduleID
+                    foundInHomeNetwork = info.wifiMode == "STA"
+                    awaitingHotspot = false
+                    error = nil
+                    step = 5
+                    return
+                }
+                if attempt < 9 { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+            }
+            guard !Task.isCancelled, step == 0 else { return }
+            error = "Не удалось связаться с модулем. Убедитесь, что iPhone подключён к Diesel-Pilot, разрешите доступ к локальной сети и нажмите «Проверить модуль»."
         }
     }
     func checkModule() async {
@@ -325,4 +381,8 @@ struct SetupView: View {
         default: step = 0
         }
     }
+}
+
+private struct WiFiScanResponse: Decodable {
+    let networks: [String]
 }

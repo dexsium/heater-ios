@@ -212,6 +212,23 @@ static void cloudSavePairing(bool wifi) {
 }
 
 static void cloudProvisionRoutes() {
+    server.on("/api/wifi/networks", HTTP_GET, []() {
+        server.sendHeader("Cache-Control", "no-store");
+        if (!useAP) { server.send(403, "application/json", "{\"error\":\"setup_only\"}"); return; }
+        const int count = WiFi.scanNetworks(false, false);
+        cJSON* root = cJSON_CreateObject();
+        cJSON* networks = root ? cJSON_AddArrayToObject(root, "networks") : nullptr;
+        if (!networks) { if (root) cJSON_Delete(root); WiFi.scanDelete(); server.send(503, "application/json", "{}"); return; }
+        for (int i = 0; i < count && i < 40; ++i) {
+            const String name = WiFi.SSID(i);
+            if (!name.isEmpty() && name.length() <= 32 && name != "Diesel-Pilot") cJSON_AddItemToArray(networks, cJSON_CreateString(name.c_str()));
+        }
+        char* body = cJSON_PrintUnformatted(root);
+        if (body) { server.send(200, "application/json", body); cJSON_free(body); }
+        else server.send(503, "application/json", "{}");
+        cJSON_Delete(root);
+        WiFi.scanDelete();
+    });
     server.on("/api/cloud/info", HTTP_GET, []() {
         Preferences settings;
         String deviceID;

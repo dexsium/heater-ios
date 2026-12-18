@@ -24,6 +24,7 @@ actor FixtureHeaterAPI: HeaterAPI {
         return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":126,\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"}".utf8))
     }
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data {
+        if path == "/api/wifi/networks" { return Data("{\"networks\":[\"Garage\"]}".utf8) }
         if path == "/api/wifi" { configured = query.first(where: { $0.name == "pass" })?.value == "correct-password" }
         if path == "/api/pair/auto" { return Data("V2 Paired".utf8) }
         return Data("OK".utf8)
