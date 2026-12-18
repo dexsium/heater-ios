@@ -51,6 +51,7 @@ struct DemoView: View {
     @State private var errorNotice = true
     @State private var connectionNotice = false
     @State private var demoPriming = false
+    @State private var confirmReset = false
     private let accent = Color(red: 1, green: 0.70, blue: 0.41)
     private let card = Color(white: 0.12)
 
@@ -68,14 +69,16 @@ struct DemoView: View {
 
     var body: some View {
         NavigationStack {
-            AdaptiveVerticalScroll {
-                VStack(spacing: 10) {
-                    Text("ДЕМО · данные и действия условные")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(accent)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("demoBanner")
-                    if page.dashboard { dashboard } else { pageContent }
-                }.padding(.horizontal, 12).padding(.vertical, 6)
+            Group {
+                if page.dashboard {
+                    demoContent.refreshable {
+                        let before = page
+                        do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                        if before == .noResponse && page == before { page = .running }
+                    }
+                } else {
+                    demoContent
+                }
             }
             .background(Color.black)
             .safeAreaInset(edge: .bottom) {
@@ -104,6 +107,24 @@ struct DemoView: View {
                     Button { showPages = true } label: { Image(systemName: "square.grid.2x2") }.accessibilityLabel("Все экраны демо")
                 }
             }
+            .confirmationDialog("Сбросить демоустройство?", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("Сбросить демоустройство", role: .destructive) {
+                    temperature = 35
+                    level = 3
+                    name = "Отопитель в гараже"
+                    ssid = ""
+                    password = ""
+                    version = "V2"
+                    demoPriming = false
+                    startNotice = true
+                    errorNotice = true
+                    connectionNotice = false
+                    page = .welcome
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Сбросятся только данные демо. Настройки настоящего пульта сохранятся.")
+            }
             .sheet(isPresented: $showPages) {
                 NavigationStack {
                     List(DemoPage.allCases) { item in
@@ -113,6 +134,35 @@ struct DemoView: View {
                 }.preferredColorScheme(.dark)
             }
         }.preferredColorScheme(.dark).tint(accent)
+    }
+
+    @ViewBuilder private var demoBanner: some View {
+        let banner = Text("ДЕМО · данные и действия условные")
+            .font(.system(size: 9, weight: .semibold)).foregroundStyle(accent)
+            .frame(maxWidth: .infinity)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-demo-gallery") {
+            Button {
+                if let next = DemoPage(rawValue: page.rawValue + 1) { page = next }
+            } label: { banner.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("demoBanner")
+            .accessibilityValue(Text(String(page.rawValue)))
+        } else {
+            banner.accessibilityIdentifier("demoBanner")
+        }
+        #else
+        banner.accessibilityIdentifier("demoBanner")
+        #endif
+    }
+
+    private var demoContent: some View {
+        AdaptiveVerticalScroll {
+            VStack(spacing: 10) {
+                demoBanner
+                if page.dashboard { dashboard } else { pageContent }
+            }.padding(.horizontal, 12).padding(.vertical, 6)
+        }
     }
 
     private var dashboard: some View {
@@ -233,7 +283,7 @@ struct DemoView: View {
         case .device:
             TextField("Имя устройства", text: $name).textFieldStyle(.roundedBorder)
             row("Модуль", "ESP32", symbol: "cpu")
-            row("Версия прошивки", "1.3", symbol: "info.circle")
+            row("Версия прошивки", "1.4.0 (сборка 3)", symbol: "info.circle")
             action("Сохранить") { page = .settings }
         case .connection:
             row("Модуль в сети", "Есть", symbol: "checkmark.circle")
@@ -259,6 +309,7 @@ struct DemoView: View {
         case .service:
             action("Перезагрузить модуль") { page = .settings }
             action("Удалить из приложения", destructive: true) { page = .welcome }
+            action("Полный сброс", destructive: true) { confirmReset = true }
             Text("В деморежиме эти действия ничего не изменяют на устройстве.").font(.footnote).foregroundStyle(.secondary)
         case .notFound:
             hero("cpu", "Модуль не найден", "Убедитесь, что ESP32 включена и находится рядом")

@@ -1,6 +1,23 @@
 import XCTest
 
 final class MaintenanceTests: XCTestCase {
+    func testDemoResetIsIsolated() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "19"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let reset = app.buttons["Полный сброс"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 10))
+        reset.tap()
+        let confirm = app.buttons["Сбросить демоустройство"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["Добавьте отопитель"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["demoBanner"].exists)
+    }
+
     func testPullAndCancelReset() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-manual-refresh"]

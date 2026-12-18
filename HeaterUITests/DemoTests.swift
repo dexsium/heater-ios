@@ -59,19 +59,21 @@ final class DemoTests: XCTestCase {
 
     func testCaptureDemoScreens() {
         let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "1", "-ui-demo-gallery"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let banner = app.buttons["demoBanner"]
         for page in 1...24 {
-            app.launchArguments = ["-ui-test-empty", "-ui-demo-page", String(page)]
-            app.launch()
-            let demo = app.buttons["openDemo"]
-            XCTAssertTrue(demo.waitForExistence(timeout: 10), "Не открывается экран \(page)")
-            guard demo.exists else { app.terminate(); continue }
-            demo.tap()
-            XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10))
+            if page > 1 { banner.tap() }
+            let shown = NSPredicate(format: "value == %@", String(page))
+            expectation(for: shown, evaluatedWith: banner)
+            waitForExpectations(timeout: 12)
             let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             screenshot.name = String(format: "%02d-demo", page)
             screenshot.lifetime = .keepAlways
             add(screenshot)
-            app.terminate()
         }
     }
     func testDemoPrimingToggle() {
