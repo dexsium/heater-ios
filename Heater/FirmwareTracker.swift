@@ -110,9 +110,29 @@ struct FirmwareNotice: Codable, Identifiable {
         }
     }
 
-    func monitor(_ devices: [SavedDevice], store: HeaterStore) async {
+    private var polling: Task<Void, Never>?
+    private var monitored: [String]?
+
+    // A full-screen presentation can hide the list and cancel a SwiftUI .task.
+    // Only scene changes and changes to the registered devices control polling.
+    func setMonitoring(active: Bool, store: HeaterStore) {
+        let devices = store.devices
+        let key = active ? devices.map { $0.id.uuidString + ($0.cloudDeviceID ?? "") } : nil
+        guard key != monitored else { return }
+        let returning = monitored == nil
+        monitored = key
+        polling?.cancel()
+        polling = nil
+        guard active else { return }
+        if returning { firstRead = Set(devices.map(\.id)) }
+        polling = Task { [weak self, weak store] in
+            guard let store, !Task.isCancelled else { return }
+            await self?.monitor(devices, store: store)
+        }
+    }
+
+    private func monitor(_ devices: [SavedDevice], store: HeaterStore) async {
         let ids = Set(devices.map(\.id))
-        firstRead = ids
         if let resumedID, !ids.contains(resumedID) { self.resumedID = nil }
         journal.watches = journal.watches.filter { ids.contains($0.key) }
         journal.seen = journal.seen.filter { ids.contains($0.key) }
@@ -184,6 +204,9 @@ struct FirmwareNotice: Codable, Identifiable {
                        : "Нет ответа от сервера. Проверьте интернет и повторите проверку."
     }
 
+    #if DEBUG
+    private var advancedStarted: Date?
+    #endif
     private var simulated: Bool {
         #if DEBUG
         return ProcessInfo.processInfo.arguments.contains("-ui-ota-fixture")
@@ -203,9 +226,12 @@ struct FirmwareNotice: Codable, Identifiable {
             let failed = args.contains("-ui-ota-failed")
             let finished = args.contains("-ui-ota-complete")
             let active = (attempt ?? recorded) != nil
+            let advanced = args.contains("-ui-ota-advanced")
+            if advanced && advancedStarted == nil { advancedStarted = Date() }
+            let advancedValue = Date().timeIntervalSince(advancedStarted ?? Date()) >= 12 ? 82 : 73
             return FirmwareInfo(installed: finished ? target : old, latest: target,
                                 phase: failed ? "failed" : finished ? "installed" : active ? "sending" : "idle",
-                                reason: finished ? "current" : nil, canInstall: !active || failed, progress: args.contains("-ui-ota-advanced") ? 73 : 46,
+                                reason: finished ? "current" : nil, canInstall: !active || failed, progress: advanced ? advancedValue : 46,
                                 attempt: attempt ?? recorded, target: active ? target : nil,
                                 failure: failed ? "disconnected" : nil)
         }

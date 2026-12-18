@@ -10,9 +10,11 @@ struct FirmwareHost: View {
     var body: some View {
         DeviceList()
             .environmentObject(updates)
-            .task(id: (phase == .active ? "active" : "paused") + store.devices.map { $0.id.uuidString + ($0.cloudDeviceID ?? "") }.joined()) {
-                guard phase == .active else { return }
-                await updates.monitor(store.devices, store: store)
+            .onChange(of: phase, initial: true) { _, value in
+                updates.setMonitoring(active: value == .active, store: store)
+            }
+            .onChange(of: store.devices.map { $0.id.uuidString + ($0.cloudDeviceID ?? "") }) { _, _ in
+                updates.setMonitoring(active: phase == .active, store: store)
             }
             .fullScreenCover(isPresented: Binding(
                 get: { updates.notice != nil || updates.resumedID != nil }, set: { _ in }

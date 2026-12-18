@@ -35,9 +35,12 @@ final class MaintenanceTests: XCTestCase {
             XCTAssertTrue(ring.waitForExistence(timeout: 7))
             XCTAssertTrue(ring.label.contains("73"))
             capture("11-device-resumed")
+            expectation(for: NSPredicate(format: "label CONTAINS %@", "82"), evaluatedWith: ring)
+            waitForExpectations(timeout: 30)
+            capture("12-device-live-progress")
             app.buttons["Свернуть"].tap()
             XCTAssertTrue(badge.waitForExistence(timeout: 8))
-            XCTAssertTrue(badge.label.contains("73"))
+            XCTAssertTrue(badge.label.contains("82"))
             app.terminate()
         }
         app.launchArguments = arguments + [failed ? "-ui-ota-failed" : "-ui-ota-complete"]
