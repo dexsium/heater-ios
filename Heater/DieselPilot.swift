@@ -95,16 +95,25 @@ struct ModuleInfo: Decodable {
     let ip: String?
     let version: String?
     let moduleID: String?
+    let firmwareBuild: Int?
+    let cloudConnected: Bool?
+    let wifiScan: Bool?
+    let wifiState: String?
+    let wifiError: String?
+    let wifiSSID: String?
+    let homeIP: String?
 }
 
 protocol HeaterAPI {
     func info(host: String) async throws -> ModuleInfo
+    func probe(host: String) async throws -> ModuleInfo
     func status(host: String) async throws -> HeaterStatus
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data
     func configureWiFi(host: String, ssid: String, password: String, deviceName: String) async throws
 }
 
 extension HeaterAPI {
+    func probe(host: String) async throws -> ModuleInfo { try await info(host: host) }
     func configureWiFi(host: String, ssid: String, password: String, deviceName: String) async throws {
         try await CloudProvisioner.configureWiFi(moduleHost: host, ssid: ssid, password: password, deviceName: deviceName)
     }
@@ -158,6 +167,9 @@ struct DieselPilotAPI: HeaterAPI {
     }
     func info(host: String) async throws -> ModuleInfo {
         try JSONDecoder().decode(ModuleInfo.self, from: await request(host: host, path: "/api/info", query: [], timeout: 10))
+    }
+    func probe(host: String) async throws -> ModuleInfo {
+        try JSONDecoder().decode(ModuleInfo.self, from: await request(host: host, path: "/api/info", query: [], timeout: 3))
     }
     func status(host: String) async throws -> HeaterStatus {
         try JSONDecoder().decode(HeaterStatus.self, from: await request(host: host, path: "/api/status", query: [], timeout: 10))

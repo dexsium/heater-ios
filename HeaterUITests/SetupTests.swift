@@ -14,6 +14,27 @@ final class SetupTests: XCTestCase {
         app.launch()
         return app
     }
+    func testChangeWiFiOffersNetworksAndChecksStation() {
+        let app = app(extra: ["-ui-test-device"])
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10)); device.tap()
+        app.buttons["Настройки"].tap()
+        app.buttons["Подключение"].tap()
+        app.buttons["Сменить сеть"].tap()
+        let garage = app.buttons["Garage"]
+        XCTAssertTrue(garage.waitForExistence(timeout: 10)); garage.tap()
+        XCTAssertEqual(app.textFields["Имя сети Wi‑Fi"].value as? String, "Garage")
+        let password = app.secureTextFields["Пароль"]
+        password.tap(); password.typeText("correct-password")
+        let send = app.buttons["Передать настройки"]
+        if !send.isHittable { app.swipeUp() }
+        send.tap()
+        let address = app.textFields["IP или имя .local"]
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+        address.tap(); address.typeText("192.168.1.25")
+        app.buttons["Проверить адрес"].tap()
+        XCTAssertTrue(app.buttons["Это мой модуль — сохранить адрес"].waitForExistence(timeout: 10))
+    }
     func testAddingDeviceWithFixture() {
         let app = app()
         app.buttons["Добавить устройство"].tap()
@@ -61,7 +82,7 @@ final class SetupTests: XCTestCase {
         let check = app.buttons["Проверить подключение"]
         XCTAssertTrue(check.waitForExistence(timeout: 10))
         check.tap()
-        XCTAssertTrue(app.staticTexts["Модуль пока не подключён к домашней сети."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Не прошла авторизация Wi‑Fi. Проверьте пароль и режим защиты роутера."].waitForExistence(timeout: 10))
         app.buttons["Изменить параметры сети"].tap()
         XCTAssertEqual(app.textFields["Имя сети Wi‑Fi"].value as? String, "Garage")
     }

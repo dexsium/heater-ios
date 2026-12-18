@@ -63,6 +63,7 @@ static void cloudSetup() {
 }
 
 static void cloudTick() {
+    heater_wifi::cloudOnline = cloudChannel.connected();
     cloudPairingActive(); // Discard any expired ephemeral setup key, even before configuration.
     if (!cloudConfigured || useAP || WiFi.status() != WL_CONNECTED) return;
     if (!cloudStarted) {

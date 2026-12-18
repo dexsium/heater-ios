@@ -32,6 +32,7 @@ struct CloudTelemetry {
 
 class CloudChannel {
 public:
+    bool connected() const { return connected_.load(); }
     bool begin(const String& host, uint16_t port, const String& deviceID, const String& deviceKey, const char* trustedRoot);
     bool take(CloudPowerCommand& command);
     bool isCurrent(const CloudPowerCommand& command) const;

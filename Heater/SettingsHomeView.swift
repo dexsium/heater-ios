@@ -61,7 +61,8 @@ private struct DeviceDetailsView: View {
         }.navigationTitle("Устройство").task {
             guard let device else { return }
             draft = device.name
-            version = try? await store.api.info(host: device.host).version
+            let local = try? await ModuleWiFi.resolve(api: store.api, host: device.host, expectedID: device.moduleID)
+            version = local?.info.firmwareDescription
         }
     }
 }
@@ -70,14 +71,47 @@ private struct ConnectionDetailsView: View {
     @EnvironmentObject private var store: HeaterStore
     let deviceID: UUID
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+    @State private var local: ModuleWiFi.Target?
+    @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         List {
-            LabeledContent("Модуль", value: store.moduleOnline ? "В сети" : "Недоступен")
-            LabeledContent("Введённая сеть Wi‑Fi", value: device?.enteredSSID ?? "Нет данных")
-            LabeledContent("Адрес", value: device?.host ?? "Нет данных")
+            if let local {
+                LabeledContent("Модуль", value: local.info.wifiMode == "STA" ? "В домашней сети" : "Точка Diesel-Pilot")
+                if let connected = local.info.cloudConnected, device?.cloudDeviceID != nil {
+                    LabeledContent("Связь с сервером", value: connected ? "Есть" : "Нет соединения")
+                }
+                if let problem = local.info.wifiProblem { Text(problem).foregroundStyle(.orange) }
+            } else {
+                LabeledContent("Модуль", value: store.moduleOnline ? "В сети" : "Нет ответа")
+            }
+            if let current = local?.info.wifiSSID {
+                LabeledContent("Сеть Wi‑Fi", value: current)
+            } else {
+                LabeledContent("Ранее указанная сеть", value: device?.enteredSSID ?? "Нет данных")
+            }
+            LabeledContent("Сохранённый адрес", value: device?.host ?? "Нет данных")
+            if let local, let ip = local.info.ip, ip != device?.host {
+                LabeledContent("Текущий IP", value: ip)
+                if local.info.wifiMode == "STA", let id = device?.moduleID,
+                   local.info.moduleID == id, DieselPilotAPI.allowedHost(ip) {
+                    Button("Сохранить текущий IP") {
+                        guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
+                        store.devices[index].host = ip
+                        store.devices[index].enteredSSID = local.info.wifiSSID ?? device?.enteredSSID
+                        store.status = nil
+                        store.moduleOnline = false
+                    }
+                }
+            }
             NavigationLink("Изменить адрес") { AddressChangeView(deviceID: deviceID) }
             NavigationLink("Сменить сеть") { ReconfigureView(deviceID: deviceID) }
         }.navigationTitle("Подключение")
+            .task(id: scenePhase) {
+                guard scenePhase == .active, let device else { return }
+                local = nil
+                let result = try? await ModuleWiFi.resolve(api: store.api, host: device.host, expectedID: device.moduleID)
+                if !Task.isCancelled { local = result }
+            }
     }
 }
 

@@ -43,7 +43,7 @@ jobs:
       - name: Проверка сборки интеграции с DieselPilot
         run: |
           git -C "$RUNNER_TEMP/DieselPilot" apply "$GITHUB_WORKSPACE/firmware/cloud-runtime.patch"
-          cp firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_runtime.h firmware/cloud_pairing_v2.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/cloud_adjustment_executor.h firmware/remote_power_guard.h firmware/isrg_root.h "$RUNNER_TEMP/DieselPilot/src/"
+          cp firmware/cloud_channel.cpp firmware/cloud_channel.h firmware/cloud_frame_assembler.h firmware/cloud_runtime.h firmware/cloud_pairing_v2.h firmware/wifi_join.h firmware/cloud_nvs_store.h firmware/cloud_power_executor.h firmware/cloud_adjustment_executor.h firmware/remote_power_guard.h firmware/isrg_root.h "$RUNNER_TEMP/DieselPilot/src/"
           python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev
           python3 -m platformio run -d "$RUNNER_TEMP/DieselPilot" -e esp32dev -t buildfs
           mkdir -p "$RUNNER_TEMP/Heater-ESP32"

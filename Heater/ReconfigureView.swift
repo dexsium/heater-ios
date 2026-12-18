@@ -4,6 +4,7 @@ struct ReconfigureView: View {
     @EnvironmentObject private var store: HeaterStore
     @StateObject private var discovery = ModuleDiscovery()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     let deviceID: UUID
     @State private var ssid = ""
     @State private var password = ""
@@ -11,14 +12,25 @@ struct ReconfigureView: View {
     @State private var newHost = ""
     @State private var sending = false
     @State private var sent = false
-    @State private var matched = false
+    @State private var acknowledged = false
+    @State private var verified: ModuleWiFi.Target?
     @State private var issue: String?
+    @State private var sourceHost = ""
+    @State private var expectedID: String?
+    @State private var checking = false
+    @State private var verification: Task<Void, Never>?
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
 
     var body: some View {
         Form {
             if !sent {
-                Section("Домашняя сеть 2,4 ГГц") {
+                Section("Доступные сети 2,4 ГГц") {
+                    if let device {
+                        WiFiNetworkPicker(host: device.host, expectedID: device.moduleID,
+                                          remembered: device.enteredSSID, ssid: $ssid)
+                    }
+                }
+                Section("Домашняя сеть") {
                     TextField("Имя сети Wi‑Fi", text: $ssid).textInputAutocapitalization(.never).autocorrectionDisabled()
                     HStack {
                         Group {
@@ -26,95 +38,159 @@ struct ReconfigureView: View {
                             else { SecureField("Пароль", text: $password) }
                         }.textInputAutocapitalization(.never).autocorrectionDisabled()
                         Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
+                            .buttonStyle(.borderless)
                             .accessibilityLabel(showPassword ? "Скрыть пароль" : "Показать пароль")
                     }
+                    Button("Передать настройки") { Task { await send() } }
+                        .disabled(ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Text("Выберите сеть выше или введите имя скрытой сети. Настраивайте модуль только в доверенной сети.").font(.footnote).foregroundStyle(.secondary)
                 }
-                Section {
-                    Text("Выполняйте настройку в доверенной локальной сети.").font(.footnote).foregroundStyle(.secondary)
-                    Text("Если модуль недоступен в домашней сети, подключите iPhone к сети Diesel-Pilot и повторите настройку.").font(.footnote).foregroundStyle(.secondary)
-                    Button("Передать настройки") { Task { await send() } }.disabled(ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-                }
+                if sending { ProgressView("Передача настроек…") }
             } else {
-                Section("Проверьте модуль") {
-                    Text("Подключите iPhone к новой сети и укажите адрес платы из настроек роутера. Запрос мог оборваться во время перезагрузки.")
-                    TextField("IP или имя .local", text: $newHost).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Проверить адрес") { Task { await check() } }.disabled(newHost.isEmpty || sending)
-                    Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
-                        if discovery.searching { discovery.stop() } else { discovery.start() }
-                    }.disabled(sending)
-                    if let message = discovery.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                    ForEach(discovery.candidates) { candidate in
-                        Button { newHost = candidate.host; discovery.stop(); Task { await check() } } label: {
-                            Label(candidate.name, systemImage: "wifi")
-                        }.disabled(sending)
-                    }
-                }
-                if matched {
-                    Section {
-                        Text(device?.moduleID == nil ? "Модуль ответил. Убедитесь, что это ваша плата." : "Идентификатор модуля совпадает с сохранённым.")
-                        Button("Это мой модуль — сохранить адрес") {
-                            guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
-                            store.devices[index].host = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
-                            store.devices[index].enteredSSID = ssid.isEmpty ? nil : ssid
-                            store.status = nil
-                            store.moduleOnline = false
-                            dismiss()
+                Section("Подключение к роутеру") {
+                    if acknowledged { Label("Модуль принял параметры", systemImage: "checkmark.circle") }
+                    if let verified {
+                        Label("Подключение подтверждено", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text(verified.host)
+                        if expectedID == nil { Text("Проверьте, что это ваш модуль.") }
+                        Button("Это мой модуль — сохранить адрес") { save(verified) }
+                    } else {
+                        Text("После подключения ESP32 верните iPhone в сеть «\(ssid)». Приложение проверит модуль автоматически.")
+                        if checking { ProgressView("Проверяем подключение…") }
+                        TextField("IP или имя .local", text: $newHost).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Проверить адрес") { check(address: newHost) }.disabled(newHost.isEmpty)
+                        Button(discovery.searching ? "Остановить поиск" : "Найти модули в сети") {
+                            if discovery.searching { discovery.stop() } else { discover() }
+                        }
+                        ForEach(discovery.candidates) { candidate in
+                            Button { newHost = candidate.host; check(address: candidate.host) } label: {
+                                Label(candidate.name, systemImage: "wifi")
+                            }
+                        }
+                        if !checking, issue == nil, let message = discovery.message {
+                            Text(message).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                 }
-                Button("Изменить параметры сети") { sent = false; matched = false; issue = nil }
             }
-            if sending { ProgressView("Ожидание ответа…") }
             if let issue { Text(issue).foregroundStyle(.orange) }
-        }.navigationTitle("Сменить сеть")
-            .onChange(of: newHost) { _, _ in matched = false }
-            .onDisappear { discovery.stop() }
+            if sent {
+                Button("Изменить параметры сети") {
+                    stop()
+                    verified = nil; issue = nil; sent = false
+                }
+            }
+        }
+        .disabled(sending)
+        .navigationTitle("Сменить сеть")
+        .onChange(of: ssid) { _, _ in password = ""; issue = nil }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && sent && verified == nil { discover() }
+        }
+        .onDisappear { stop(); password = "" }
     }
+
     private func send() async {
-        guard let device else { return }
+        guard let device, !sending else { return }
         sending = true
+        issue = nil
+        expectedID = device.moduleID
+        sourceHost = device.host
+        acknowledged = false
         defer { sending = false; password = "" }
         do {
-            var targetHost = device.host
-            let info: ModuleInfo
-            do { info = try await store.api.info(host: targetHost) }
-            catch {
-                guard let expected = device.moduleID, targetHost != "192.168.4.1" else { throw error }
-                let fallback = try await store.api.info(host: "192.168.4.1")
-                guard fallback.moduleID == expected, fallback.wifiMode == "AP" else {
-                    issue = "Точка доступа принадлежит другому модулю. Настройки не отправлены."
+            let target = try await ModuleWiFi.send(api: store.api, host: device.host,
+                                                  expectedID: expectedID, ssid: ssid, password: password)
+            expectedID = target.info.moduleID ?? expectedID
+            sourceHost = target.host
+            acknowledged = true
+        } catch CloudProvisioner.Failure.wifiDeliveryUnknown {
+            issue = ModuleWiFi.message(CloudProvisioner.Failure.wifiDeliveryUnknown)
+        } catch {
+            issue = ModuleWiFi.message(error)
+            return
+        }
+        newHost = ""
+        verified = nil
+        sent = true
+        discover()
+    }
+
+    private func stop() {
+        verification?.cancel()
+        verification = nil
+        discovery.stop()
+        checking = false
+    }
+
+    private func discover() {
+        stop()
+        discovery.start()
+        guard let expectedID else { return }
+        checking = true
+        verification = Task { @MainActor in
+            defer { if !Task.isCancelled { checking = false } }
+            var assignedIP: String?
+            let deadline = Date().addingTimeInterval(65)
+            while !Task.isCancelled && Date() < deadline {
+                do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
+                if !discovery.searching { discovery.start() }
+                var seen = Set<String>()
+                let candidates = [assignedIP, sourceHost, ModuleWiFi.bonjourName(expectedID), ModuleWiFi.hotspot].compactMap { $0 }
+                    + discovery.candidates.map(\.host)
+                for address in candidates where seen.insert(address).inserted {
+                    guard !Task.isCancelled else { return }
+                    guard let info = try? await store.api.probe(host: address),
+                          info.moduleID == expectedID else { continue }
+                    guard !Task.isCancelled else { return }
+                    if let ip = info.homeIP, DieselPilotAPI.allowedHost(ip) { assignedIP = ip }
+                    if let problem = info.connectionProblem(expectedID: expectedID, ssid: ssid) {
+                        issue = problem
+                        if info.wifiError != nil { discovery.stop(); return }
+                        if info.wifiState == "connecting" || info.wifiState == "joined" { break }
+                    } else {
+                        verified = .init(host: address, info: info)
+                        issue = nil; discovery.stop()
+                        return
+                    }
+                }
+            }
+            if !Task.isCancelled {
+                discovery.stop()
+                issue = "Подключение не подтверждено. Проверьте Wi‑Fi на iPhone и повторите поиск. Если модуль вернулся в Diesel-Pilot, подключитесь к этой сети и проверьте параметры."
+            }
+        }
+    }
+
+    private func check(address: String) {
+        stop()
+        let candidate = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        checking = true
+        issue = nil
+        verification = Task { @MainActor in
+            defer { if !Task.isCancelled { checking = false } }
+            do {
+                let info = try await store.api.info(host: candidate)
+                guard !Task.isCancelled, candidate == newHost.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                if let problem = info.connectionProblem(expectedID: expectedID, ssid: ssid) {
+                    issue = problem
                     return
                 }
-                targetHost = "192.168.4.1"
-                info = fallback
+                verified = .init(host: candidate, info: info)
+            } catch {
+                if !Task.isCancelled { issue = "Модуль не ответил. Проверьте адрес и подключение к сети." }
             }
-            if let expected = device.moduleID, info.moduleID != expected {
-                issue = "По сохранённому адресу найден другой модуль. Настройки не отправлены."
-                return
-            }
-            try await store.api.configureWiFi(host: targetHost, ssid: ssid, password: password, deviceName: info.hostname ?? "DieselPilot")
-            issue = nil
-        } catch CloudProvisioner.Failure.secureWiFiUnavailable {
-            issue = "Защищённая настройка недоступна. Проверьте связь с модулем и обновите его прошивку."
-            return
-        } catch CloudProvisioner.Failure.invalidWiFi {
-            issue = "Проверьте длину имени сети и пароля Wi‑Fi."
-            return
-        } catch { issue = "Не удалось подтвердить отправку. Проверьте модуль в новой сети." }
-        newHost = ""
-        sent = true
+        }
     }
-    private func check() async {
-        sending = true; defer { sending = false }
-        let candidate = newHost
-        do {
-            let info = try await store.api.info(host: candidate)
-            guard candidate == newHost else { return }
-            guard info.wifiMode == "STA" else { matched = false; issue = "Модуль пока не подключён к домашней сети."; return }
-            if let expected = device?.moduleID, info.moduleID != expected {
-                matched = false; issue = "Найден другой модуль. Проверьте адрес."; return
-            }
-            matched = true; issue = nil
-        } catch { matched = false; issue = "Модуль не найден. Проверьте адрес и подключение к сети." }
+
+    private func save(_ target: ModuleWiFi.Target) {
+        guard let index = store.devices.firstIndex(where: { $0.id == deviceID }),
+              target.info.connectionProblem(expectedID: store.devices[index].moduleID, ssid: ssid) == nil else { return }
+        store.devices[index].host = target.host
+        store.devices[index].moduleID = target.info.moduleID ?? expectedID
+        store.devices[index].enteredSSID = target.info.wifiSSID ?? (acknowledged ? ssid : nil)
+        store.status = nil
+        store.moduleOnline = false
+        dismiss()
     }
 }

@@ -32,6 +32,8 @@ bool CloudChannel::begin(const String& host, uint16_t port, const String& device
     config.headers = headers_.c_str();
     config.cert_pem = trustedRoot;
     config.skip_cert_common_name_check = false;
+    // The default WebSocket stack overflowed during the TLS handshake on ESP32.
+    config.task_stack = 16 * 1024;
     config.buffer_size = 512;
     client_ = esp_websocket_client_init(&config);
     if (!client_) { vQueueDelete(queue_); queue_ = nullptr; return false; }

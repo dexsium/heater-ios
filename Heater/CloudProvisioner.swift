@@ -2,7 +2,16 @@ import Foundation
 import CryptoKit
 
 enum CloudProvisioner {
-    enum Failure: Error { case invalidSession, invalidServer, invalidModule, response, secureWiFiUnavailable, invalidWiFi }
+    enum Failure: Error { case invalidSession, invalidServer, invalidModule, response, secureWiFiUnavailable, invalidWiFi, wifiDeliveryUnknown }
+    private struct WiFiAcknowledgement: Decodable {
+        let configured: Bool?
+        let accepted: Bool?
+    }
+
+    static func checkWiFiAcknowledgement(_ data: Data) throws {
+        guard let reply = try? JSONDecoder().decode(WiFiAcknowledgement.self, from: data),
+              reply.accepted == true || reply.configured == true else { throw Failure.response }
+    }
 
     struct PairSession: Decodable {
         let publicKey: String
@@ -61,7 +70,12 @@ enum CloudProvisioner {
         catch { throw Failure.secureWiFiUnavailable }
         let session = try JSONDecoder().decode(PairSession.self, from: data)
         let body = try wifiEnvelope(ssid: ssid, password: password, deviceName: deviceName, pairSession: session)
-        _ = try await request(moduleHost: moduleHost, path: "/api/wifi/setup", method: "POST", body: body)
+        do {
+            let reply = try await request(moduleHost: moduleHost, path: "/api/wifi/setup", method: "POST", body: body)
+            try checkWiFiAcknowledgement(reply)
+        } catch let error as URLError where [.networkConnectionLost, .timedOut, .notConnectedToInternet].contains(error.code) {
+            throw Failure.wifiDeliveryUnknown
+        }
     }
 
     private static func seal(_ object: [String: Any], pairSession: PairSession) throws -> Data {

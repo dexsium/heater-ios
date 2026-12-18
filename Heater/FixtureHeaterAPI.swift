@@ -5,13 +5,17 @@ import Foundation
 actor FixtureHeaterAPI: HeaterAPI {
     private var statusCount = 0
     private var configured = ProcessInfo.processInfo.arguments.contains("-ui-mock-already-network")
+    private var attempted = false
     private let failSearch = ProcessInfo.processInfo.arguments.contains("-ui-mock-no-module")
     private let pairTimeout = ProcessInfo.processInfo.arguments.contains("-ui-mock-pair-timeout")
     private let noModule = ProcessInfo.processInfo.arguments.contains("-ui-mock-offline")
     func info(host: String) async throws -> ModuleInfo {
         if failSearch { throw URLError(.notConnectedToInternet) }
         let mode = configured ? "STA" : "AP"
-        return try JSONDecoder().decode(ModuleInfo.self, from: Data("{\"hostname\":\"ESP32\",\"wifiMode\":\"\(mode)\"}".utf8))
+        var data: [String: Any] = ["hostname": "ESP32", "wifiMode": mode, "wifiScan": true, "version": "1.3.1", "firmwareBuild": 2]
+        if configured { data["wifiSSID"] = "Garage" }
+        if attempted && !configured { data["wifiError"] = "auth" }
+        return try JSONDecoder().decode(ModuleInfo.self, from: JSONSerialization.data(withJSONObject: data))
     }
     func status(host: String) async throws -> HeaterStatus {
         if noModule { throw URLError(.notConnectedToInternet) }
@@ -30,6 +34,7 @@ actor FixtureHeaterAPI: HeaterAPI {
         return Data("OK".utf8)
     }
     func configureWiFi(host: String, ssid: String, password: String, deviceName: String) async throws {
+        attempted = true
         configured = password == "correct-password"
     }
 }

@@ -25,9 +25,7 @@ struct SetupView: View {
     @State private var hotspotCheckTask: Task<Void, Never>?
     @State private var awaitingHotspot = false
     @State private var pairingModuleOnline = false
-    @State private var availableNetworks: [String] = []
-    @State private var scanningNetworks = false
-    @State private var networkScanMessage: String?
+    @State private var submittedHost = ""
     @State private var cloudAddress = CloudDefaults.address
     @State private var cloudToken = ""
     @State private var cloudRegistration: CloudDeviceRegistration?
@@ -55,17 +53,9 @@ struct SetupView: View {
                         Text("Автопоиск доступен для модулей с поддержкой DieselPilot Bonjour. Для остальных укажите адрес вручную.").font(.footnote).foregroundStyle(.secondary)
                     case 1:
                         Text("Домашняя сеть").font(.title.bold())
-                        Text("Введите имя сети 2,4 ГГц. Настройку выполняйте в доверенной сети.")
-                        if scanningNetworks { ProgressView("Поиск сетей Wi‑Fi…") }
-                        ForEach(availableNetworks, id: \.self) { network in
-                            Button { ssid = network } label: {
-                                Label(network, systemImage: ssid == network ? "checkmark.circle.fill" : "wifi")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        if let networkScanMessage { Text(networkScanMessage).font(.footnote).foregroundStyle(.secondary) }
-                        Button("Обновить список сетей") { Task { await scanNetworks() } }.disabled(scanningNetworks)
-                        TextField("Имя сети Wi‑Fi", text: $ssid).textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
+                        Text("Выберите сеть 2,4 ГГц или введите имя скрытой сети. Настройку выполняйте в доверенной сети.")
+                        WiFiNetworkPicker(host: host, expectedID: expectedModuleID, ssid: $ssid)
+                        TextField("Имя сети Wi‑Fi", text: $ssid).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                         HStack {
                             Group {
                                 if showPassword { TextField("Пароль", text: $password) }
@@ -75,7 +65,7 @@ struct SetupView: View {
                                 .accessibilityLabel(showPassword ? "Скрыть пароль" : "Показать пароль")
                         }
                         Button("Передать настройки") { Task { await sendWiFi() } }.buttonStyle(ActionStyle()).disabled(ssid.isEmpty)
-                        Button("Модуль уже в домашней сети") { step = 3 }
+                        if foundInHomeNetwork { Button("Оставить текущую сеть") { ssid = ""; password = ""; step = 3 } }
                     case 2:
                         Text("Подключение модуля").font(.title.bold())
                         Label(deliveryConfirmed ? "Настройки переданы" : "Передача настроек не подтверждена", systemImage: deliveryConfirmed ? "checkmark.circle" : "questionmark.circle")
@@ -95,7 +85,7 @@ struct SetupView: View {
                                 Label(candidate.name, systemImage: "wifi").frame(maxWidth: .infinity, alignment: .leading)
                             }.accessibilityHint("Проверить найденный модуль")
                         }
-                        Button("Изменить параметры сети") { step = 1; error = nil }
+                        Button("Изменить параметры сети") { previousStep() }
                         if error != nil { Button("Не удалось подключиться к Wi‑Fi") { step = 7; error = nil } }
                     case 3:
                         Text("Привязка отопителя").font(.title.bold())
@@ -136,7 +126,7 @@ struct SetupView: View {
                     default:
                         Text("Не удалось подключиться к Wi‑Fi").font(.title.bold())
                         Text("Проверьте имя сети и пароль. Выберите сеть 2,4 ГГц и повторите настройку.").foregroundStyle(.secondary)
-                        Button("Изменить параметры сети") { step = 1; error = nil }.buttonStyle(ActionStyle())
+                        Button("Изменить параметры сети") { previousStep() }.buttonStyle(ActionStyle())
                     }
                     if working { ProgressView("Ожидание ответа…") }
                     if let error { Text(error).foregroundStyle(.orange) }
@@ -148,6 +138,7 @@ struct SetupView: View {
                         ToolbarItem(placement: .topBarTrailing) { Button("Назад") { previousStep() } }
                     }
                 }
+                .onChange(of: ssid) { _, _ in password = "" }
                 .onChange(of: host) { _, _ in confirmModule = false }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active && awaitingHotspot && step == 0 { startHotspotCheck() }
@@ -156,28 +147,22 @@ struct SetupView: View {
                     if step == 2 { Task { await matchDiscoveredModule() } }
                 }
                 .task(id: step) {
-                    if step == 1 { await scanNetworks(); return }
                     while step == 2 && !Task.isCancelled {
                         if !discovery.searching { discovery.start() }
-                        try? await Task.sleep(nanoseconds: 12_000_000_000)
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        guard !Task.isCancelled, step == 2, !working, !matchingModule, let expectedModuleID else { continue }
+                        if let info = try? await store.api.probe(host: submittedHost), info.moduleID == expectedModuleID,
+                           !Task.isCancelled, step == 2, !working {
+                            if info.wifiError != nil { error = info.wifiProblem; discovery.stop(); return }
+                            if let ip = info.homeIP, DieselPilotAPI.allowedHost(ip) { host = ip }
+                            if info.wifiState == "connecting" || info.wifiState == "joined" {
+                                error = info.connectionProblem(expectedID: expectedModuleID, ssid: ssid)
+                            }
+                        }
+                        await matchDiscoveredModule()
                     }
                 }
                 .onDisappear { discovery.stop(); pairingTask?.cancel(); hotspotCheckTask?.cancel() }
-        }
-    }
-    func scanNetworks() async {
-        guard !scanningNetworks else { return }
-        scanningNetworks = true
-        defer { scanningNetworks = false }
-        do {
-            let data = try await store.api.request(host: host, path: "/api/wifi/networks", query: [], timeout: 20)
-            let response = try JSONDecoder().decode(WiFiScanResponse.self, from: data)
-            var seen = Set<String>()
-            availableNetworks = response.networks.filter { !$0.isEmpty && $0 != "Diesel-Pilot" && seen.insert($0).inserted }
-            networkScanMessage = availableNetworks.isEmpty ? "Сети не найдены. Можно ввести название вручную." : "Выберите домашнюю сеть 2,4 ГГц или введите название вручную."
-        } catch {
-            availableNetworks = []
-            networkScanMessage = "Список сетей недоступен. Введите название вручную."
         }
     }
     func connectHotspot() {
@@ -234,17 +219,24 @@ struct SetupView: View {
         } catch { self.error = nil; step = 6 }
     }
     func sendWiFi() async {
+        guard !working else { return }
         working = true; defer { working = false; password = "" }
+        submittedHost = host
+        deliveryConfirmed = false
+        error = nil
         do {
-            try await store.api.configureWiFi(host: host, ssid: ssid, password: password, deviceName: moduleName)
-            deliveryConfirmed = true; error = nil; step = 2
-        } catch CloudProvisioner.Failure.secureWiFiUnavailable {
-            deliveryConfirmed = false
-            self.error = "Защищённая настройка недоступна. Проверьте связь с модулем и обновите его прошивку."
-        } catch CloudProvisioner.Failure.invalidWiFi {
-            deliveryConfirmed = false
-            self.error = "Проверьте длину имени сети и пароля Wi‑Fi."
-        } catch { deliveryConfirmed = false; self.error = "Не удалось подтвердить отправку. Модуль мог перезагрузиться; проверьте его в домашней сети."; step = 2 }
+            let target = try await ModuleWiFi.send(api: store.api, host: host, expectedID: expectedModuleID,
+                                                  ssid: ssid, password: password)
+            submittedHost = target.host
+            expectedModuleID = target.info.moduleID ?? expectedModuleID
+            deliveryConfirmed = true
+        } catch CloudProvisioner.Failure.wifiDeliveryUnknown {
+            self.error = ModuleWiFi.message(CloudProvisioner.Failure.wifiDeliveryUnknown)
+        } catch {
+            self.error = ModuleWiFi.message(error)
+            return
+        }
+        step = 2
     }
     func checkAfterWiFi() async {
         working = true; defer { working = false }
@@ -252,22 +244,22 @@ struct SetupView: View {
         do {
             let info = try await store.api.info(host: candidate)
             guard candidate == host else { return }
-            guard info.wifiMode == "STA" else { error = "Модуль пока не подключён к домашней сети."; return }
-            if let expectedModuleID, info.moduleID != expectedModuleID {
-                error = "Найден другой модуль. Продолжаем поиск."; return
+            if let problem = info.connectionProblem(expectedID: expectedModuleID, ssid: ssid) {
+                error = problem; return
             }
+            discovery.stop()
             error = nil; confirmModule = true; step = 3
         }
         catch { self.error = "Модуль не найден. Проверьте сеть и адрес. При неверном пароле вернитесь к настройке Wi‑Fi." }
     }
     func matchDiscoveredModule() async {
-        guard step == 2, !matchingModule, let expectedModuleID else { return }
+        guard step == 2, !Task.isCancelled, !working, !matchingModule, let expectedModuleID else { return }
         matchingModule = true
         defer { matchingModule = false }
         for candidate in discovery.candidates {
             guard step == 2, !Task.isCancelled else { return }
             if let info = try? await store.api.info(host: candidate.host),
-               info.wifiMode == "STA", info.moduleID == expectedModuleID {
+               !Task.isCancelled, step == 2, !working, info.connectionProblem(expectedID: expectedModuleID, ssid: ssid) == nil {
                 host = candidate.host
                 discovery.stop()
                 confirmModule = true
@@ -395,14 +387,10 @@ struct SetupView: View {
         switch step {
         case 5, 6: step = 0
         case 1: step = 5
-        case 2, 7: step = 1
+        case 2, 7: discovery.stop(); host = submittedHost; step = 1
         case 3: step = foundInHomeNetwork ? 5 : 2
         case 4: step = 3
         default: step = 0
         }
     }
-}
-
-private struct WiFiScanResponse: Decodable {
-    let networks: [String]
 }

@@ -9,6 +9,15 @@
  
  // Commands
  #define CMD_WAKEUP 0x23
+@@ -113,7 +113,7 @@
+ // GLOBAL VARIABLES
+ // ═══════════════════════════════════════════════════════════════════════════
+ 
+-String version = "1.3";
++String version = "1.3.1";
+ 
+ // WiFi
+ String apSSID = "Diesel-Pilot";
 @@ -155,6 +155,7 @@
  // Age only a frame that actually reports heater state.
  unsigned long radioStateUpdate = 0;
@@ -33,17 +42,29 @@
              radioStateValid = true;
              addErrorToHistory(heaterStatus.errorCode);
              if(mqttEnabled && mqtt.connected()) publishMQTT();
-@@ -814,6 +817,9 @@
+@@ -812,18 +815,9 @@
+     if(mqttEnabled) connectMQTT();
+ }
  
- void handleAPI_Info() {
-     String json = "{";
-+    char moduleID[17];
-+    snprintf(moduleID, sizeof(moduleID), "%012llX", static_cast<unsigned long long>(ESP.getEfuseMac()));
-+    json += "\"moduleID\":\"" + String(moduleID) + "\",";
-     json += "\"hostname\":\"" + deviceName + "\",";
-     json += "\"wifiMode\":\"" + String(useAP ? "AP" : "STA") + "\",";
-     json += "\"ip\":\"" + (useAP ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\",";
-@@ -843,6 +849,8 @@
+-void handleAPI_Info() {
+-    String json = "{";
+-    json += "\"hostname\":\"" + deviceName + "\",";
+-    json += "\"wifiMode\":\"" + String(useAP ? "AP" : "STA") + "\",";
+-    json += "\"ip\":\"" + (useAP ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\",";
+-    json += "\"mqtt\":\"" + String(mqttEnabled && mqtt.connected() ? "Connected" : "Disconnected") + "\",";
+-    json += "\"ota\":\"" + String(otaEnabled ? "Enabled" : "Disabled") + "\",";
+-    json += "\"uptime\":\"" + String(millis() / 1000 / 60) + " min\",";
+-    json += "\"version\":\"" + version + "\"";
+-    json += "}";
+-    server.send(200, "application/json", json);
+-}
++#include "wifi_join.h"
++
++void handleAPI_Info() { heater_wifi::info(); }
+ 
+ void handleAPI_Reboot() {
+     server.send(200, "text/plain", "Rebooting...");
+@@ -843,6 +837,8 @@
  // ═══════════════════════════════════════════════════════════════════════════
  // SETUP
  // ═══════════════════════════════════════════════════════════════════════════
@@ -52,7 +73,52 @@
  
  void setup() {
      Serial.begin(115200);
-@@ -944,7 +952,7 @@
+@@ -904,43 +900,7 @@
+     else if(heaterVersion == "V1") cc1101_init_V1();
+     else cc1101_init();
+ 
+-    WiFi.setHostname(deviceName.c_str());
+-
+-    // WiFi connect
+-    if(staSSID.length() > 0) {
+-        Serial.println("Connecting to WiFi: " + staSSID);
+-        displayLine2 = "WiFi: " + staSSID; updateDisplay();
+-        WiFi.begin(staSSID.c_str(), staPassword.c_str());
+-        int attempts = 0;
+-        while(WiFi.status() != WL_CONNECTED && attempts < 20) { delay(500); Serial.print("."); attempts++; }
+-        if(WiFi.status() == WL_CONNECTED) {
+-            useAP = false;
+-            Serial.println("\n✅ WiFi: " + WiFi.localIP().toString());
+-            displayLine2 = "IP:"; displayLine3 = WiFi.localIP().toString();
+-        } else {
+-            Serial.println("\n❌ WiFi failed, starting AP");
+-            useAP = true;
+-        }
+-    }
+-
+-    if(useAP) {
+-        WiFi.softAP(apSSID.c_str(), apPassword.c_str());
+-        Serial.println("✅ AP: " + apSSID + " / " + WiFi.softAPIP().toString());
+-        displayLine2 = "AP: " + apSSID;
+-        displayLine3 = WiFi.softAPIP().toString();
+-    }
+-
+-    // A module-specific hostname avoids collisions when multiple boards are present.
+-    // Bonjour advertises discovery only; clients must still verify the API response.
+-    if (!useAP) {
+-        char mdnsName[32];
+-        snprintf(mdnsName, sizeof(mdnsName), "dieselpilot-%08lx",
+-                 (unsigned long)(ESP.getEfuseMac() & 0xffffffffUL));
+-        if (MDNS.begin(mdnsName)) {
+-            MDNS.addService("dieselpilot", "tcp", 80);
+-            MDNS.addServiceTxt("dieselpilot", "tcp", "api", "1");
+-        }
+-    }
++    heater_wifi::boot();
+ 
+     displayLine4 = heaterPaired ? (heaterVersion + " Paired!") : (heaterVersion + " Not paired");
+     updateDisplay();
+@@ -957,13 +917,14 @@
      server.on("/api/cmd",          handleAPI_Command);
      server.on("/api/pair/auto",    handleAPI_PairAuto);
      server.on("/api/pair/manual",  handleAPI_PairManual);
@@ -61,7 +127,6 @@
      server.on("/api/mqtt",         handleAPI_MQTT);
      server.on("/api/factory",      handleAPI_Factory);
      server.on("/api/reboot",       handleAPI_Reboot);
-@@ -964,6 +972,7 @@
      // OTA endpoints
      server.on("/api/ota/status",   handleAPI_OTAStatus);
      server.on("/api/ota/config",   handleAPI_OTAConfig);
@@ -69,11 +134,12 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -981,6 +990,7 @@
+@@ -981,6 +942,8 @@
      // Expire before timer rollover can make an old state appear fresh again.
      if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
      server.handleClient();
-+    cloudTick();
++    heater_wifi::tick();
++    if (!heater_wifi::busy()) cloudTick();
      // MQTT
      if(mqttEnabled && !mqtt.connected()) {
          if(millis() - lastMQTTRetry > mqttRetryInterval) {

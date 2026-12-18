@@ -5,6 +5,7 @@
 // itself is not authenticated: an active local-network impersonator can act
 // as a man in the middle. Do not claim stronger device identity verification.
 #include <Preferences.h>
+#include "wifi_join.h"
 #include <cJSON.h>
 #include <esp_system.h>
 #include <mbedtls/base64.h>
@@ -73,6 +74,7 @@ static bool cloudValidWifiPassword(const char* value) {
 }
 
 static void cloudStartPairing(bool wifi) {
+    if (heater_wifi::busy()) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
     Preferences existing;
     if (!existing.begin("heater-cloudcfg", false)) { server.send(503, "application/json", "{}"); return; }
     const bool configured = existing.isKey("config");
@@ -156,34 +158,14 @@ static void cloudSavePairing(bool wifi) {
         ok = ok && cJSON_IsString(ssid) && ssid->valuestring && strlen(ssid->valuestring) > 0 && strlen(ssid->valuestring) <= 32 &&
              cJSON_IsString(password) && cloudValidWifiPassword(password->valuestring) &&
              cJSON_IsString(name) && name->valuestring && strlen(name->valuestring) > 0 && strlen(name->valuestring) <= 63;
-        if (ok) {
-            // Write the SSID last, so a failed password/name write does not
-            // intentionally switch to a new network with incomplete data.
-            const char* s = ssid->valuestring;
-            const char* p = password->valuestring;
-            const char* n = name->valuestring;
-            const String oldName = prefs.getString("deviceName", "DieselPilot");
-            const String oldPassword = prefs.getString("staPass", "");
-            const String oldSSID = prefs.getString("staSSID", "");
-            prefs.putString("deviceName", n);
-            prefs.putString("staPass", p);
-            ok = prefs.getString("deviceName", "") == n && prefs.getString("staPass", "\xff") == p;
-            if (ok) {
-                prefs.putString("staSSID", s);
-                ok = prefs.getString("staSSID", "") == s;
-            }
-            if (!ok) {
-                // Best-effort rollback if NVS rejects any of the writes.
-                prefs.putString("deviceName", oldName);
-                prefs.putString("staPass", oldPassword);
-                prefs.putString("staSSID", oldSSID);
-            }
-        }
+        if (ok) ok = heater_wifi::enqueue(ssid->valuestring, password->valuestring, name->valuestring);
+        if (cJSON_IsString(password) && password->valuestring)
+            mbedtls_platform_zeroize(password->valuestring, strlen(password->valuestring));
         cJSON_Delete(config); mbedtls_platform_zeroize(plaintext, sizeof(plaintext));
         if (!ok) { server.send(403, "application/json", "{\"error\":\"invalid\"}"); return; }
         cloudEndPairing(); server.sendHeader("Cache-Control", "no-store");
-        server.send(200, "application/json", "{\"configured\":true}");
-        delay(200); ESP.restart(); return;
+        server.send(202, "application/json", "{\"accepted\":true}");
+        return;
     }
     cJSON* host = config ? cJSON_GetObjectItemCaseSensitive(config, "host") : nullptr;
     cJSON* port = config ? cJSON_GetObjectItemCaseSensitive(config, "port") : nullptr;
@@ -214,8 +196,21 @@ static void cloudSavePairing(bool wifi) {
 static void cloudProvisionRoutes() {
     server.on("/api/wifi/networks", HTTP_GET, []() {
         server.sendHeader("Cache-Control", "no-store");
-        if (!useAP) { server.send(403, "application/json", "{\"error\":\"setup_only\"}"); return; }
-        const int count = WiFi.scanNetworks(false, false);
+        if (heater_wifi::busy()) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
+        // Only serve the setup AP or peers on the directly connected LAN.
+        const uint32_t mask = useAP ? uint32_t(IPAddress(255,255,255,0)) : uint32_t(WiFi.subnetMask());
+        const uint32_t own = useAP ? uint32_t(WiFi.softAPIP()) : uint32_t(WiFi.localIP());
+        const uint32_t peer = uint32_t(server.client().remoteIP());
+        if (!mask || !own || !peer || ((own ^ peer) & mask)) {
+            server.send(403, "application/json", "{}"); return;
+        }
+        static uint32_t lastScan = 0;
+        static String cached;
+        if (lastScan && uint32_t(millis() - lastScan) < 8000u && !cached.isEmpty()) {
+            server.send(200, "application/json", cached); return;
+        }
+        const int count = WiFi.scanNetworks(false, false, false, 150);
+        if (count < 0) { WiFi.scanDelete(); server.send(503, "application/json", "{\"error\":\"scan_failed\"}"); return; }
         cJSON* root = cJSON_CreateObject();
         cJSON* networks = root ? cJSON_AddArrayToObject(root, "networks") : nullptr;
         if (!networks) { if (root) cJSON_Delete(root); WiFi.scanDelete(); server.send(503, "application/json", "{}"); return; }
@@ -224,7 +219,7 @@ static void cloudProvisionRoutes() {
             if (!name.isEmpty() && name.length() <= 32 && name != "Diesel-Pilot") cJSON_AddItemToArray(networks, cJSON_CreateString(name.c_str()));
         }
         char* body = cJSON_PrintUnformatted(root);
-        if (body) { server.send(200, "application/json", body); cJSON_free(body); }
+        if (body) { cached = body; lastScan = millis(); server.send(200, "application/json", body); cJSON_free(body); }
         else server.send(503, "application/json", "{}");
         cJSON_Delete(root);
         WiFi.scanDelete();

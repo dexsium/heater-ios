@@ -49,6 +49,11 @@ struct AddressChangeView: View {
             if let expected = store.devices.first(where: { $0.id == deviceID })?.moduleID, info.moduleID != expected {
                 checked = false; message = "Найден другой модуль. Проверьте адрес."; return
             }
+            guard info.wifiMode == "STA" else {
+                checked = false
+                message = info.wifiProblem ?? "Модуль ещё не в домашней сети. Откройте «Сменить сеть» для настройки Wi‑Fi."
+                return
+            }
             checked = true; message = nil
         }
         catch { checked = false; message = "Модуль не найден. Проверьте адрес и доступ к сети." }
