@@ -11,8 +11,9 @@ final class MaintenanceTests: XCTestCase {
         let reset = app.buttons["Полный сброс"]
         XCTAssertTrue(reset.waitForExistence(timeout: 10))
         reset.tap()
-        let confirm = app.buttons["Сбросить демоустройство"]
+        let confirm = app.alerts.buttons["Сбросить демоустройство"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.alerts.buttons["Отмена"].exists)
         confirm.tap()
         XCTAssertTrue(app.staticTexts["Добавьте отопитель"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["demoBanner"].exists)
@@ -29,10 +30,12 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         expectation(for: NSPredicate(format: "value == %@", "126 °C"), evaluatedWith: card)
         waitForExpectations(timeout: 10)
+        capture("01-dashboard-before-refresh")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.23))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 260)))
         expectation(for: NSPredicate(format: "value == %@", "87 °C"), evaluatedWith: card)
         waitForExpectations(timeout: 12)
+        capture("02-dashboard-after-refresh")
         app.buttons["Настройки"].tap()
         let service = app.buttons["Обслуживание"]
         XCTAssertTrue(service.waitForExistence(timeout: 10))
@@ -41,11 +44,22 @@ final class MaintenanceTests: XCTestCase {
         let reset = app.buttons["factoryReset"]
         XCTAssertTrue(reset.waitForExistence(timeout: 10))
         reset.tap()
-        let erase = app.buttons["Стереть настройки и отвязать"]
+        let erase = app.alerts.buttons["Стереть настройки и отвязать"]
         XCTAssertTrue(erase.waitForExistence(timeout: 10))
-        app.buttons["Отмена"].tap()
+        let cancel = app.alerts.buttons["Отмена"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        capture("03-reset-confirmation")
+        cancel.tap()
         XCTAssertTrue(erase.waitForNonExistence(timeout: 5))
         XCTAssertTrue(reset.isEnabled)
         XCTAssertTrue(app.buttons["Удалить из приложения"].isEnabled)
+        capture("04-maintenance-after-cancel")
+    }
+
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
     }
 }

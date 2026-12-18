@@ -243,14 +243,14 @@ private struct ServiceView: View {
         }.navigationTitle("Обслуживание")
             .interactiveDismissDisabled(working)
             .navigationBarBackButtonHidden(working)
-            .confirmationDialog("Сбросить «\(device?.name ?? "Отопитель")»?", isPresented: $confirmReset, titleVisibility: .visible) {
+            .alert("Сбросить «\(device?.name ?? "Отопитель")»?", isPresented: $confirmReset) {
                 Button("Стереть настройки и отвязать", role: .destructive) {
                     guard !working, let device else { return }
                     working = true
                     message = nil
                     Task { await reset(device) }
                 }
-                Button("Отмена", role: .cancel) {}
+                Button("Отмена", role: .cancel) { confirmReset = false }
             } message: {
                 Text("Пульт забудет Wi‑Fi, привязку отопителя и настройки. Устройство будет удалено из учётной записи и с этого iPhone. Для повторной настройки подключитесь к Diesel-Pilot. Отменить сброс нельзя.")
             }

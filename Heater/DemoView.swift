@@ -107,7 +107,7 @@ struct DemoView: View {
                     Button { showPages = true } label: { Image(systemName: "square.grid.2x2") }.accessibilityLabel("Все экраны демо")
                 }
             }
-            .confirmationDialog("Сбросить демоустройство?", isPresented: $confirmReset, titleVisibility: .visible) {
+            .alert("Сбросить демоустройство?", isPresented: $confirmReset) {
                 Button("Сбросить демоустройство", role: .destructive) {
                     temperature = 35
                     level = 3
@@ -121,7 +121,7 @@ struct DemoView: View {
                     connectionNotice = false
                     page = .welcome
                 }
-                Button("Отмена", role: .cancel) {}
+                Button("Отмена", role: .cancel) { confirmReset = false }
             } message: {
                 Text("Сбросятся только данные демо. Настройки настоящего пульта сохранятся.")
             }
