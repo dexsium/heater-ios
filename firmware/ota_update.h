@@ -177,7 +177,12 @@ static void tick() {
     OtaStart start;
     if (!handle) {
         if (frame.available()) frame.release();
-        if (!cloudChannel.offer(start)) return;
+        if (!cloudChannel.offer(start)) {
+            // During trial the HTTP handler is suspended, so its idle delay
+            // is absent. Block for one tick instead of spinning until ACK.
+            if (trial) vTaskDelay(1);
+            return;
+        }
         generation = start.generation;
         offset = 0;
         transfer[0] = 0;
