@@ -126,6 +126,7 @@ private struct DeviceRow: View {
     @State private var status: HeaterStatus?
     @State private var connected = false
     @State private var attempted = false
+    @State private var issue: DeviceConnectionIssue?
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: "heater.vertical").font(.title2).foregroundStyle(amber)
@@ -143,17 +144,23 @@ private struct DeviceRow: View {
                 do {
                     let current = try await store.readStatus(for: device)
                     guard !Task.isCancelled else { return }
+                    issue = nil
                     status = current; connected = true; attempted = true
                     store.observe(device: device, status: current)
-                } catch { if !Task.isCancelled { status = nil; connected = false; attempted = true; store.observe(device: device, status: nil) } }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    issue = error as? DeviceConnectionIssue
+                    status = nil; connected = false; attempted = true
+                    store.observe(device: device, status: nil)
+                }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
     }
     private var detail: String {
         guard attempted else { return "Проверка связи…" }
-        guard connected else { return "Модуль недоступен" }
-        guard let status, status.fresh else { return "Нет ответа отопителя" }
+        guard connected else { return issue?.label ?? "Модуль недоступен" }
+        guard let status, status.fresh else { return "Модуль в сети · Нет ответа отопителя" }
         return status.russianState
     }
 }
@@ -189,7 +196,12 @@ struct Dashboard: View {
                                 Circle().fill(store.status?.fresh == true && store.status?.state != "OFF" ? Color.green : Color.gray).frame(width: 11, height: 11)
                                 Text(title).font(.title2.bold())
                             }
-                            Text(store.moduleOnline ? "Модуль в сети" : "Модуль недоступен").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
+                            if store.moduleOnline {
+                                Text("Модуль в сети").foregroundStyle(.green)
+                            } else {
+                                Text(store.connectionIssue?.explanation ?? "Проверьте подключение к сети.")
+                                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            }
                             Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
                             if store.moduleOnline, store.status?.sht31 != nil {
@@ -257,6 +269,7 @@ struct Dashboard: View {
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
                     store.status = nil
+                    store.connectionIssue = nil
                     store.moduleOnline = false
                     while !Task.isCancelled {
                         await store.refresh(device)
@@ -270,7 +283,7 @@ struct Dashboard: View {
         }.background(Color.black).alert("Внимание", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("Понятно") { store.message = nil } } message: { Text(store.message ?? "") }
     }
     var title: String {
-        guard store.moduleOnline else { return "Модуль недоступен" }
+        guard store.moduleOnline else { return store.connectionIssue?.label ?? "Модуль недоступен" }
         guard let status = store.status, status.fresh else { return "Нет ответа отопителя" }
         return status.russianState
     }

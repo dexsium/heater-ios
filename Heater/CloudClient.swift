@@ -21,45 +21,6 @@ struct CloudDeviceRegistration: Codable {
     }
 }
 
-struct CloudDeviceStatus: Codable {
-    let online: Bool
-    let state: String?
-    let radioValid: Bool?
-    let radioAgeMs: UInt64?
-    let voltage: Double?
-    let ambient: Double?
-    let setpoint: Double?
-    let pump: Double?
-    let mode: String?
-    let version: String?
-    let errorName: String?
-    let caseTemperature: Double?
-    let sht31: ControllerClimate?
-    let commandPending: Bool?
-    enum CodingKeys: String, CodingKey {
-        case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
-        case sht31
-        case caseTemperature = "case"
-    }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        online = try c.decode(Bool.self, forKey: .online)
-        state = try c.decodeIfPresent(String.self, forKey: .state)
-        radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
-        radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
-        voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
-        ambient = try c.decodeIfPresent(Double.self, forKey: .ambient)
-        setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
-        pump = try c.decodeIfPresent(Double.self, forKey: .pump)
-        mode = try c.decodeIfPresent(String.self, forKey: .mode)
-        version = try c.decodeIfPresent(String.self, forKey: .version)
-        errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
-        sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
-        caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
-        commandPending = try c.decodeIfPresent(Bool.self, forKey: .commandPending)
-    }
-}
-
 struct CloudPowerResponse: Decodable {
     let result: String
 }
@@ -78,25 +39,6 @@ struct CloudDeviceSummary: Decodable {
     enum CodingKeys: String, CodingKey { case deviceID = "device_id", moduleID = "module_id" }
 }
 private struct CloudDeviceList: Decodable { let devices: [CloudDeviceSummary] }
-
-enum CloudDefaults {
-    static let address = "https://heater-45-92-160-227.sslip.io:10444"
-    // Migration only. The previous host is never used as a network fallback.
-    static let legacyAddress = "https://heater-162-35-229-162.sslip.io:10444"
-    static func migrated(_ value: String) -> String {
-        value == legacyAddress || value == legacyAddress + "/" ? address : value
-    }
-
-    static func migrateDevices(_ devices: inout [SavedDevice]) -> Bool {
-        var changed = false
-        for index in devices.indices {
-            guard let old = devices[index].cloudBaseURL, migrated(old) != old else { continue }
-            devices[index].cloudBaseURL = address
-            changed = true
-        }
-        return changed
-    }
-}
 
 final class CloudClient {
     enum Failure: Error { case invalidURL, invalidDevice, invalidToken, notFound, conflict, response }
@@ -232,10 +174,8 @@ final class CloudClient {
         let (data, response) = try await session.data(for: request, delegate: CloudNoRedirect())
         guard let response = response as? HTTPURLResponse else { throw Failure.response }
         if response.statusCode == 404 { throw Failure.notFound }
-        if path.hasSuffix("/firmware") {
-            if response.statusCode == 409 { throw Failure.conflict }
-            if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
-        }
+        if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
+        if path.hasSuffix("/firmware"), response.statusCode == 409 { throw Failure.conflict }
         guard (200..<300).contains(response.statusCode), data.count <= 16_384 else {
             throw Failure.response
         }
@@ -297,10 +237,14 @@ enum CloudTokenStore {
 
     static func load(account: String) throws -> String? {
         if let current = try read(account: account) { return current }
-        guard account == CloudDefaults.address,
-              let existing = try read(account: CloudDefaults.legacyAddress) else { return nil }
-        try save(existing, account: account)
-        return existing
+        guard account == CloudDefaults.address else { return nil }
+        for previous in CloudDefaults.previousAccounts {
+            if let existing = try read(account: previous) {
+                try save(existing, account: account)
+                return existing
+            }
+        }
+        return nil
     }
 
     private static func read(account: String) throws -> String? {

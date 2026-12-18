@@ -1,0 +1,19 @@
+name: Swift telemetry
+on:
+  push:
+    branches: [main, work/secure-wifi-setup]
+    paths: ['Heater/DeviceConnection.swift', 'Heater/DeviceTelemetry.swift', 'Heater/ControllerClimate.swift', 'scripts/check-telemetry.swift', '.github/workflows/swift-telemetry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Миграция и показания пульта
+        run: |
+          swiftc --version
+          swiftc -frontend -parse Heater/*.swift HeaterTests/*.swift
+          swiftc -swift-version 5 Heater/DeviceConnection.swift Heater/DeviceTelemetry.swift Heater/ControllerClimate.swift scripts/check-telemetry.swift -o "$RUNNER_TEMP/check-telemetry"
+          "$RUNNER_TEMP/check-telemetry"
