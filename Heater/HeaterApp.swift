@@ -47,19 +47,23 @@ struct DeviceList: View {
                     }
                 }.padding()
             }.background(Color.black).navigationTitle("Мои устройства")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showingDemo = true } label: {
+                            Text("Демо")
+                                .font(.body.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: 56, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("openDemo")
+                        .accessibilityHint("Открывает демонстрацию без управления вашим отопителем")
+                    }
+                }
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 10) {
                         Button("Добавить устройство") { adding = true }.buttonStyle(ActionStyle())
                         if store.devices.isEmpty {
-                            Button { showingDemo = true } label: {
-                                Text("Демо")
-                                    .frame(maxWidth: .infinity, minHeight: 50)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(amber)
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(amber).allowsHitTesting(false))
-                            .accessibilityIdentifier("openDemo")
                             Button(restoring ? "Восстанавливаем…" : "Восстановить устройства") {
                                 Task { await restoreDevices() }
                             }.disabled(restoring)

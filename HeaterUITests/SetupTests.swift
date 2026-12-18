@@ -58,7 +58,7 @@ final class SetupTests: XCTestCase {
         XCTAssertFalse(app.buttons["Начать привязку"].exists)
         save.tap()
         XCTAssertTrue(app.staticTexts["Отопитель"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["openDemo"].exists)
+        XCTAssertTrue(app.navigationBars.buttons["openDemo"].waitForExistence(timeout: 5))
     }
     func testSearchWithoutModule() {
         let app = app(extra: ["-ui-mock-no-module"])

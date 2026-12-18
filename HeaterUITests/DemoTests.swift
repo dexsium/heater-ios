@@ -17,15 +17,10 @@ final class DemoTests: XCTestCase {
             app.launchArguments = ["-ui-test-empty"]
             app.launch()
             let demo = app.buttons["openDemo"]
-            let add = app.buttons["Добавить устройство"]
             XCTAssertTrue(demo.waitForExistence(timeout: 10))
-            XCTAssertTrue(add.waitForExistence(timeout: 10))
-            guard demo.exists, add.exists else { app.terminate(); continue }
-            let buttonArea = add.frame
-            let x = side == 0 ? buttonArea.minX + 16 : buttonArea.maxX - 16
-            let point = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-                .withOffset(CGVector(dx: x, dy: demo.frame.midY))
-            point.tap()
+            guard demo.exists else { app.terminate(); continue }
+            let x: CGFloat = side == 0 ? 0.1 : 0.9
+            demo.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
             XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10), "Не сработало нажатие у края кнопки")
             app.terminate()
         }
@@ -49,12 +44,32 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(app.switches["Запуск подтверждён"].waitForExistence(timeout: 5))
     }
 
-    func testDemoHiddenWhenDeviceExists() {
+    func testDemoWithSavedDevice() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-test-device"]
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-offline"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Тестовый отопитель"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["openDemo"].exists)
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10))
+        let demo = app.navigationBars.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons.matching(identifier: "openDemo").count, 1)
+        XCTAssertGreaterThan(demo.frame.midX, app.frame.midX)
+        let devices = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        devices.name = "devices-with-demo"
+        devices.lifetime = .keepAlways
+        add(devices)
+        demo.tap()
+        XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "52,6 %")
+        let sample = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        sample.name = "demo-with-sensor"
+        sample.lifetime = .keepAlways
+        add(sample)
+        app.buttons["Назад"].tap()
+        XCTAssertTrue(device.waitForExistence(timeout: 10))
+        device.tap()
+        XCTAssertTrue(app.staticTexts["unknownHeaterState"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "Нет данных")
     }
 
     func testCaptureDemoScreens() {
