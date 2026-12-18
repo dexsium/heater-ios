@@ -17,3 +17,23 @@ struct ControllerClimate: Codable, Equatable {
     var temperatureText: String { display(temperature, "°C") }
     var humidityText: String { display(humidity, "%") }
 }
+
+/// A missing sensor or a stale radio frame affects only its own column.
+struct DashboardClimate {
+    let controller: ControllerClimate?
+    let room: Int8?
+
+    init(controller: ControllerClimate?, room: Int8?) {
+        self.controller = controller
+        self.room = room
+    }
+
+    init(status: HeaterStatus?) {
+        controller = status?.controllerClimate
+        room = status?.roomTemperature
+    }
+
+    var controllerTemperature: String { controller?.temperatureText ?? "—" }
+    var controllerHumidity: String { controller?.humidityText ?? "—" }
+    var roomTemperature: String { room.map { "\($0) °C" } ?? "—" }
+}

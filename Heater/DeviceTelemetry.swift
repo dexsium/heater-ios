@@ -24,7 +24,7 @@ struct HeaterStatus: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         state = try c.decode(String.self, forKey: .state)
         voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
-        ambient = try c.decodeIfPresent(Double.self, forKey: .ambient)
+        ambient = try? c.decode(Double.self, forKey: .ambient)
         sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
         setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
@@ -39,6 +39,10 @@ struct HeaterStatus: Decodable, Equatable {
     var controllerClimate: ControllerClimate? {
         guard let sht31, sht31.isFresh(after: ProcessInfo.processInfo.systemUptime - receivedAtUptime) else { return nil }
         return sht31
+    }
+    var roomTemperature: Int8? {
+        guard completeTelemetry, let ambient else { return nil }
+        return Int8(exactly: ambient)
     }
     var validCaseTemperature: Double? {
         guard completeTelemetry, let value = caseTemperature, value.isFinite,
@@ -122,7 +126,7 @@ struct CloudDeviceStatus: Codable {
         radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
         radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
         voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
-        ambient = try c.decodeIfPresent(Double.self, forKey: .ambient)
+        ambient = try? c.decode(Double.self, forKey: .ambient)
         setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
         pump = try c.decodeIfPresent(Double.self, forKey: .pump)
         mode = try c.decodeIfPresent(String.self, forKey: .mode)

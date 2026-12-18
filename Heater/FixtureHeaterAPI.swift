@@ -27,7 +27,10 @@ actor FixtureHeaterAPI: HeaterAPI {
         let valid = pairTimeout || arguments.contains("-ui-mock-stale") || recovering ? "false" : "true"
         let state = arguments.contains("-ui-mock-running") ? "RUNNING" : arguments.contains("-ui-mock-cooling") ? "COOLING" : arguments.contains("-ui-mock-starting") ? "STARTUP" : "OFF"
         let mode = arguments.contains("-ui-mock-power-mode") ? "MANUAL" : "AUTO"
-        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":\(pulled ? 87 : 126),\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"}".utf8))
+        let hasSensor = arguments.contains("-ui-mock-climate") ||
+            (arguments.contains("-ui-mock-attach-climate") && statusCount >= 4)
+        let sensor = hasSensor ? #","sht31":{"temperature":-3.4,"humidity":52.6,"ageMs":100}"# : ""
+        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":\(pulled ? 87 : 126),\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"\(sensor)}".utf8))
     }
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data {
         if path == "/api/wifi/networks" { return Data("{\"networks\":[\"Garage\"]}".utf8) }

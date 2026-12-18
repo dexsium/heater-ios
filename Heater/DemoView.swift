@@ -172,11 +172,10 @@ struct DemoView: View {
             VStack(spacing: 6) {
                 HStack { Circle().fill(page == .noResponse || page == .off ? Color.gray : Color.green).frame(width: 11, height: 11); Text(dashboardStatus).font(.title2.bold()) }
                 Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
-                Text(page == .noResponse ? "—°" : "9°").font(.system(size: 76, weight: .bold)).foregroundStyle(accent)
-                Text("В помещении").foregroundStyle(.secondary)
-                if page != .noResponse {
-                    ControllerClimateRow(reading: ControllerClimate(temperature: 9.4, humidity: 52.6, ageMs: 0))
-                }
+                DashboardClimateView(climate: DashboardClimate(
+                    controller: page == .noResponse ? nil : ControllerClimate(temperature: 9.4, humidity: 52.6, ageMs: 0),
+                    room: page == .noResponse ? nil : 9
+                ))
             }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: card, accent: accent) }
                 .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
             HeatExchangerCard(value: page == .noResponse ? "— °C" : "126 °C", hasData: page != .noResponse)

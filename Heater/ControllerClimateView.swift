@@ -1,40 +1,69 @@
 import SwiftUI
 
-struct ControllerClimateRow: View {
-    let reading: ControllerClimate
+/// Room and controller readings share a card, but never substitute for each other.
+struct DashboardClimateView: View {
+    let climate: DashboardClimate
+    @ScaledMetric(relativeTo: .largeTitle) private var temperatureSize: CGFloat = 44
     private let amber = Color(red: 1, green: 0.70, blue: 0.41)
-
-    private var values: some View {
-        Group {
-            Label(reading.temperatureText, systemImage: "thermometer.medium")
-                .foregroundStyle(amber)
-            Label(reading.humidityText, systemImage: "drop")
-                .foregroundStyle(Color(red: 0.50, green: 0.81, blue: 1.0))
-        }
-        .font(.subheadline.weight(.semibold))
-        .monospacedDigit()
-        .fixedSize(horizontal: true, vertical: false)
-    }
+    private let water = Color(red: 0.50, green: 0.81, blue: 1.0)
 
     var body: some View {
-        VStack(spacing: 8) {
-            Divider()
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
-                    Text("У пульта").font(.subheadline).foregroundStyle(.secondary).fixedSize()
-                    Spacer(minLength: 0)
-                    values
+        Grid(horizontalSpacing: 0, verticalSpacing: 4) {
+            GridRow {
+                Text("Пульт")
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                Text("Отопитель")
+                    .frame(minWidth: 0, maxWidth: .infinity)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+
+            GridRow {
+                temperature(climate.controllerTemperature, available: climate.controller != nil,
+                            label: "Температура у пульта", id: "controllerTemperature")
+                temperature(climate.roomTemperature, available: climate.room != nil,
+                            label: "Температура в помещении от отопителя", id: "heaterAmbientTemperature")
+            }
+
+            GridRow {
+                HStack(spacing: 5) {
+                    Image(systemName: "drop.fill").font(.subheadline)
+                    Text(verbatim: climate.controllerHumidity)
+                        .font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 }
-                VStack(spacing: 6) {
-                    Text("У пульта").font(.subheadline).foregroundStyle(.secondary)
-                    values
-                }
+                .foregroundStyle(climate.controller == nil ? Color.secondary : water)
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Влажность у пульта")
+                .accessibilityValue(climate.controller == nil ? "Нет данных" : climate.controllerHumidity)
+                .accessibilityIdentifier("controllerHumidity")
+
+                Text("В помещении")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 0, maxWidth: .infinity)
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Датчик пульта")
-        .accessibilityValue("Температура \(reading.temperatureText), влажность \(reading.humidityText)")
-        .accessibilityIdentifier("controllerClimate")
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .overlay {
+            Rectangle().fill(Color.white.opacity(0.15))
+                .frame(width: 1).padding(.vertical, 2)
+                .accessibilityHidden(true)
+        }
+        .padding(.top, 4)
+    }
+
+    private func temperature(_ value: String, available: Bool, label: String, id: String) -> some View {
+        Text(verbatim: value)
+            .font(.system(size: temperatureSize, weight: .bold))
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
+            .foregroundStyle(available ? amber : Color.secondary)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .accessibilityLabel(Text(verbatim: label))
+            .accessibilityValue(available ? value : "Нет данных")
+            .accessibilityIdentifier(id)
     }
 }
 

@@ -135,7 +135,7 @@ private struct DeviceRow: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if status?.completeTelemetry == true, let value = status?.ambient { Text("\(Int(value))°C").foregroundStyle(amber) }
+            if let value = status?.roomTemperature { Text("\(value)°C").foregroundStyle(amber) }
             Image(systemName: "chevron.right").foregroundStyle(.secondary)
         }.padding().background(panel, in: RoundedRectangle(cornerRadius: 18))
         .task(id: enabled) {
@@ -202,14 +202,10 @@ struct Dashboard: View {
                                 Text(store.connectionIssue?.explanation ?? "Проверьте подключение к сети.")
                                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             }
-                            Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
-                            Text("В помещении").foregroundStyle(.secondary)
-                            if store.moduleOnline, store.status?.sht31 != nil {
-                                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                    if let reading = store.status?.controllerClimate {
-                                        ControllerClimateRow(reading: reading)
-                                    }
-                                }
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                DashboardClimateView(climate: DashboardClimate(
+                                    status: store.moduleOnline ? store.status : nil
+                                ))
                             }
                         }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
                             .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")

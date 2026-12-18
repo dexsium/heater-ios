@@ -119,7 +119,7 @@ final class DemoTests: XCTestCase {
 
     func testDashboardPreview() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-running"]
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-running", "-ui-mock-attach-climate"]
         app.launch()
         let device = app.staticTexts["Тестовый отопитель"]
         XCTAssertTrue(device.waitForExistence(timeout: 10))
@@ -133,10 +133,46 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(ambient.exists)
         XCTAssertEqual(ambient.frame.minX, card.frame.minX, accuracy: 1)
         XCTAssertEqual(ambient.frame.maxX, card.frame.maxX, accuracy: 1)
+        let left = app.descendants(matching: .any)["controllerTemperature"]
+        let humidity = app.descendants(matching: .any)["controllerHumidity"]
+        let right = app.descendants(matching: .any)["heaterAmbientTemperature"]
+        XCTAssertTrue(left.waitForExistence(timeout: 5))
+        XCTAssertEqual(left.value as? String, "Нет данных")
+        XCTAssertEqual(humidity.value as? String, "Нет данных")
+        XCTAssertEqual(right.value as? String, "9 °C")
+        XCTAssertLessThan(left.frame.midX, ambient.frame.midX)
+        XCTAssertLessThan(humidity.frame.midX, ambient.frame.midX)
+        XCTAssertGreaterThan(right.frame.midX, ambient.frame.midX)
+        let before = ambient.frame
+        let empty = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        empty.name = "dashboard-before-sensor"
+        empty.lifetime = .keepAlways
+        add(empty)
+
+        // A later regular poll sees the sensor. No user interaction required.
+        expectation(for: NSPredicate(format: "value == %@", "-3,4 °C"), evaluatedWith: left)
+        waitForExpectations(timeout: 20)
+        XCTAssertEqual(humidity.value as? String, "52,6 %")
+        XCTAssertEqual(right.value as? String, "9 °C")
+        XCTAssertEqual(ambient.frame.height, before.height, accuracy: 1)
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         capture.name = "dashboard-preview"
         capture.lifetime = .keepAlways
         add(capture)
+    }
+
+    func testControllerStillVisibleWhenHeaterIsStale() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-stale", "-ui-mock-climate"]
+        app.launch()
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 10))
+        device.tap()
+        let left = app.descendants(matching: .any)["controllerTemperature"]
+        expectation(for: NSPredicate(format: "value == %@", "-3,4 °C"), evaluatedWith: left)
+        waitForExpectations(timeout: 10)
+        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "52,6 %")
+        XCTAssertEqual(app.descendants(matching: .any)["heaterAmbientTemperature"].value as? String, "Нет данных")
     }
 
     func testFixtureCaseTemperatureMatchesDiagnostics() {
