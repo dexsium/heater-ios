@@ -192,6 +192,13 @@ struct Dashboard: View {
                             Text(store.moduleOnline ? "Модуль в сети" : "Модуль недоступен").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
                             Text(store.status?.completeTelemetry == true ? store.status?.ambient.map { "\(Int($0))°" } ?? "—°" : "—°").font(.system(size: 76, weight: .bold)).foregroundStyle(amber)
                             Text("В помещении").foregroundStyle(.secondary)
+                            if store.moduleOnline, store.status?.sht31 != nil {
+                                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                    if let reading = store.status?.controllerClimate {
+                                        ControllerClimateRow(reading: reading)
+                                    }
+                                }
+                            }
                         }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
                             .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
                             .accessibilityAction(named: "Обновить состояние") {

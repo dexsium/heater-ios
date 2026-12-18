@@ -34,9 +34,11 @@ struct CloudDeviceStatus: Codable {
     let version: String?
     let errorName: String?
     let caseTemperature: Double?
+    let sht31: ControllerClimate?
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
+        case sht31
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -52,6 +54,7 @@ struct CloudDeviceStatus: Codable {
         mode = try c.decodeIfPresent(String.self, forKey: .mode)
         version = try c.decodeIfPresent(String.self, forKey: .version)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
+        sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
         commandPending = try c.decodeIfPresent(Bool.self, forKey: .commandPending)
     }

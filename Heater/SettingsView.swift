@@ -30,6 +30,7 @@ struct SettingsView: View {
                     LabeledContent("Вентилятор", value: "Нет данных")
                     LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
                 }
+                ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
                 Section("Уведомления") { Text("Фоновые уведомления не настроены. Проверяйте состояние в открытом приложении.").font(.footnote) }
                 Section("Обслуживание") {
                     Button("Перезагрузить модуль") { confirmReboot = true }.disabled(store.status?.fresh != true || store.status?.state != "OFF")

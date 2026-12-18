@@ -171,6 +171,7 @@ private struct DiagnosticsView: View {
             LabeledContent("Вентилятор", value: "Нет данных")
             LabeledContent("Последний ответ", value: store.status?.fresh == true ? store.status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
             LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
+            ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
         }.navigationTitle("Диагностика")
     }
 }

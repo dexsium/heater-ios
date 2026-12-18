@@ -2,6 +2,33 @@ import XCTest
 @testable import Heater
 
 final class StatusTests: XCTestCase {
+    func testControllerIndependentOfRadioAndCloudRoundTrip() throws {
+        let packet = Data(#"{"online":true,"state":"UNKNOWN","radioValid":false,"sht31":{"temperature":-3.4,"humidity":0,"ageMs":900}}"#.utf8)
+        let cloud = try JSONDecoder().decode(CloudDeviceStatus.self, from: packet)
+        for data in [packet, try JSONEncoder().encode(cloud)] {
+            let status = try JSONDecoder().decode(HeaterStatus.self, from: data)
+            let reading = try XCTUnwrap(status.controllerClimate)
+            XCTAssertEqual(reading.temperatureText, "-3,4 °C")
+            XCTAssertEqual(reading.humidityText, "0,0 %")
+            XCTAssertFalse(reading.isFresh(after: 14.1))
+            XCTAssertFalse(status.stablePower)
+            XCTAssertNil(status.ambient)
+            XCTAssertNil(status.validCaseTemperature)
+        }
+    }
+
+    func testUnavailableControllerDoesNotInvalidateHeater() throws {
+        for input in ["null", "{}", "false", #"{"temperature":0,"humidity":101,"ageMs":0}"#,
+                      #"{"temperature":126,"humidity":55,"ageMs":0}"#,
+                      #"{"temperature":"0","humidity":55,"ageMs":0}"#,
+                      #"{"temperature":0,"humidity":55,"ageMs":15000}"#] {
+            let data = Data(#"{"state":"OFF","radioValid":true,"radioAgeMs":0,"sht31":\#(input)}"#.utf8)
+            let status = try JSONDecoder().decode(HeaterStatus.self, from: data)
+            XCTAssertTrue(status.stablePower)
+            XCTAssertNil(status.controllerClimate)
+        }
+    }
+
     func testPumpFrequencyRequiresFreshV2Telemetry() throws {
         let decoder = JSONDecoder()
         let fresh = try decoder.decode(HeaterStatus.self, from: Data(#"{"state":"RUNNING","version":"V2","radioValid":true,"radioAgeMs":1,"pump":3.2}"#.utf8))

@@ -174,6 +174,9 @@ struct DemoView: View {
                 Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
                 Text(page == .noResponse ? "—°" : "9°").font(.system(size: 76, weight: .bold)).foregroundStyle(accent)
                 Text("В помещении").foregroundStyle(.secondary)
+                if page != .noResponse {
+                    ControllerClimateRow(reading: ControllerClimate(temperature: 9.4, humidity: 52.6, ageMs: 0))
+                }
             }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: card, accent: accent) }
                 .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
             HeatExchangerCard(value: page == .noResponse ? "— °C" : "126 °C", hasData: page != .noResponse)
@@ -301,6 +304,7 @@ struct DemoView: View {
             action("Привязать заново") { page = .pair }
         case .diagnostics:
             row("Питание", "12,6 В", symbol: "battery.100")
+            row("У пульта", "9,4 °C · 52,6 %", symbol: "drop")
             row("Теплообменник", "126 °C", symbol: "thermometer.medium")
             row("Насос", "3,2 Гц", symbol: "fuelpump")
             row("Вентилятор", "Нет данных", symbol: "fan")

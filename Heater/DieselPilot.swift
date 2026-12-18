@@ -6,6 +6,7 @@ struct HeaterStatus: Decodable, Equatable {
     let voltage: Double?
     let ambient: Double?
     let caseTemperature: Double?
+    let sht31: ControllerClimate?
     let setpoint: Double?
     let pump: Double?
     let mode: String?
@@ -17,6 +18,7 @@ struct HeaterStatus: Decodable, Equatable {
     private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
+        case sht31
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -24,6 +26,7 @@ struct HeaterStatus: Decodable, Equatable {
         state = try c.decode(String.self, forKey: .state)
         voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
         ambient = try c.decodeIfPresent(Double.self, forKey: .ambient)
+        sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
         setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
         pump = try c.decodeIfPresent(Double.self, forKey: .pump)
@@ -33,6 +36,10 @@ struct HeaterStatus: Decodable, Equatable {
         version = try c.decodeIfPresent(String.self, forKey: .version)
         radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
         radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
+    }
+    var controllerClimate: ControllerClimate? {
+        guard let sht31, sht31.isFresh(after: ProcessInfo.processInfo.systemUptime - receivedAtUptime) else { return nil }
+        return sht31
     }
     var validCaseTemperature: Double? {
         guard completeTelemetry, let value = caseTemperature, value.isFinite,
