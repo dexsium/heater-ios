@@ -208,6 +208,7 @@ private struct ServiceView: View {
     @Environment(\.dismiss) private var dismiss
     let deviceID: UUID
     @State private var confirmDelete = false
+    @State private var confirmReset = false
     @State private var confirmReboot = false
     @State private var working = false
     @State private var message: String?
@@ -224,18 +225,53 @@ private struct ServiceView: View {
                     }
                 }.disabled(working)
             }
-            Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
-            Text("Удаление не меняет Wi‑Fi или радиопривязку на ESP32.").font(.footnote).foregroundStyle(.secondary)
+            Section {
+                Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
+                    .disabled(working || store.busy || device == nil)
+            } footer: {
+                Text("Удаляет запись только с этого iPhone. Настройки пульта сохранятся.")
+            }
+            Section {
+                Button("Полный сброс", role: .destructive) { confirmReset = true }
+                    .disabled(working || store.busy || device == nil)
+                    .accessibilityIdentifier("factoryReset")
+            } footer: {
+                Text("Подключитесь к Wi‑Fi модуля или к его домашней сети. Привязанный отопитель должен быть выключен. Для облачной привязки нужен интернет.")
+            }
+            if working { ProgressView("Подождите…") }
             if let message { Text(message).foregroundStyle(.orange) }
         }.navigationTitle("Обслуживание")
+            .interactiveDismissDisabled(working)
+            .navigationBarBackButtonHidden(working)
+            .confirmationDialog("Сбросить «\(device?.name ?? "Отопитель")»?", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("Стереть настройки и отвязать", role: .destructive) {
+                    guard !working, let device else { return }
+                    working = true
+                    message = nil
+                    Task { await reset(device) }
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Пульт забудет Wi‑Fi, привязку отопителя и настройки. Устройство будет удалено из учётной записи и с этого iPhone. Для повторной настройки подключитесь к Diesel-Pilot. Отменить сброс нельзя.")
+            }
             .confirmationDialog("Перезагрузить модуль?", isPresented: $confirmReboot) { Button("Перезагрузить", role: .destructive) { Task { await reboot() } } }
             .confirmationDialog("Удалить устройство из приложения?", isPresented: $confirmDelete) {
                 Button("Удалить", role: .destructive) {
-                    store.devices.removeAll { $0.id == deviceID }
-                    for kind in NoticeKind.allCases { UserDefaults.standard.removeObject(forKey: kind.key(for: deviceID)) }
+                    store.removeFromPhone(deviceID)
                     dismiss()
                 }
             }
+    }
+    private func reset(_ device: SavedDevice) async {
+        defer { working = false }
+        do {
+            try await store.resetDevice(device)
+            dismiss()
+        } catch let failure as FactoryReset.Failure {
+            message = failure.errorDescription
+        } catch {
+            message = "Сброс не подтверждён. Устройство сохранено в приложении."
+        }
     }
     private func reboot() async {
         guard let device, !store.busy else { return }

@@ -27,6 +27,26 @@ private actor FakeAPI: HeaterAPI {
 }
 
 final class CommandTests: XCTestCase {
+    @MainActor func testPullWaitsForBusyThenReadsOnlyOnce() async throws {
+        let api = try FakeAPI(#"{"state":"OFF","version":"V2","radioValid":true,"radioAgeMs":30,"case":81}"#)
+        let store = HeaterStore(api: api)
+        let saved = store.devices
+        defer { store.devices = saved }
+        let device = SavedDevice(name: "Тест", host: "192.0.2.1")
+        store.devices = [device]
+        store.busy = true
+        let pull = Task { await store.refreshManually(device) }
+        try await Task.sleep(for: .milliseconds(100))
+        let before = await api.reads()
+        XCTAssertEqual(before, 0)
+        store.busy = false
+        await pull.value
+        let reads = await api.reads(), commands = await api.count()
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(commands, 0)
+        XCTAssertTrue(store.moduleOnline)
+        XCTAssertEqual(store.status?.caseTemperatureText, "81 °C")
+    }
     @MainActor func testStaleStateDoesNotSendPower() async throws {
         let api = try FakeAPI(#"{"state":"OFF","radioValid":true,"radioAgeMs":30000}"#)
         let store = HeaterStore(api: api)

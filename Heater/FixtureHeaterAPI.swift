@@ -4,6 +4,8 @@ import Foundation
 // Used only with the explicit UI-test launch argument; never talks to a network.
 actor FixtureHeaterAPI: HeaterAPI {
     private var statusCount = 0
+    private var pulled = false
+    func simulateNewReading() { pulled = true }
     private var configured = ProcessInfo.processInfo.arguments.contains("-ui-mock-already-network")
     private var attempted = false
     private let failSearch = ProcessInfo.processInfo.arguments.contains("-ui-mock-no-module")
@@ -25,7 +27,7 @@ actor FixtureHeaterAPI: HeaterAPI {
         let valid = pairTimeout || arguments.contains("-ui-mock-stale") || recovering ? "false" : "true"
         let state = arguments.contains("-ui-mock-running") ? "RUNNING" : arguments.contains("-ui-mock-cooling") ? "COOLING" : arguments.contains("-ui-mock-starting") ? "STARTUP" : "OFF"
         let mode = arguments.contains("-ui-mock-power-mode") ? "MANUAL" : "AUTO"
-        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":126,\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"}".utf8))
+        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":\(pulled ? 87 : 126),\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"}".utf8))
     }
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data {
         if path == "/api/wifi/networks" { return Data("{\"networks\":[\"Garage\"]}".utf8) }

@@ -16,7 +16,10 @@ enum CloudProvisioner {
     struct PairSession: Decodable {
         let publicKey: String
         let sessionID: String
-        enum CodingKeys: String, CodingKey { case publicKey = "public_key", sessionID = "session_id" }
+        var createLocalKey: Bool? = nil
+        enum CodingKeys: String, CodingKey {
+            case publicKey = "public_key", sessionID = "session_id", createLocalKey = "create_local_key"
+        }
     }
     private struct ModuleCloudInfo: Decodable {
         let deviceID: String?
@@ -51,7 +54,15 @@ enum CloudProvisioner {
 
     static func wifiEnvelope(ssid: String, password: String, deviceName: String, pairSession: PairSession) throws -> Data {
         try validateWiFi(ssid: ssid, password: password, deviceName: deviceName)
-        return try seal(["ssid": ssid, "password": password, "device_name": deviceName], pairSession: pairSession)
+        var settings = ["ssid": ssid, "password": password, "device_name": deviceName]
+        if pairSession.createLocalKey == true {
+            // Never send an existing key to a newly discovered module.
+            let registration = try CloudDeviceRegistration.generate()
+            try CloudTokenStore.save(registration.deviceKey, account: FactoryReset.localAccount(registration.deviceID))
+            settings["local_id"] = registration.deviceID
+            settings["local_key"] = registration.deviceKey
+        }
+        return try seal(settings, pairSession: pairSession)
     }
 
     private static func validateWiFi(ssid: String, password: String, deviceName: String) throws {
@@ -93,7 +104,7 @@ enum CloudProvisioner {
             "client_key": clientPrivate.publicKey.x963Representation.base64EncodedString(), "session_id": pairSession.sessionID])
     }
 
-    private static func request(moduleHost: String, path: String, method: String, body: Data?) async throws -> Data {
+    static func request(moduleHost: String, path: String, method: String, body: Data?) async throws -> Data {
         let host = moduleHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard DieselPilotAPI.allowedHost(host) else { throw Failure.invalidModule }
         var components = URLComponents()

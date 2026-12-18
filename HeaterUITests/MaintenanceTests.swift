@@ -1,0 +1,34 @@
+import XCTest
+
+final class MaintenanceTests: XCTestCase {
+    func testPullAndCancelReset() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-manual-refresh"]
+        app.launch()
+        let device = app.staticTexts["Тестовый отопитель"]
+        XCTAssertTrue(device.waitForExistence(timeout: 15))
+        device.tap()
+        let card = app.descendants(matching: .any)["heatExchangerCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "value == %@", "126 °C"), evaluatedWith: card)
+        waitForExpectations(timeout: 10)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.23))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 260)))
+        expectation(for: NSPredicate(format: "value == %@", "87 °C"), evaluatedWith: card)
+        waitForExpectations(timeout: 12)
+        app.buttons["Настройки"].tap()
+        let service = app.buttons["Обслуживание"]
+        XCTAssertTrue(service.waitForExistence(timeout: 10))
+        if !service.isHittable { app.swipeUp() }
+        service.tap()
+        let reset = app.buttons["factoryReset"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 10))
+        reset.tap()
+        let erase = app.buttons["Стереть настройки и отвязать"]
+        XCTAssertTrue(erase.waitForExistence(timeout: 10))
+        app.buttons["Отмена"].tap()
+        XCTAssertTrue(erase.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(reset.isEnabled)
+        XCTAssertTrue(app.buttons["Удалить из приложения"].isEnabled)
+    }
+}

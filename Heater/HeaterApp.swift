@@ -189,6 +189,9 @@ struct Dashboard: View {
                             Text("В помещении").foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
                             .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
+                            .accessibilityAction(named: "Обновить состояние") {
+                                Task { await store.refreshManually(device) }
+                            }
                         HeatExchangerCard(value: store.status?.caseTemperatureText ?? "— °C", hasData: store.status?.validCaseTemperature != nil)
                         HStack {
                                 Text(store.status?.mode == "MANUAL" ? "Частота насоса" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
@@ -222,7 +225,14 @@ struct Dashboard: View {
                         }
                         DashboardFooter(voltage: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении", error: store.status?.russianError ?? "Нет данных об ошибках")
                     }.padding(.horizontal, 12).padding(.vertical, 6)
-                }.navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
+                }
+                .refreshable {
+                    let clock = ContinuousClock()
+                    let until = clock.now.advanced(by: .milliseconds(500))
+                    await store.refreshManually(device)
+                    try? await clock.sleep(until: until)
+                }
+                .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
                     .toolbar(.hidden, for: .navigationBar)
                     .safeAreaInset(edge: .top, spacing: 0) { DashboardHeader(title: device.name, back: { dismiss() }, settings: { showSettings = true }).background(Color.black) }
                     .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
@@ -231,9 +241,15 @@ struct Dashboard: View {
                     guard scenePhase == .active else { return }
                     store.status = nil
                     store.moduleOnline = false
-                    while !Task.isCancelled { await store.refresh(device); try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                    while !Task.isCancelled {
+                        await store.refresh(device)
+                        #if DEBUG
+                        if ProcessInfo.processInfo.arguments.contains("-ui-manual-refresh") { return }
+                        #endif
+                        try? await Task.sleep(for: .seconds(3))
+                    }
                 }
-            } else { Text("Устройство удалено") }
+            } else { Text("Устройство удалено").onAppear { dismiss() } }
         }.background(Color.black).alert("Внимание", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("Понятно") { store.message = nil } } message: { Text(store.message ?? "") }
     }
     var title: String {

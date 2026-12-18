@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      maintenance:
+        description: 'Только модульные тесты и проверка обновления и сброса'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -34,7 +39,14 @@ jobs:
       - name: Проверка deployment target
         run: xcodebuild -showBuildSettings -scheme Heater | grep 'IPHONEOS_DEPLOYMENT_TARGET = 27.0'
       - name: Сборка и тестирование
-        run: xcodebuild test -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+        env:
+          FOCUSED: ${{ inputs.maintenance }}
+        run: |
+          TEST_ARGS=()
+          if [[ "$FOCUSED" == "true" ]]; then
+            TEST_ARGS+=(-only-testing:HeaterTests -only-testing:HeaterUITests/MaintenanceTests)
+          fi
+          xcodebuild test "${TEST_ARGS[@]}" -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
       - name: Подготовка приложения для симулятора
         if: success()
         run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Heater.app Heater-simulator.app.zip

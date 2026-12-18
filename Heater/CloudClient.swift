@@ -168,6 +168,18 @@ final class CloudClient {
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/reconcile", method: "POST", body: body)
     }
 
+    func authorizeReset(_ challenge: FactoryReset.Message) async throws -> FactoryReset.Authorization {
+        let id = try validDeviceID(challenge.device_id)
+        return try await request(path: "/v1/devices/\(id)/reset/authorize", method: "POST",
+                                 body: try JSONEncoder().encode(challenge))
+    }
+
+    func completeReset(_ receipt: FactoryReset.Message) async throws -> CloudPowerResponse {
+        let id = try validDeviceID(receipt.device_id)
+        return try await request(path: "/v1/devices/\(id)/reset/complete", method: "POST",
+                                 body: try JSONEncoder().encode(receipt))
+    }
+
     private func validDeviceID(_ value: String) throws -> String {
         guard !value.isEmpty, value.utf8.count <= 128,
               value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {

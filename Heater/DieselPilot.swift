@@ -219,7 +219,7 @@ struct SavedDevice: Codable, Identifiable {
         defer { statusRequests.removeValue(forKey: host) }
         return try await task.value
     }
-    private func cloudClient(for device: SavedDevice) throws -> (CloudClient, String)? {
+    func cloudClient(for device: SavedDevice) throws -> (CloudClient, String)? {
         guard let id = device.cloudDeviceID, let address = device.cloudBaseURL else { return nil }
         guard let url = URL(string: address), let token = try CloudTokenStore.load(account: address) else {
             throw URLError(.userAuthenticationRequired)
@@ -236,12 +236,29 @@ struct SavedDevice: Codable, Identifiable {
         return try JSONDecoder().decode(HeaterStatus.self, from: JSONSerialization.data(withJSONObject: fields))
     }
     func observe(device: SavedDevice, status: HeaterStatus?) { notifications.observe(device: device, status: status) }
+    private var manualRefreshPending = false
+    func refreshManually(_ device: SavedDevice) async {
+        guard !manualRefreshPending else { return }
+        manualRefreshPending = true
+        defer { manualRefreshPending = false }
+        while polling || busy {
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+        }
+        guard !Task.isCancelled, let current = devices.first(where: { $0.id == device.id }) else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-manual-refresh") {
+            await (api as? FixtureHeaterAPI)?.simulateNewReading()
+        }
+        #endif
+        await refresh(current)
+    }
     func refresh(_ device: SavedDevice) async {
         guard !polling, !busy else { return }
         polling = true
         defer { polling = false }
         do {
             let current = try await readStatus(for: device)
+            guard !Task.isCancelled else { return }
             status = current; moduleOnline = true
             notifications.observe(device: device, status: current)
         } catch {
