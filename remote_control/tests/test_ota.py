@@ -71,6 +71,41 @@ class OtaTests(unittest.TestCase):
         u.disconnect('d')
         self.assertFalse(u.busy('d'))
 
+    def test_durable_result_and_interruption(self):
+        db = self.path / 'history.sqlite'
+        def restart():
+            return Updates(self.path, lambda: self.now, db)
+        u = restart()
+        u.begin('d', 's', 1800000000, 'a'*32)
+        u = restart()
+        u.report('d', 'new', report(), 0)
+        state = u.describe('d', True, False)
+        self.assertEqual(state['attempt'], 'a'*32)
+        self.assertEqual(state['failure'], 'server_restart')
+        self.assertEqual(state['target']['build'], 5)
+        u.report('d', 'new', report(5, confirmed=False), 0)
+        self.assertEqual(u.describe('d', True, False)['phase'], 'rebooting')
+        u.report('d', 'new', report(5), 0)
+        u = restart()
+        state = u.describe('d', False, False)
+        self.assertEqual(state['phase'], 'installed')
+        self.assertIsNone(state['failure'])
+        u.forget('d')
+        self.assertIsNone(restart().describe('d', False, False)['attempt'])
+
+    def test_failure_causes(self):
+        u = self.ota
+        for reason in ['storage', 'integrity', 'manifest', 'activation', 'unsafe', 'invalid_packet']:
+            u.begin('d', 's', 1800000000)
+            u.handle('d', 's', dict(type='ota_failed', build=5, failure=reason))
+            self.assertEqual(u.describe('d', True, False)['failure'], reason)
+        u.begin('d', 's', 1800000000)
+        u.disconnect('d')
+        self.assertEqual(u.describe('d', False, False)['failure'], 'disconnected')
+        u.begin('d', 's', 1800000000)
+        self.now += 30
+        self.assertEqual(u.describe('d', True, False)['failure'], 'transfer_timeout')
+
     def test_rollback_never_reports_success(self):
         self.ota.begin('d', 's', 1800000000)
         for i in range(0, len(self.data), 4096):
@@ -113,6 +148,10 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         for build, status in [(True, 400), (4, 409), (5, 200), (5, 409)]:
             response = await self.client.post(url, headers=self.headers, json={'build': build})
             self.assertEqual(response.status, status)
+        state = await wait('phase', 'sending')
+        duplicate = await self.client.post(url, headers=self.headers, json={'build': 5, 'attempt': state['attempt']})
+        self.assertEqual(duplicate.status, 200)
+        self.assertEqual((await duplicate.json())['attempt'], state['attempt'])
         start = await ws.receive_json(timeout=2)
         self.assertEqual(start, dict(manifest, type='ota', expires_at=1800000015))
         self.assertLess(len(json.dumps(start)), 512)

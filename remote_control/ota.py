@@ -4,6 +4,9 @@ import hashlib
 import json
 import re
 import struct
+import secrets
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,22 +79,55 @@ class Transfer:
 
 
 class Updates:
-    def __init__(self, folder, clock):
+    def __init__(self, folder, clock, history=None):
         self.clock = clock
         self.catalog = release(folder)
         self.reports = {}
         self.pairing = {}
         self.jobs = {}
         self.results = {}
+        self.records = {}
+        self.history = history
+        if self.history:
+            with closing(sqlite3.connect(self.history)) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS ota (device TEXT PRIMARY KEY, record TEXT NOT NULL)")
+                for device, raw in db.execute("SELECT device, record FROM ota"):
+                    record = json.loads(raw)
+                    self.records[device] = record
+                    self.results[device] = record['phase']
+            # Never resume an unverified transfer after a process restart.
+            # A fresh device report can subsequently prove that it booted.
+            for device, phase in list(self.results.items()):
+                if phase in ('sending', 'rebooting'):
+                    self.finish(device, 'failed', 'server_restart')
 
-    def finish(self, device, phase):
+    def save(self, device, phase, failure=None):
+        record = self.records.get(device)
+        if record is None:
+            return
+        record.update(phase=phase, failure=failure)
+        if self.history:
+            with closing(sqlite3.connect(self.history)) as db, db:
+                db.execute("INSERT OR REPLACE INTO ota VALUES (?,?)", (device, json.dumps(record)))
+
+    def forget(self, device):
+        self.reports.pop(device, None)
+        self.pairing.pop(device, None)
+        self.results.pop(device, None)
+        self.records.pop(device, None)
+        if self.history:
+            with closing(sqlite3.connect(self.history)) as db, db:
+                db.execute("DELETE FROM ota WHERE device=?", (device,))
+
+    def finish(self, device, phase, failure=None):
         self.jobs.pop(device, None)
         self.results[device] = phase
+        self.save(device, phase, failure)
 
     def busy(self, device):
         job = self.jobs.get(device)
         if job and self.clock() >= job.deadline:
-            self.finish(device, 'failed')
+            self.finish(device, 'failed', 'boot_timeout' if job.phase == 'rebooting' else 'transfer_timeout')
         return device in self.jobs
 
     def disconnect(self, device):
@@ -99,7 +135,7 @@ class Updates:
         self.pairing.pop(device, None)
         job = self.jobs.get(device)
         if job and job.phase == 'sending':
-            self.finish(device, 'failed')
+            self.finish(device, 'failed', 'disconnected')
 
     def report(self, device, session, msg, age):
         now = self.clock()
@@ -118,7 +154,14 @@ class Updates:
         self.reports[device] = (now, installed, allowed, fw['confirmed'], until)
         job = self.jobs.get(device)
         if job and job.phase == 'rebooting' and session != job.session and fw['confirmed']:
-            self.finish(device, 'installed' if installed == identity(job.manifest) else 'failed')
+            if installed == identity(job.manifest):
+                self.finish(device, 'installed')
+            else:
+                self.finish(device, 'failed', 'rollback')
+        elif not job and fw['confirmed'] and self.results.get(device) == 'failed':
+            record = self.records.get(device)
+            if record and installed == record['target']:
+                self.finish(device, 'installed')
 
     def describe(self, device, online, blocked):
         self.busy(device)
@@ -144,12 +187,16 @@ class Updates:
             problem = 'busy'
         elif not allowed or now >= until:
             problem = 'unsafe'
+        record = self.records.get(device, {})
         return dict(installed=current, latest=candidate, phase=phase, reason=problem,
+                    attempt=record.get('attempt'), target=record.get('target'), failure=record.get('failure'),
                     canInstall=not problem and not job and confirmed,
                     progress=(job.acknowledged * 100 // len(job.image)) if job else 0)
 
-    def begin(self, device, session, wall):
+    def begin(self, device, session, wall, attempt=None):
         item, image = self.catalog
+        self.records[device] = dict(attempt=attempt or secrets.token_hex(16), target=identity(item))
+        self.save(device, 'sending')
         self.jobs[device] = Transfer(session, item, image, self.clock() + 25)
         self.results.pop(device, None)
         return dict(type='ota', expires_at=int(wall) + 15, **item)
@@ -160,11 +207,21 @@ class Updates:
                 or not positive(msg.get('build')) or msg['build'] != job.manifest['build']):
             raise ValueError('unknown transfer')
         if msg['type'] == 'ota_failed':
-            self.finish(device, 'failed')
+            reason = msg.get('failure')
+            if reason not in ('manifest', 'storage', 'unsafe', 'integrity', 'invalid_packet',
+                              'activation', 'transfer_timeout', 'disconnected'):
+                if job.sent == 0:
+                    reason = 'rejected'
+                elif job.sent == len(job.image):
+                    reason = 'finalize'
+                else:
+                    reason = 'interrupted'
+            self.finish(device, 'failed', reason)
         elif msg['type'] == 'ota_reboot' and job.sent == len(job.image) and job.phase == 'sending':
             job.phase = 'rebooting'
             job.acknowledged = job.sent
             job.deadline = self.clock() + 155
+            self.save(device, 'rebooting')
         elif msg['type'] == 'ota_next':
             return job.reply(msg, self.clock())
         else:

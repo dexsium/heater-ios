@@ -171,11 +171,12 @@ bool CloudChannel::reconciled(const CloudPowerCommand& command) {
     return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);
 }
 
-bool CloudChannel::otaMessage(const char* type, uint32_t build, uint32_t offset) {
-    char message[110];
+bool CloudChannel::otaMessage(const char* type, uint32_t build, uint32_t offset, const char* failure) {
+    char message[144];
     const int n = snprintf(message, sizeof(message),
-        "{\"type\":\"%s\",\"build\":%u,\"offset\":%u}", type, unsigned(build), unsigned(offset));
-    return n > 0 && n < int(sizeof(message)) && send(message);
+        "{\"type\":\"%s\",\"build\":%u,\"offset\":%u,\"failure\":\"%s\"}", type, unsigned(build), unsigned(offset), failure);
+    return connected() && client_ && n > 0 && n < int(sizeof(message)) &&
+           esp_websocket_client_send_text(client_, message, n, pdMS_TO_TICKS(2500)) == n;
 }
 
 bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs, uint64_t sequence,

@@ -8,7 +8,7 @@
 // Only the Arduino loop owns the transaction. Wi-Fi events run on another task.
 SET_LOOP_TASK_STACK_SIZE(16384);
 #include <esp_ota_ops.h>
-#define HEATER_BUILD 5
+#define HEATER_BUILD 6
 namespace heater_wifi {
 static bool cloudOnline = false;
 enum class Phase { Idle, Queued, Disconnecting, Joining, Joined, Failed };

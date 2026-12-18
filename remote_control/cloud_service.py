@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import time
 from collections import deque
+from pathlib import Path
 
 from aiohttp import web, WSMsgType
 
@@ -33,7 +34,8 @@ class CloudService:
         self.lock = asyncio.Lock()
         self.sockets = {}
         self.pending = {}
-        self.ota = Updates(firmware_dir, clock)
+        history = Path(firmware_dir).parent / 'ota.sqlite' if firmware_dir else None
+        self.ota = Updates(firmware_dir, clock, history)
         self.radio_sequences = {}
         self.radio_samples = {}
         self.telemetry_fields = {}
@@ -192,15 +194,22 @@ class CloudService:
                        or self.enrollment.reset_pending(device, self.wall()))
             info = self.ota.describe(device, online, blocked)
             if install:
-                if set(body) != {'build'} or type(body['build']) is not int:
+                attempt = body.get('attempt')
+                if attempt is not None and (not isinstance(attempt, str) or not re.fullmatch('[a-f0-9]{32}', attempt)):
                     raise web.HTTPBadRequest()
+                if set(body) - {'build', 'attempt'} or type(body.get('build')) is not int:
+                    raise web.HTTPBadRequest()
+                if attempt and info['attempt'] == attempt:
+                    if body['build'] != info['target']['build']:
+                        raise web.HTTPConflict()
+                    return web.json_response(info, headers={'Cache-Control': 'no-store'})
                 if not info['canInstall'] or body['build'] != info['latest']['build']:
                     raise web.HTTPConflict()
-                message = self.ota.begin(device, connection[0], self.wall())
+                message = self.ota.begin(device, connection[0], self.wall(), attempt)
                 try:
                     await asyncio.wait_for(connection[1].send_json(message), 2)
                 except (OSError, asyncio.TimeoutError, RuntimeError):
-                    self.ota.finish(device, 'failed')
+                    self.ota.finish(device, 'failed', 'disconnected')
                     raise web.HTTPServiceUnavailable()
                 info = self.ota.describe(device, online, blocked)
             return web.json_response(info, headers={'Cache-Control': 'no-store'})
@@ -231,6 +240,7 @@ class CloudService:
                 raise web.HTTPBadRequest()
             if not self.enrollment.finish_reset(owner, module, device_id, nonce, receipt):
                 return web.json_response({'result': 'invalid'}, headers=headers)
+            self.ota.forget(device_id)
             connection = self.sockets.get(device_id)
         if connection:
             # The registration is already revoked. Do not let a disappearing

@@ -51,7 +51,7 @@ public:
         offered_.store(false);
         return connected() && result.generation == generation();
     }
-    bool otaMessage(const char* type, uint32_t build, uint32_t offset);
+    bool otaMessage(const char* type, uint32_t build, uint32_t offset, const char* failure = "");
     bool connected() const { return connected_.load(); }
     bool begin(const String& host, uint16_t port, const String& deviceID, const String& deviceKey, const char* trustedRoot);
     bool take(CloudPowerCommand& command);

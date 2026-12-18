@@ -136,15 +136,15 @@ static bool imageMatches() {
     return ok;
 }
 
-static void fail() {
+static void fail(const char* reason) {
     if (handle) esp_ota_abort(handle);
     handle = 0;
-    if (generation == cloudChannel.generation() && build) cloudChannel.otaMessage("ota_failed", build, offset);
+    if (generation == cloudChannel.generation() && build) cloudChannel.otaMessage("ota_failed", build, offset, reason);
 }
 
 static void request() {
     lastPacket = millis();
-    if (!cloudChannel.otaMessage("ota_next", build, offset)) fail();
+    if (!cloudChannel.otaMessage("ota_next", build, offset)) fail("disconnected");
 }
 
 static void tick() {
@@ -160,27 +160,31 @@ static void tick() {
         build = number(msg, "build");
         const bool valid = msg && verify(msg);
         cJSON_Delete(msg);
-        if (!valid || generation != cloudChannel.generation() ||
-            esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) { fail(); return; }
+        if (!safe()) { fail("unsafe"); return; }
+        if (!valid || generation != cloudChannel.generation()) { fail("manifest"); return; }
+        if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) { fail("storage"); return; }
         request();
         return;
     }
     if (!cloudChannel.connected() || generation != cloudChannel.generation() ||
-        uint32_t(millis() - lastPacket) >= 15000u || useAP || WiFi.status() != WL_CONNECTED ||
-        (heaterPaired && (!radioStateValid || heaterStatus.state != STATE_OFF ||
-                         uint32_t(millis() - radioStateUpdate) >= 30000u))) { fail(); return; }
+        useAP || WiFi.status() != WL_CONNECTED) { fail("disconnected"); return; }
+    if (uint32_t(millis() - lastPacket) >= 20000u) { fail("transfer_timeout"); return; }
+    if (heaterPaired && (!radioStateValid || heaterStatus.state != STATE_OFF ||
+                         uint32_t(millis() - radioStateUpdate) >= 30000u)) { fail("unsafe"); return; }
     if (!frame.available()) return;
-    const bool ok = frame.generation() == generation && frame.word(0) == build && frame.word(4) == offset &&
+    const bool validFrame = frame.generation() == generation && frame.word(0) == build && frame.word(4) == offset &&
                     frame.length() == (size-offset > 4096u ? 4096u : size-offset) &&
-                    esp_ota_write(handle, frame.payload(), frame.length()) == ESP_OK;
+                    frame.length() > 0;
+    const bool ok = validFrame && esp_ota_write(handle, frame.payload(), frame.length()) == ESP_OK;
     if (ok) offset += frame.length();
     frame.release();
-    if (!ok) { fail(); return; }
+    if (!ok) { fail(validFrame ? "storage" : "invalid_packet"); return; }
     if (offset < size) { request(); return; }
     const esp_err_t finished = esp_ota_end(handle);
     handle = 0;
-    if (finished != ESP_OK || !imageMatches() || !safe() || generation != cloudChannel.generation() ||
-        esp_ota_set_boot_partition(slot) != ESP_OK) { fail(); return; }
+    if (finished != ESP_OK || !imageMatches()) { fail("integrity"); return; }
+    if (!safe() || generation != cloudChannel.generation()) { fail("unsafe"); return; }
+    if (esp_ota_set_boot_partition(slot) != ESP_OK) { fail("activation"); return; }
     cloudChannel.otaMessage("ota_reboot", build, offset);
     delay(300);
     ESP.restart();
