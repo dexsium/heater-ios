@@ -2,8 +2,8 @@ name: DieselPilot firmware patch
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths: ['firmware/**', '.github/workflows/firmware-ci.yml']
+    branches: [main, work/secure-wifi-setup]
+    paths: ['firmware/**', 'scripts/*firmware*.py', '.github/workflows/firmware-ci.yml']
   pull_request:
     paths: ['firmware/**', '.github/workflows/firmware-ci.yml']
 permissions:
@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Проверка правил удалённой команды
         run: |
+          python3 scripts/test-firmware-version.py
           g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/remote_power_guard_test.cpp -o "$RUNNER_TEMP/remote-power-test"
           "$RUNNER_TEMP/remote-power-test"
           g++ -std=c++11 -Wall -Wextra -Werror firmware/tests/cloud_power_executor_test.cpp -o "$RUNNER_TEMP/cloud-power-test"
