@@ -147,6 +147,12 @@ final class CloudClient {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
     }
 
+    func firmware(deviceID: String, install build: Int? = nil) async throws -> FirmwareInfo {
+        let data = try build.map { try JSONEncoder().encode(["build": $0]) }
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/firmware",
+                                 method: build == nil ? "GET" : "POST", body: data)
+    }
+
     func requestPower(deviceID: String, commandID: UUID, desiredOn: Bool) async throws -> CloudPowerResponse {
         let body = try JSONSerialization.data(withJSONObject: ["command_id": commandID.uuidString, "desired_on": desiredOn])
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/power", method: "POST", body: body)

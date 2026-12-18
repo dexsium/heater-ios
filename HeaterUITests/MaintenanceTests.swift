@@ -1,6 +1,33 @@
 import XCTest
 
 final class MaintenanceTests: XCTestCase {
+    func testDemoFirmwareInstallAndConfirmation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "19"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let link = app.buttons["Обновление прошивки"]
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.tap()
+        let install = app.buttons["Установить обновление"]
+        XCTAssertTrue(install.waitForExistence(timeout: 10))
+        capture("05-ota-offer")
+        install.tap()
+        let cancel = app.alerts.buttons["Отмена"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        install.tap()
+        let confirm = app.alerts.buttons["Установить"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["Обновление установлено"].waitForExistence(timeout: 18))
+        XCTAssertFalse(install.exists)
+        capture("06-ota-installed")
+    }
+
     func testDemoResetIsIsolated() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "19"]

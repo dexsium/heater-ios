@@ -51,6 +51,7 @@ struct DemoView: View {
     @State private var errorNotice = true
     @State private var connectionNotice = false
     @State private var demoPriming = false
+    @State private var demoUpdateStarted: Date?
     @State private var confirmReset = false
     private let accent = Color(red: 1, green: 0.70, blue: 0.41)
     private let card = Color(white: 0.12)
@@ -109,6 +110,7 @@ struct DemoView: View {
             }
             .alert("Сбросить демоустройство?", isPresented: $confirmReset) {
                 Button("Сбросить демоустройство", role: .destructive) {
+                    demoUpdateStarted = nil
                     temperature = 35
                     level = 3
                     name = "Отопитель в гараже"
@@ -283,7 +285,8 @@ struct DemoView: View {
         case .device:
             TextField("Имя устройства", text: $name).textFieldStyle(.roundedBorder)
             row("Модуль", "ESP32", symbol: "cpu")
-            row("Версия прошивки", "1.4.0 (сборка 3)", symbol: "info.circle")
+            row("Версия прошивки", demoFirmware.installed?.label ?? "Нет данных", symbol: "info.circle")
+            demoFirmwareLink
             action("Сохранить") { page = .settings }
         case .connection:
             row("Модуль в сети", "Есть", symbol: "checkmark.circle")
@@ -307,6 +310,7 @@ struct DemoView: View {
             VStack { Toggle("Запуск подтверждён", isOn: $startNotice); Divider(); Toggle("Ошибка отопителя", isOn: $errorNotice); Divider(); Toggle("Потеря связи", isOn: $connectionNotice) }.tint(accent).padding().background(card, in: RoundedRectangle(cornerRadius: 16))
             Text("Демонстрация не отправляет уведомления. Фоновые уведомления требуют отдельной настройки.").font(.footnote).foregroundStyle(.secondary)
         case .service:
+            demoFirmwareLink
             action("Перезагрузить модуль") { page = .settings }
             action("Удалить из приложения", destructive: true) { page = .welcome }
             action("Полный сброс", destructive: true) { confirmReset = true }
@@ -318,6 +322,28 @@ struct DemoView: View {
         default: EmptyView()
         }
     }
+    private var demoFirmware: FirmwareInfo {
+        let elapsed = demoUpdateStarted.map { max(0, Date().timeIntervalSince($0)) } ?? 0
+        let done = elapsed >= 5
+        let latest = FirmwareInfo.Release(version: "1.5.0", build: 5)
+        let phase = done ? "installed" : (demoUpdateStarted == nil ? "idle" : (elapsed >= 3 ? "rebooting" : "sending"))
+        return FirmwareInfo(installed: done ? latest : .init(version: "1.5.0", build: 4),
+                            latest: latest, phase: phase, reason: done ? "current" : nil,
+                            canInstall: demoUpdateStarted == nil, progress: Int(min(100, elapsed * 33)))
+    }
+
+    private var demoFirmwareLink: some View {
+        NavigationLink {
+            FirmwareUpdateView(demo: true) { build in
+                if build != nil { demoUpdateStarted = Date() }
+                return demoFirmware
+            }
+        } label: {
+            Label("Обновление прошивки", systemImage: "arrow.down.circle")
+                .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+        }
+    }
+
     private func hero(_ symbol: String, _ title: String, _ detail: String) -> some View {
         VStack(spacing: 18) {
             if symbol == "heater.vertical" { HeaterGlyph().frame(width: 80, height: 80) }

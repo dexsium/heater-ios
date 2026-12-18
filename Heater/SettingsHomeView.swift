@@ -52,6 +52,7 @@ private struct DeviceDetailsView: View {
                 LabeledContent("Имя модуля", value: device?.moduleName ?? "Нет данных")
                 LabeledContent("Идентификатор", value: device?.moduleID ?? "Нет данных")
                 LabeledContent("Версия прошивки", value: version ?? "Нет данных")
+                DeviceFirmwareLink(deviceID: deviceID)
             }
             Button("Сохранить") {
                 guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
@@ -61,6 +62,11 @@ private struct DeviceDetailsView: View {
         }.navigationTitle("Устройство").task {
             guard let device else { return }
             draft = device.name
+            if let (client, id) = try? store.cloudClient(for: device),
+               let report = try? await client.firmware(deviceID: id), let installed = report.installed {
+                version = installed.label
+                return
+            }
             let local = try? await ModuleWiFi.resolve(api: store.api, host: device.host, expectedID: device.moduleID)
             version = local?.info.firmwareDescription
         }
@@ -215,6 +221,7 @@ private struct ServiceView: View {
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
         List {
+            DeviceFirmwareLink(deviceID: deviceID).disabled(working)
             Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
             if let device, device.cloudDeviceID != nil {
                 Button("Восстановить управление") {
