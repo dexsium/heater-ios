@@ -13,7 +13,7 @@ import Combine
         _store = StateObject(wrappedValue: HeaterStore())
     }
     var body: some Scene {
-        WindowGroup { DeviceList().environmentObject(store).preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
+        WindowGroup { FirmwareHost().environmentObject(store).preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
     }
 }
 
@@ -38,9 +38,12 @@ struct DeviceList: View {
                         Text("Подключите модуль ESP32, чтобы управлять отопителем.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     ForEach(store.devices) { device in
-                        NavigationLink { Dashboard(deviceID: device.id) } label: {
-                            DeviceRow(device: device, enabled: visible && scenePhase == .active)
-                        }.buttonStyle(.plain)
+                        VStack(spacing: 6) {
+                            NavigationLink { Dashboard(deviceID: device.id) } label: {
+                                DeviceRow(device: device, enabled: visible && scenePhase == .active)
+                            }.buttonStyle(.plain)
+                            FirmwareBadge(deviceID: device.id)
+                        }
                     }
                 }.padding()
             }.background(Color.black).navigationTitle("Мои устройства")
@@ -168,6 +171,7 @@ struct StopStyle: ButtonStyle {
 
 struct Dashboard: View {
     @EnvironmentObject var store: HeaterStore
+    @EnvironmentObject private var updates: FirmwareTracker
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
@@ -179,6 +183,7 @@ struct Dashboard: View {
             if let device {
                 AdaptiveVerticalScroll {
                     VStack(spacing: 8) {
+                        FirmwareBadge(deviceID: deviceID)
                         VStack(spacing: 6) {
                             HStack(spacing: 8) {
                                 Circle().fill(store.status?.fresh == true && store.status?.state != "OFF" ? Color.green : Color.gray).frame(width: 11, height: 11)
@@ -212,7 +217,12 @@ struct Dashboard: View {
                             tile("Свеча накала", "Нет данных", "bolt")
                         }
                         HStack { tile("Прокачка топлива", "Нет данных", "priming", horizontal: true); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING", horizontal: true) }
-                        if store.status?.fresh == true && store.status?.state == "OFF" {
+                        if updates.pending(deviceID) {
+                            Text("Обновляется прошивка пульта")
+                                .font(.headline).foregroundStyle(amber)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(panel, in: RoundedRectangle(cornerRadius: 14))
+                        } else if store.status?.fresh == true && store.status?.state == "OFF" {
                             Button("Запустить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
                         } else if store.status?.fresh == true && store.status?.state == "RUNNING" {
                             Button { Task { await store.command("power", device: device) } } label: { Label("Остановить отопитель", systemImage: "stop") }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
@@ -258,7 +268,7 @@ struct Dashboard: View {
         return status.russianState
     }
     var canAdjust: Bool {
-        guard let status = store.status, status.completeTelemetry, !store.busy else { return false }
+        guard !updates.pending(deviceID), let status = store.status, status.completeTelemetry, !store.busy else { return false }
         return status.mode == "AUTO" ? status.setpoint != nil : status.mode == "MANUAL" && status.pump != nil
     }
     var adjustmentValue: String {

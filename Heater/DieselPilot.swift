@@ -200,11 +200,18 @@ struct SavedDevice: Codable, Identifiable {
     init(api: any HeaterAPI = DieselPilotAPI()) {
         self.api = api
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-ota-reset") {
+            UserDefaults.standard.removeObject(forKey: "firmware-journal-v1")
+            UserDefaults.standard.removeObject(forKey: "test-ota-attempt")
+        }
         if ProcessInfo.processInfo.arguments.contains("-ui-test-empty") {
             UserDefaults.standard.removeObject(forKey: "devices")
         }
         if ProcessInfo.processInfo.arguments.contains("-ui-test-device") {
-            let fixture = [SavedDevice(name: "Тестовый отопитель", host: "192.0.2.1")]
+            var fixture = [SavedDevice(name: "Тестовый отопитель", host: "192.0.2.1")]
+            if ProcessInfo.processInfo.arguments.contains("-ui-ota-fixture") {
+                fixture[0].id = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+            }
             if let data = try? JSONEncoder().encode(fixture) { UserDefaults.standard.set(data, forKey: "devices") }
         }
         #endif

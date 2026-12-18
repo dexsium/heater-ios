@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct FirmwareInfo: Decodable, Equatable {
-    struct Release: Decodable, Equatable {
+    struct Release: Codable, Equatable {
         let version: String
         let build: Int
         var label: String { "\(version) (сборка \(build))" }
@@ -13,6 +13,37 @@ struct FirmwareInfo: Decodable, Equatable {
     let reason: String?
     let canInstall: Bool
     let progress: Int
+    var attempt: String? = nil
+    var target: Release? = nil
+    var failure: String? = nil
+    var newer: Release? {
+        guard let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
+        return latest
+    }
+
+    static func problem(_ reason: String) -> String {
+        switch reason {
+        case "disconnected": return "Пульт потерял связь с сервером во время передачи. Проверьте питание и Wi-Fi."
+        case "transfer_timeout": return "Пульт не запросил следующий блок прошивки вовремя. Проверьте подключение к интернету."
+        case "boot_timeout": return "После перезапуска пульт не подтвердил версию вовремя. Проверьте его подключение."
+        case "rollback": return "После перезапуска пульт вернулся к предыдущей версии."
+        case "server_restart": return "Во время установки сервер перезапустился. Проверьте установленную версию."
+        case "unsafe": return "Изменилось состояние отопителя или пропала радиосвязь. Дождитесь подтверждения остановки."
+        case "manifest": return "Пульт отклонил подпись или параметры этой прошивки."
+        case "storage": return "Не удалось записать прошивку в память пульта."
+        case "integrity": return "Образ прошивки не прошёл проверку целостности."
+        case "invalid_packet": return "Пульт получил неверный блок прошивки. Повторите обновление."
+        case "activation": return "Пульт не смог выбрать новый раздел для загрузки."
+        case "rejected": return "Пульт отклонил прошивку до начала записи."
+        case "finalize": return "Пульт не смог завершить проверку или включить новую прошивку."
+        case "conflict": return "Сервер отклонил запуск. Изменилась версия или состояние пульта. Проверьте обновления ещё раз."
+        case "not_found": return "Сервер не нашёл пульт или пока не поддерживает обновления."
+        case "authentication": return "Нет доступа к пульту. Проверьте подключение к удалённому управлению."
+        case "not_accepted": return "Сервер не подтвердил запуск обновления. Проверьте версию и повторите попытку."
+        case "unconfirmed": return "Пульт не подтвердил новую версию. Проверьте состояние устройства."
+        default: return "Пульт прервал запись прошивки. Точную причину эта версия пульта не передала."
+        }
+    }
 
     var installing: Bool { phase == "sending" || phase == "rebooting" }
     var offer: Release? {
@@ -23,6 +54,7 @@ struct FirmwareInfo: Decodable, Equatable {
     var message: String {
         if phase == "sending" { return "Передача прошивки на пульт" }
         if phase == "rebooting" { return "Пульт перезапускается. Ждём подтверждения новой версии." }
+        if phase == "failed" { return Self.problem(failure ?? "interrupted") }
         switch reason {
         case "offline": return "Пульт не в сети. Проверьте питание и подключение к Wi-Fi."
         case "usb": return "Для первого обновления нужна прошивка с поддержкой обновлений через интернет. Установите её по USB."
@@ -31,117 +63,8 @@ struct FirmwareInfo: Decodable, Equatable {
         case "empty": return "На сервере пока нет опубликованной прошивки."
         case "current": return phase == "installed" ? "Обновление установлено" : "Установлена актуальная версия"
         default:
-            if phase == "failed" { return "Установку не удалось подтвердить. Проверьте версию перед повторной попыткой." }
             return offer == nil ? "Проверьте состояние пульта." : "Доступно обновление"
         }
     }
 }
 
-struct FirmwareUpdateView: View {
-    @Environment(\.scenePhase) private var scenePhase
-    let demo: Bool
-    let request: @MainActor (Int?) async throws -> FirmwareInfo
-    @State private var info: FirmwareInfo?
-    @State private var error: String?
-    @State private var proposed: FirmwareInfo.Release?
-    @State private var confirm = false
-    @State private var working = false
-    @State private var checkingAfterTimeout = false
-
-    var body: some View {
-        List {
-            if demo { Text("ДЕМО · Обновление имитируется").foregroundStyle(.orange) }
-            Section("Пульт ESP32") {
-                LabeledContent("Установлено", value: info?.installed?.label ?? "Нет данных")
-                LabeledContent("На сервере", value: info?.latest?.label ?? "Нет данных")
-            }
-            Section {
-                if let error {
-                    Text(error).foregroundStyle(.orange)
-                } else if let info {
-                    Text(info.message)
-                    if info.phase == "sending" {
-                        let percent = min(100, max(0, info.progress))
-                        ProgressView(value: Double(percent), total: 100) {
-                            Text("Передано \(percent) %")
-                        }
-                    } else if info.phase == "rebooting" {
-                        ProgressView("Проверка подключения")
-                    }
-                }
-                if working && info?.installing != true { ProgressView("Связываемся с сервером") }
-                if info?.installing != true || error != nil {
-                    Button("Проверить обновления") { Task { await fetch() } }.disabled(working)
-                }
-                if error == nil, let release = info?.offer {
-                    Button("Установить обновление") {
-                        proposed = release
-                        confirm = true
-                    }.disabled(working)
-                }
-            } footer: {
-                Text("Не отключайте питание до завершения обновления. Пульт проверит подпись прошивки и перезапустится. Настройки Wi-Fi и привязка сохранятся.")
-            }
-        }
-        .navigationTitle("Обновление прошивки")
-        .navigationBarTitleDisplayMode(.inline)
-        .alert("Обновить пульт?", isPresented: $confirm, presenting: proposed) { release in
-            Button("Установить") {
-                guard release == info?.offer else { return }
-                Task { await fetch(build: release.build) }
-            }
-            Button("Отмена", role: .cancel) {}
-        } message: { release in
-            Text("Версия \(release.label). Во время обновления управление отопителем будет недоступно.")
-        }
-        .refreshable { await fetch() }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            await fetch()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                if info?.installing == true || checkingAfterTimeout { await fetch() }
-            }
-        }
-    }
-
-    @MainActor private func fetch(build: Int? = nil) async {
-        guard !working else { return }
-        working = true
-        defer { working = false }
-        do {
-            info = try await request(build)
-            checkingAfterTimeout = false
-            self.error = nil
-        } catch is CancellationError {
-            return
-        } catch CloudClient.Failure.notFound {
-            self.error = "Сервер не нашёл пульт или пока не поддерживает обновления."
-        } catch let failure as URLError where failure.code == .userAuthenticationRequired {
-            self.error = "Для обновления подключите пульт к удалённому управлению."
-        } catch {
-            if build != nil { checkingAfterTimeout = true }
-            self.error = info?.installing == true || checkingAfterTimeout
-                ? "Ждём ответ сервера. Повторно отправлять команду не нужно."
-                : "Нет ответа от сервера. Проверьте интернет и повторите проверку."
-        }
-    }
-}
-
-struct DeviceFirmwareLink: View {
-    @EnvironmentObject private var store: HeaterStore
-    let deviceID: UUID
-    var body: some View {
-        NavigationLink {
-            FirmwareUpdateView(demo: false) { build in
-                guard let device = store.devices.first(where: { $0.id == deviceID }),
-                      let (client, id) = try store.cloudClient(for: device) else {
-                    throw URLError(.userAuthenticationRequired)
-                }
-                return try await client.firmware(deviceID: id, install: build)
-            }
-        } label: {
-            Label("Обновление прошивки", systemImage: "arrow.down.circle")
-        }
-    }
-}

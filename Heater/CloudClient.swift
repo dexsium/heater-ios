@@ -81,7 +81,7 @@ enum CloudDefaults {
 }
 
 final class CloudClient {
-    enum Failure: Error { case invalidURL, invalidDevice, invalidToken, notFound, response }
+    enum Failure: Error { case invalidURL, invalidDevice, invalidToken, notFound, conflict, response }
     private let baseURL: URL
     private let ownerToken: String
     private let session: URLSession
@@ -147,8 +147,9 @@ final class CloudClient {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
     }
 
-    func firmware(deviceID: String, install build: Int? = nil) async throws -> FirmwareInfo {
-        let data = try build.map { try JSONEncoder().encode(["build": $0]) }
+    func firmware(deviceID: String, install build: Int? = nil, attempt: String? = nil) async throws -> FirmwareInfo {
+        struct Install: Encodable { let build: Int; let attempt: String? }
+        let data = try build.map { try JSONEncoder().encode(Install(build: $0, attempt: attempt)) }
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/firmware",
                                  method: build == nil ? "GET" : "POST", body: data)
     }
@@ -213,6 +214,10 @@ final class CloudClient {
         let (data, response) = try await session.data(for: request, delegate: CloudNoRedirect())
         guard let response = response as? HTTPURLResponse else { throw Failure.response }
         if response.statusCode == 404 { throw Failure.notFound }
+        if path.hasSuffix("/firmware") {
+            if response.statusCode == 409 { throw Failure.conflict }
+            if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
+        }
         guard (200..<300).contains(response.statusCode), data.count <= 16_384 else {
             throw Failure.response
         }

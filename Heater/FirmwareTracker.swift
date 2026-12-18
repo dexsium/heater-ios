@@ -1,0 +1,209 @@
+import SwiftUI
+import Combine
+
+struct FirmwareWatch: Codable {
+    let attempt: String
+    let target: FirmwareInfo.Release
+    let started: Date
+    var accepted: Bool
+}
+
+struct FirmwareNotice: Codable, Identifiable {
+    let deviceID: UUID
+    let attempt: String
+    let target: FirmwareInfo.Release
+    let failure: String?
+    var id: String { deviceID.uuidString + attempt }
+}
+
+// Only small non-secret identifiers and release metadata live on the phone.
+// The server and ESP32 continue the transfer without this process.
+@MainActor final class FirmwareTracker: ObservableObject {
+    private struct Journal: Codable {
+        var watches: [UUID: FirmwareWatch] = [:]
+        var notices: [FirmwareNotice] = []
+        var seen: [UUID: String] = [:]
+    }
+
+    private let defaults: UserDefaults
+    private let key = "firmware-journal-v1"
+    @Published private var journal: Journal
+    @Published private(set) var states: [UUID: FirmwareInfo] = [:]
+    @Published private(set) var errors: [UUID: String] = [:]
+    @Published private(set) var submitting: Set<UUID> = []
+    private var reads = Set<UUID>()
+    private var checked: [UUID: Date] = [:]
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let data = defaults.data(forKey: "firmware-journal-v1") ?? Data()
+        journal = (try? JSONDecoder().decode(Journal.self, from: data)) ?? Journal()
+    }
+
+    var notice: FirmwareNotice? { journal.notices.first }
+    func pending(_ id: UUID) -> Bool { journal.watches[id] != nil || states[id]?.installing == true }
+    func submittingCommand(_ id: UUID) -> Bool { submitting.contains(id) }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(journal) { defaults.set(data, forKey: key) }
+    }
+
+    func acknowledge(_ notice: FirmwareNotice) {
+        journal.seen[notice.deviceID] = notice.attempt
+        journal.notices.removeAll { $0.id == notice.id }
+        save()
+    }
+
+    private func finish(_ id: UUID, attempt: String, target: FirmwareInfo.Release, failure: String?) {
+        journal.watches.removeValue(forKey: id)
+        let notice = FirmwareNotice(deviceID: id, attempt: attempt, target: target, failure: failure)
+        if journal.seen[id] != attempt && !journal.notices.contains(where: { $0.id == notice.id }) {
+            journal.notices.append(notice)
+        }
+        save()
+    }
+
+    func receive(_ state: FirmwareInfo, for id: UUID, now: Date = Date()) {
+        checked[id] = now
+        errors[id] = nil
+        states[id] = state
+        let watch = journal.watches[id]
+        if state.installing {
+            guard let target = state.target ?? watch?.target ?? state.latest else { return }
+            let attempt = state.attempt ?? watch?.attempt ?? "legacy-\(target.build)"
+            if watch?.attempt != attempt || watch?.accepted != true {
+                journal.watches[id] = FirmwareWatch(attempt: attempt, target: target, started: now, accepted: true)
+                save()
+            }
+            return
+        }
+        if let watch, state.installed == watch.target, state.reason != "offline" {
+            finish(id, attempt: watch.attempt, target: watch.target, failure: nil)
+            return
+        }
+        if let watch, let attempt = state.attempt, attempt != watch.attempt {
+            // A stale GET may describe the preceding attempt while POST is in transit.
+            if now.timeIntervalSince(watch.started) > 30 {
+                finish(id, attempt: watch.attempt, target: watch.target, failure: "not_accepted")
+            }
+            return
+        }
+        if let target = state.target ?? watch?.target, let attempt = state.attempt ?? watch?.attempt {
+            if state.phase == "installed" {
+                finish(id, attempt: attempt, target: target, failure: nil)
+                return
+            }
+            if state.phase == "failed" {
+                finish(id, attempt: attempt, target: target, failure: state.failure ?? "interrupted")
+                return
+            }
+        }
+        if let watch, now.timeIntervalSince(watch.started) > 30 {
+            finish(id, attempt: watch.attempt, target: watch.target, failure: watch.accepted ? "unconfirmed" : "not_accepted")
+        }
+    }
+
+    func monitor(_ devices: [SavedDevice], store: HeaterStore) async {
+        let ids = Set(devices.map(\.id))
+        journal.watches = journal.watches.filter { ids.contains($0.key) }
+        journal.seen = journal.seen.filter { ids.contains($0.key) }
+        journal.notices.removeAll { !ids.contains($0.deviceID) }
+        states = states.filter { ids.contains($0.key) }
+        save()
+        checked.removeAll()
+        while !Task.isCancelled {
+            for device in devices where device.cloudDeviceID != nil || simulated {
+                let id = device.id
+                let interval: TimeInterval = pending(id) ? 2 : (errors[id] == nil ? 60 : 15)
+                if Date().timeIntervalSince(checked[id] ?? .distantPast) >= interval {
+                    Task { await self.refresh(device, store: store) }
+                }
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+
+    func refresh(_ device: SavedDevice, store: HeaterStore) async {
+        let id = device.id
+        guard !submitting.contains(id), reads.insert(id).inserted else { return }
+        defer { reads.remove(id) }
+        let previous = journal.watches[id]?.attempt
+        do {
+            let state = try await query(device, store: store, build: nil, attempt: nil)
+            guard previous == journal.watches[id]?.attempt, !submitting.contains(id),
+                  store.devices.contains(where: { $0.id == id }) else { return }
+            receive(state, for: id)
+        } catch {
+            guard !submitting.contains(id), previous == journal.watches[id]?.attempt else { return }
+            checked[id] = Date()
+            errors[id] = describe(error, pending: pending(id))
+        }
+    }
+
+    func install(_ release: FirmwareInfo.Release, on device: SavedDevice, store: HeaterStore) async {
+        let id = device.id
+        guard !pending(id), states[id]?.offer == release, submitting.insert(id).inserted else { return }
+        defer { submitting.remove(id) }
+        let attempt = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        journal.watches[id] = FirmwareWatch(attempt: attempt, target: release, started: Date(), accepted: false)
+        errors[id] = nil
+        save()
+        do {
+            let info = try await query(device, store: store, build: release.build, attempt: attempt)
+            receive(info, for: id)
+        } catch CloudClient.Failure.conflict {
+            finish(id, attempt: attempt, target: release, failure: "conflict")
+            checked[id] = nil
+        } catch CloudClient.Failure.notFound {
+            finish(id, attempt: attempt, target: release, failure: "not_found")
+        } catch let error as URLError where error.code == .userAuthenticationRequired {
+            finish(id, attempt: attempt, target: release, failure: "authentication")
+        } catch {
+            // An interrupted HTTP response cannot tell us whether POST was accepted.
+            // Reconcile with GET only. Never send a second install automatically.
+            errors[id] = describe(error, pending: true)
+            checked[id] = nil
+        }
+    }
+
+    private func describe(_ error: Error, pending: Bool) -> String {
+        if case CloudClient.Failure.notFound = error { return FirmwareInfo.problem("not_found") }
+        if let urlError = error as? URLError, urlError.code == .userAuthenticationRequired {
+            return FirmwareInfo.problem("authentication")
+        }
+        return pending ? "Связь с сервером прервалась. Проверим ход установки при подключении."
+                       : "Нет ответа от сервера. Проверьте интернет и повторите проверку."
+    }
+
+    private var simulated: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-ui-ota-fixture")
+        #else
+        return false
+        #endif
+    }
+
+    private func query(_ device: SavedDevice, store: HeaterStore, build: Int?, attempt: String?) async throws -> FirmwareInfo {
+        #if DEBUG
+        if simulated {
+            let target = FirmwareInfo.Release(version: "1.5.0", build: 6)
+            let old = FirmwareInfo.Release(version: "1.5.0", build: 5)
+            let args = ProcessInfo.processInfo.arguments
+            let recorded = defaults.string(forKey: "test-ota-attempt")
+            if let attempt { defaults.set(attempt, forKey: "test-ota-attempt") }
+            let failed = args.contains("-ui-ota-failed")
+            let finished = args.contains("-ui-ota-complete")
+            let active = (attempt ?? recorded) != nil
+            return FirmwareInfo(installed: finished ? target : old, latest: target,
+                                phase: failed ? "failed" : finished ? "installed" : active ? "sending" : "idle",
+                                reason: finished ? "current" : nil, canInstall: !active || failed, progress: 46,
+                                attempt: attempt ?? recorded, target: active ? target : nil,
+                                failure: failed ? "disconnected" : nil)
+        }
+        #endif
+        guard let (client, identifier) = try store.cloudClient(for: device) else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        return try await client.firmware(deviceID: identifier, install: build, attempt: attempt)
+    }
+}

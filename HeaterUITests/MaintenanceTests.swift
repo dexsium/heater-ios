@@ -1,6 +1,50 @@
 import XCTest
 
 final class MaintenanceTests: XCTestCase {
+    func testUpdateSurvivesQuitAndShowsDeviceResultOnce() {
+        checkUpdateAfterQuit(failed: false)
+    }
+
+    func testUpdateFailureAfterQuit() {
+        checkUpdateAfterQuit(failed: true)
+    }
+
+    private func checkUpdateAfterQuit(failed: Bool) {
+        let app = XCUIApplication()
+        let arguments = ["-ui-test-device", "-ui-mock-api", "-ui-ota-fixture"]
+        app.launchArguments = arguments + ["-ui-ota-reset"]
+        app.launch()
+        let badge = app.buttons["firmwareBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 15))
+        if !failed { capture("07-device-update") }
+        badge.tap()
+        let install = app.buttons["Установить обновление"]
+        XCTAssertTrue(install.waitForExistence(timeout: 10))
+        install.tap()
+        let confirmation = app.alerts.buttons["Установить"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 7))
+        confirmation.tap()
+        XCTAssertTrue(app.staticTexts["Передача прошивки на пульт"].waitForExistence(timeout: 10))
+        if !failed { capture("08-device-progress") }
+        app.terminate()
+        app.launchArguments = arguments + [failed ? "-ui-ota-failed" : "-ui-ota-complete"]
+        app.launch()
+        let title = app.staticTexts["firmwareResultTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        XCTAssertEqual(title.label, failed ? "Не удалось обновить пульт" : "Обновление установлено")
+        XCTAssertTrue(app.staticTexts["Тестовый отопитель"].exists)
+        if failed {
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "потерял связь")).firstMatch.exists)
+        }
+        capture(failed ? "10-device-failed" : "09-device-complete")
+        app.buttons["Понятно"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Тестовый отопитель"].waitForExistence(timeout: 15))
+        XCTAssertFalse(title.waitForExistence(timeout: 3))
+    }
+
     func testDemoFirmwareInstallAndConfirmation() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "19"]

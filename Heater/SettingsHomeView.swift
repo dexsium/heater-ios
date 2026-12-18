@@ -210,6 +210,7 @@ private struct NotificationSettingsView: View {
 }
 
 private struct ServiceView: View {
+    @EnvironmentObject private var updates: FirmwareTracker
     @EnvironmentObject private var store: HeaterStore
     @Environment(\.dismiss) private var dismiss
     let deviceID: UUID
@@ -222,31 +223,33 @@ private struct ServiceView: View {
     var body: some View {
         List {
             DeviceFirmwareLink(deviceID: deviceID).disabled(working)
-            Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
-            if let device, device.cloudDeviceID != nil {
-                Button("Восстановить управление") {
-                    Task {
-                        working = true
-                        message = await store.recoverCloudCommand(device: device)
-                        working = false
-                    }
-                }.disabled(working)
-            }
-            Section {
-                Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
-                    .disabled(working || store.busy || device == nil)
-            } footer: {
-                Text("Удаляет запись только с этого iPhone. Настройки пульта сохранятся.")
-            }
-            Section {
-                Button("Полный сброс", role: .destructive) { confirmReset = true }
-                    .disabled(working || store.busy || device == nil)
-                    .accessibilityIdentifier("factoryReset")
-            } footer: {
-                Text("Подключитесь к Wi‑Fi модуля или к его домашней сети. Привязанный отопитель должен быть выключен. Для облачной привязки нужен интернет.")
-            }
-            if working { ProgressView("Подождите…") }
-            if let message { Text(message).foregroundStyle(.orange) }
+            Group {
+                Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
+                if let device, device.cloudDeviceID != nil {
+                    Button("Восстановить управление") {
+                        Task {
+                            working = true
+                            message = await store.recoverCloudCommand(device: device)
+                            working = false
+                        }
+                    }.disabled(working)
+                }
+                Section {
+                    Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
+                        .disabled(working || store.busy || device == nil)
+                } footer: {
+                    Text("Удаляет запись только с этого iPhone. Настройки пульта сохранятся.")
+                }
+                Section {
+                    Button("Полный сброс", role: .destructive) { confirmReset = true }
+                        .disabled(working || store.busy || device == nil)
+                        .accessibilityIdentifier("factoryReset")
+                } footer: {
+                    Text("Подключитесь к Wi‑Fi модуля или к его домашней сети. Привязанный отопитель должен быть выключен. Для облачной привязки нужен интернет.")
+                }
+                if working { ProgressView("Подождите…") }
+                if let message { Text(message).foregroundStyle(.orange) }
+            }.disabled(updates.pending(deviceID))
         }.navigationTitle("Обслуживание")
             .interactiveDismissDisabled(working)
             .navigationBarBackButtonHidden(working)
