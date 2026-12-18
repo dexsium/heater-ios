@@ -26,15 +26,23 @@ private:
     uint64_t baseline = 0;
 };
 
-// A Wi-Fi association can survive a broken data path. Never act on ICMP
-// silence alone, or on cloud loss while the router is still responding.
+// Reconnecting to an AP can take minutes when the channel is impaired.
+// Give the transport time to recover without tearing down the association.
+// Do not repeatedly force a rejoin while a single outage continues.
 class GatewayRecovery {
-    uint32_t lastRepair = 0, since = 0, previousReplies = 0, baseline = 0;
-    bool cooldown = false, observing = false;
+    uint32_t since = 0, previousReplies = 0, baseline = 0;
+    uint32_t healthySince = 0, lastRepair = 0;
+    bool observing = false, latched = false, healthy = false, cooldown = false;
 public:
     bool poll(uint32_t now, bool eligible, bool cloudAvailable,
               uint32_t replies, uint32_t missed) {
         if (cooldown && uint32_t(now - lastRepair) >= 180000u) cooldown = false;
+        if (latched) {
+            if (!eligible || !cloudAvailable) healthy = false;
+            else if (!healthy) { healthy = true; healthySince = now; }
+            else if (uint32_t(now - healthySince) >= 60000u) latched = false;
+            return false;
+        }
         if (!eligible || cloudAvailable || !replies || cooldown) {
             observing = false;
             return false;
@@ -46,44 +54,11 @@ public:
             since = now;
             return false;
         }
-        if (uint32_t(now - since) < 20000u || uint32_t(missed - baseline) < 4u) return false;
-        observing = false;
-        cooldown = true;
+        if (uint32_t(now - since) < 90000u || uint32_t(missed - baseline) < 16u) return false;
+        observing = healthy = false;
+        cooldown = latched = true;
         lastRepair = now;
         return true;
-    }
-};
-
-// Use the low-throughput profile only while it works. If the AP rejects
-// it, or both application traffic and a responding gateway degrade, the
-// station restores the full b/g/n set once. No ICMP-only disconnects.
-class CompatibilityWindow {
-    uint32_t received = 0, failed = 0;
-    bool known = false, lost = false, done = false;
-public:
-    bool fallback(bool eligible, bool acknowledged, uint32_t replies, uint32_t missed) {
-        if (done) return false;
-        if (!eligible) {
-            known = false;
-            lost = false;
-            return false;
-        }
-        if (!known) {
-            if (!acknowledged) return false;
-            received = replies;
-            failed = missed;
-            known = true;
-            return false;
-        }
-        if (!acknowledged) lost = true;
-        const uint32_t ok = replies - received, absent = missed - failed;
-        if (ok + absent < 20u) return false;
-        const bool bad = lost && replies > 0 && absent * 5u >= ok + absent;
-        received = replies;
-        failed = missed;
-        lost = false;
-        if (bad) done = true;
-        return bad;
     }
 };
 

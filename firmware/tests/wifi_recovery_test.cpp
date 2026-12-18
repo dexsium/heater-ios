@@ -30,29 +30,44 @@ int main() {
     assert(!gateway.poll(77000, true, false, 2, 14));
     assert(!gateway.poll(99000, false, false, 2, 18));
     assert(!gateway.poll(100000, true, false, 2, 18));
-    assert(!gateway.poll(119999, true, false, 2, 22));
-    assert(gateway.poll(120000, true, false, 2, 22));
-    assert(!gateway.poll(160000, true, false, 2, 30));
-    assert(!gateway.poll(299999, true, false, 2, 58));
-    assert(!gateway.poll(300000, true, false, 3, 60));
-    assert(!gateway.poll(321000, true, false, 3, 63));
-    assert(gateway.poll(325000, true, false, 3, 64));
-    heater_wifi::GatewayRecovery wrap;
-    assert(!wrap.poll(UINT32_MAX-9999u, true, false, 1, 0));
-    assert(wrap.poll(10000, true, false, 1, 4));
+    // Replay of build 16. Four misses in 20s used to force a slow rejoin.
+    assert(!gateway.poll(120000, true, false, 2, 22));
+    assert(!gateway.poll(180000, true, false, 2, 34));
+    assert(!gateway.poll(189999, true, false, 2, 36));
+    // A reply or an OTA / provisioning window resets the whole streak.
+    assert(!gateway.poll(190000, true, false, 3, 36));
+    assert(!gateway.poll(280000, false, false, 3, 54));
+    assert(!gateway.poll(290000, true, false, 3, 54));
+    assert(!gateway.poll(380000, true, false, 3, 69));
+    assert(gateway.poll(385000, true, false, 3, 70));
+    // No repeated forced disconnect after cooldown, including brief recovery.
+    assert(!gateway.poll(600000, true, false, 3, 111));
+    assert(!gateway.poll(700000, true, false, 3, 131));
+    assert(!gateway.poll(701000, true, true, 4, 131));
+    assert(!gateway.poll(760999, true, true, 5, 132));
+    assert(!gateway.poll(761000, true, false, 5, 132));
+    assert(!gateway.poll(861000, true, false, 5, 152));
+    assert(!gateway.poll(862000, true, true, 6, 152));
+    assert(!gateway.poll(922000, true, true, 7, 152));
+    assert(!gateway.poll(923000, true, false, 7, 152));
+    assert(gateway.poll(1013000, true, false, 7, 170));
+    // The AP comes back quickly, but the cooldown still protects it.
+    heater_wifi::GatewayRecovery quick;
+    assert(!quick.poll(0, true, false, 5, 0));
+    assert(quick.poll(90000, true, false, 5, 18));
+    assert(!quick.poll(91000, true, true, 6, 18));
+    assert(!quick.poll(151000, true, true, 18, 18));
+    assert(!quick.poll(152000, true, false, 18, 18));
+    assert(!quick.poll(269999, true, false, 18, 41));
+    assert(!quick.poll(270000, true, false, 18, 42));
+    assert(!quick.poll(360000, true, true, 18, 60));
+    assert(!quick.poll(361000, true, false, 18, 60));
+    assert(quick.poll(451000, true, false, 18, 78));
 
-    heater_wifi::CompatibilityWindow profile;
-    assert(!profile.fallback(true, true, 1, 0));
-    assert(!profile.fallback(true, true, 10, 11)); // Live server despite lost probes
-    assert(!profile.fallback(true, false, 29, 12)); // Healthy local network
-    assert(!profile.fallback(false, false, 32, 29)); // Update in progress
-    assert(!profile.fallback(true, true, 32, 29));
-    assert(!profile.fallback(true, false, 40, 32));
-    assert(profile.fallback(true, true, 48, 33));
-    assert(!profile.fallback(true, false, 59, 42)); // No oscillation
-    heater_wifi::CompatibilityWindow filtered;
-    assert(!filtered.fallback(true, true, 0, 0));
-    assert(!filtered.fallback(true, false, 0, 20));
+    heater_wifi::GatewayRecovery wrap;
+    assert(!wrap.poll(UINT32_MAX-49999u, true, false, 1, 0));
+    assert(wrap.poll(40000u, true, false, 1, 18));
+
     Recovery r;
     assert(r.poll(0, true, true, false, false, false) == Action::Wait);
     assert(r.poll(1, true, false, false, false, false) == Action::Wait);
