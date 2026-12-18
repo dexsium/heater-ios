@@ -1,10 +1,14 @@
 name: iOS unsigned IPA
 on:
   workflow_dispatch:
+  push:
+    branches: [work/secure-wifi-setup]
+    paths: ['project.yml']
 permissions:
   contents: read
 jobs:
   unsigned:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-ipa]')
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

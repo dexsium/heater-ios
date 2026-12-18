@@ -2,6 +2,25 @@ import XCTest
 @testable import Heater
 
 final class CloudClientTests: XCTestCase {
+    func testCloudMovePreservesEnrollmentAndLeavesOtherServersAlone() {
+        let old = CloudDefaults.legacyAddress
+        var devices = [SavedDevice(name: "Гараж", host: "192.0.2.1", cloudDeviceID: "one", cloudBaseURL: old, moduleID: "0123456789AB"),
+                       SavedDevice(name: "Дом", host: "192.0.2.2", cloudDeviceID: "two", cloudBaseURL: old + "/"),
+                       SavedDevice(name: "Локальный", host: "192.0.2.3"),
+                       SavedDevice(name: "Другой", host: "192.0.2.4", cloudBaseURL: "https://custom.example")]
+        let ids = devices.map(\.id)
+        XCTAssertTrue(CloudDefaults.migrateDevices(&devices))
+        XCTAssertEqual(devices.map(\.id), ids)
+        XCTAssertEqual(devices[0].cloudDeviceID, "one")
+        XCTAssertEqual(devices[0].moduleID, "0123456789AB")
+        XCTAssertEqual(devices[0].cloudBaseURL, CloudDefaults.address)
+        XCTAssertEqual(devices[1].cloudBaseURL, CloudDefaults.address)
+        XCTAssertNil(devices[2].cloudBaseURL)
+        XCTAssertEqual(devices[3].cloudBaseURL, "https://custom.example")
+        XCTAssertFalse(CloudDefaults.migrateDevices(&devices))
+        XCTAssertEqual(CloudDefaults.migrated(old + "/other"), old + "/other")
+    }
+
     func testRejectsUnencryptedAndCredentialURLs() throws {
         let token = String(repeating: "a", count: 43)
         for value in ["http://example.com", "https://user@example.com", "https://example.com/path", "https://example.com/?token=x"] {

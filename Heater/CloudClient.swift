@@ -77,7 +77,22 @@ struct CloudDeviceSummary: Decodable {
 private struct CloudDeviceList: Decodable { let devices: [CloudDeviceSummary] }
 
 enum CloudDefaults {
-    static let address = "https://heater-162-35-229-162.sslip.io:10444"
+    static let address = "https://heater-45-92-160-227.sslip.io:10444"
+    // Migration only. The previous host is never used as a network fallback.
+    static let legacyAddress = "https://heater-162-35-229-162.sslip.io:10444"
+    static func migrated(_ value: String) -> String {
+        value == legacyAddress || value == legacyAddress + "/" ? address : value
+    }
+
+    static func migrateDevices(_ devices: inout [SavedDevice]) -> Bool {
+        var changed = false
+        for index in devices.indices {
+            guard let old = devices[index].cloudBaseURL, migrated(old) != old else { continue }
+            devices[index].cloudBaseURL = address
+            changed = true
+        }
+        return changed
+    }
 }
 
 final class CloudClient {
@@ -278,6 +293,14 @@ enum CloudTokenStore {
     }
 
     static func load(account: String) throws -> String? {
+        if let current = try read(account: account) { return current }
+        guard account == CloudDefaults.address,
+              let existing = try read(account: CloudDefaults.legacyAddress) else { return nil }
+        try save(existing, account: account)
+        return existing
+    }
+
+    private static func read(account: String) throws -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account,
@@ -325,7 +348,9 @@ enum CloudTokenStore {
 // recovery after the app is interrupted between registration and provisioning.
 enum PendingCloudRegistrationStore {
     private static func account(address: String, moduleID: String) -> String {
-        "pending:\(address):\(moduleID)"
+        // Preserve pending local registrations across an app update.
+        let localNamespace = address == CloudDefaults.address ? CloudDefaults.legacyAddress : address
+        return "pending:\(localNamespace):\(moduleID)"
     }
     static func save(_ value: CloudDeviceRegistration, address: String, moduleID: String) throws {
         let data = try JSONEncoder().encode(value)

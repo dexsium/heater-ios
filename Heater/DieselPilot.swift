@@ -215,7 +215,12 @@ struct SavedDevice: Codable, Identifiable {
             if let data = try? JSONEncoder().encode(fixture) { UserDefaults.standard.set(data, forKey: "devices") }
         }
         #endif
-        if let data = UserDefaults.standard.data(forKey: "devices"), let value = try? JSONDecoder().decode([SavedDevice].self, from: data) { devices = value }
+        if let data = UserDefaults.standard.data(forKey: "devices"),
+           var saved = try? JSONDecoder().decode([SavedDevice].self, from: data) {
+            let changed = CloudDefaults.migrateDevices(&saved)
+            devices = saved
+            if changed { save() }
+        }
     }
     private func save() { if let data = try? JSONEncoder().encode(devices) { UserDefaults.standard.set(data, forKey: "devices") } }
     func readStatus(host: String) async throws -> HeaterStatus {
@@ -227,7 +232,8 @@ struct SavedDevice: Codable, Identifiable {
         return try await task.value
     }
     func cloudClient(for device: SavedDevice) throws -> (CloudClient, String)? {
-        guard let id = device.cloudDeviceID, let address = device.cloudBaseURL else { return nil }
+        guard let id = device.cloudDeviceID, let stored = device.cloudBaseURL else { return nil }
+        let address = CloudDefaults.migrated(stored)
         guard let url = URL(string: address), let token = try CloudTokenStore.load(account: address) else {
             throw URLError(.userAuthenticationRequired)
         }
