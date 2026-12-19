@@ -21,6 +21,9 @@ private let amber = Color(red: 1, green: 0.70, blue: 0.41)
 private let panel = Color(white: 0.12)
 
 struct DeviceList: View {
+    private static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+    private static let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+
     @EnvironmentObject var store: HeaterStore
     @State private var adding = false
     @State private var showingDemo = false
@@ -69,6 +72,12 @@ struct DeviceList: View {
                             }.disabled(restoring)
                                 .font(.footnote)
                         }
+                        Text("Версия приложения \(Self.appVersion) · сборка \(Self.appBuild)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("appVersion")
                     }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
                 }
                 .onAppear { visible = true }

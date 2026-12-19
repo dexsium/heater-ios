@@ -1,6 +1,15 @@
 import XCTest
 
 final class MaintenanceTests: XCTestCase {
+    private func checkAppVersion(in app: XCUIApplication) {
+        let version = app.staticTexts["appVersion"]
+        XCTAssertTrue(version.waitForExistence(timeout: 5))
+        XCTAssertNotNil(version.label.range(
+            of: #"^Версия приложения [0-9]+\.[0-9]+\.[0-9]+ · сборка [0-9]+(\.[0-9]+)*$"#,
+            options: .regularExpression))
+        XCTAssertTrue(app.frame.contains(version.frame))
+    }
+
     func testBlockedUpdateCanRecoverWithoutStartingInstallation() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-ota-fixture", "-ui-ota-reset", "-ui-ota-blocked"]
@@ -90,6 +99,8 @@ final class MaintenanceTests: XCTestCase {
         app.launch()
         let demo = app.buttons["openDemo"]
         XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        checkAppVersion(in: app)
+        capture("app-version-empty")
         demo.tap()
         let link = app.buttons["Обновление прошивки"]
         XCTAssertTrue(link.waitForExistence(timeout: 10))
@@ -135,6 +146,8 @@ final class MaintenanceTests: XCTestCase {
         app.launch()
         let device = app.staticTexts["Тестовый отопитель"]
         XCTAssertTrue(device.waitForExistence(timeout: 15))
+        checkAppVersion(in: app)
+        capture("app-version-device")
         device.tap()
         let card = app.descendants(matching: .any)["heatExchangerCard"]
         XCTAssertTrue(card.waitForExistence(timeout: 10))
