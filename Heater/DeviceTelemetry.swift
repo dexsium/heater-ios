@@ -83,7 +83,14 @@ struct HeaterStatus: Decodable, Equatable {
         guard fresh else { return "Ждём ответ отопителя" }
         if v1AgeMs == nil { return "Чтобы видеть отдельные показания V1, обновите прошивку пульта до сборки 22 или выше." }
         if let v1Setting { return v1Setting }
-        if state == "OFF" { return "В режиме ожидания отопитель может сообщать только состояние и ошибки." }
+        if state == "OFF" {
+            switch (roomTemperature, displayVoltage) {
+            case (nil, nil): return "Режим ожидания. Нет свежих данных о температуре и напряжении."
+            case (nil, _): return "Режим ожидания. Температура в помещении пока неизвестна."
+            case (_, nil): return "Режим ожидания. Напряжение пока неизвестно."
+            default: return "Режим ожидания"
+            }
+        }
         return "Показания поступают по очереди. Прочерк означает, что свежих данных пока нет."
     }
     var roomTemperature: Int8? {

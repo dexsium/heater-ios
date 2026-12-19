@@ -21,6 +21,10 @@ struct CheckDeviceTelemetry {
         func cloud(_ json: String) throws -> HeaterStatus {
             try decoder.decode(CloudDeviceStatus.self, from: Data(json.utf8)).onlineReading()
         }
+        let idlePacket = #"{"online":true,"state":"OFF","version":"V1","ambient":-2,"voltage":13,"radioValid":true,"radioAgeMs":20,"v1AgeMs":{"ambient":20,"voltage":20}}"#
+        let idleStatus = try cloud(idlePacket)
+        precondition(idleStatus.v1Detail == "Режим ожидания" && idleStatus.roomTemperature == -2 && idleStatus.displayVoltage == 13)
+        precondition(idleStatus.state == "OFF" && idleStatus.v1Setting == nil && idleStatus.validCaseTemperature == nil)
         let v1Packet = #"{"online":true,"state":"RUNNING","radioValid":true,"radioAgeMs":10,"version":"V1","ambient":19,"case":0,"voltage":12,"pump":3,"powerLevel":3,"mode":"MANUAL","errorName":"NORMAL","v1AgeMs":{"ambient":0,"voltage":100,"heat":0,"control":14}}"#
         let localV1 = try decoder.decode(HeaterStatus.self, from: Data(v1Packet.utf8))
         for v1 in [localV1, try cloud(v1Packet)] {

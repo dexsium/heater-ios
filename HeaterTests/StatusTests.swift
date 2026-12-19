@@ -24,6 +24,21 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(restored.roomTemperature, 19)
     }
 
+    func testV1StandbyShowsFreshReadingsAndKeepsHeaterOff() throws {
+        let data = Data(#"{"online":true,"state":"OFF","version":"V1","radioAgeMs":100,"radioValid":true,"errorName":"NORMAL","ambient":-2,"voltage":13,"case":0,"v1AgeMs":{"ambient":100,"voltage":100,"heat":30000,"control":30000}}"#.utf8)
+        let decoder = JSONDecoder()
+        let local = try decoder.decode(HeaterStatus.self, from: data)
+        let remote = try decoder.decode(CloudDeviceStatus.self, from: data).onlineReading()
+        for status in [local, remote] {
+            XCTAssertEqual(status.russianState, "Выключен")
+            XCTAssertEqual(status.roomTemperature, -2)
+            XCTAssertEqual(status.displayVoltage, 13)
+            XCTAssertEqual(status.v1Detail, "Режим ожидания")
+            XCTAssertNil(status.validCaseTemperature)
+            XCTAssertNil(status.v1Setting)
+        }
+    }
+
     func testV1StandbyWithoutMeasurements() throws {
         let data = Data(#"{"state":"OFF","version":"V1","radioAgeMs":0,"radioValid":true,"errorName":"SENSOR","ambient":0,"voltage":0,"case":0,"v1AgeMs":{}}"#.utf8)
         let status = try JSONDecoder().decode(HeaterStatus.self, from: data)
