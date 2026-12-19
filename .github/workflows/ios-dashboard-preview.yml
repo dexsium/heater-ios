@@ -76,11 +76,16 @@ jobs:
           mkdir -p Preview
           ID="$SIMULATOR_ID"
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
-          for page in 21 10 22 11 12; do
+          for page in 11 10 22 12 21; do
             xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
               -ui-test-empty -ui-mock-api -ui-preview-dashboard -ui-demo-page "$page"
-            sleep 5
+            # Let fullScreenCover finish presenting, even on slower virtual devices.
+            sleep 14
             xcrun simctl io "$ID" screenshot "Preview/dashboard-$page.png"
+            if [ "$page" != 21 ]; then
+              sleep 0.5
+              xcrun simctl io "$ID" screenshot "Preview/motion-$page.png"
+            fi
           done
       - name: Повторное открытие во время установки
         if: inputs.ota
