@@ -11,6 +11,7 @@ struct ModuleInfo: Decodable {
     let cloudConnected: Bool?
     let wifiScan: Bool?
     let radioApi: Int?
+    var meterApi: Int? = nil
     let wifiState: String?
     let wifiError: String?
     let wifiSSID: String?
@@ -64,7 +65,7 @@ struct DieselPilotAPI: HeaterAPI {
         try await send(host: host, path: path, query: query, body: nil, timeout: timeout)
     }
     func radioPost(host: String, path: String, fields: [String: String]) async throws -> Data {
-        guard path == "/api/v1/radio/pair" || path == "/api/v1/radio/cancel" else { throw Failure.invalidAddress }
+        guard ["/api/v1/radio/pair", "/api/v1/radio/cancel", "/api/v1/radio/meter", "/api/v1/radio/meter/stop"].contains(path) else { throw Failure.invalidAddress }
         var form = URLComponents()
         form.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let encoded = form.percentEncodedQuery else { throw Failure.invalidAddress }
@@ -208,10 +209,10 @@ struct DieselPilotAPI: HeaterAPI {
             notifications.observe(device: device, status: nil)
         }
     }
-    func command(_ value: String, device: SavedDevice, desiredMode: String? = nil) async {
+    func command(_ value: String, device: SavedDevice, desiredMode: String? = nil, desiredPower: Bool? = nil) async {
         guard !busy, !polling else { return }
         if device.cloudDeviceID != nil {
-            await cloudCommand(value, device: device, desiredMode: desiredMode)
+            await cloudCommand(value, device: device, desiredMode: desiredMode, desiredPower: desiredPower)
             return
         }
         busy = true
@@ -221,6 +222,7 @@ struct DieselPilotAPI: HeaterAPI {
             let current = try await readStatus(host: device.host)
             status = current
             moduleOnline = true
+            if value == "power", let desiredPower, current.fresh, current.stablePower, desiredPower == (current.state == "RUNNING") { return }
             guard current.fresh, value != "power" || current.stablePower else {
                 message = "Нет актуального подтверждения состояния отопителя."
                 return
@@ -257,7 +259,7 @@ struct DieselPilotAPI: HeaterAPI {
             message = "Команда не подтверждена. Проверьте состояние отопителя."
         }
     }
-    private func cloudCommand(_ value: String, device: SavedDevice, desiredMode: String?) async {
+    private func cloudCommand(_ value: String, device: SavedDevice, desiredMode: String?, desiredPower: Bool?) async {
         busy = true
         defer { busy = false }
         guard ["power", "up", "down", "mode"].contains(value) else { return }
@@ -275,7 +277,9 @@ struct DieselPilotAPI: HeaterAPI {
             sent = true
             let result: CloudPowerResponse
             if value == "power" {
-                result = try await client.requestPower(deviceID: id, commandID: UUID(), desiredOn: current.state == "OFF")
+                let target = desiredPower ?? (current.state == "OFF")
+                if target == (current.state == "RUNNING") { return }
+                result = try await client.requestPower(deviceID: id, commandID: UUID(), desiredOn: target)
             } else {
                 result = try await client.requestAdjustment(deviceID: id, commandID: UUID(), action: value, targetMode: desiredMode)
             }

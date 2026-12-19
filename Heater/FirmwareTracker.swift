@@ -169,16 +169,16 @@ struct FirmwareNotice: Codable, Identifiable {
         }
     }
 
-    func install(_ release: FirmwareInfo.Release, on device: SavedDevice, store: HeaterStore) async {
+    func install(_ release: FirmwareInfo.Release, on device: SavedDevice, store: HeaterStore, live: Bool = false) async {
         let id = device.id
-        guard !pending(id), states[id]?.offer == release, submitting.insert(id).inserted else { return }
+        guard !pending(id), states[id]?.offer == release, live == (states[id]?.canInstallRunning == true), submitting.insert(id).inserted else { return }
         defer { submitting.remove(id) }
         let attempt = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
         journal.watches[id] = FirmwareWatch(attempt: attempt, target: release, started: Date(), accepted: false)
         errors[id] = nil
         save()
         do {
-            let info = try await query(device, store: store, build: release.build, attempt: attempt)
+            let info = try await query(device, store: store, build: release.build, attempt: attempt, live: live)
             receive(info, for: id)
         } catch CloudClient.Failure.conflict {
             finish(id, attempt: attempt, target: release, failure: "conflict")
@@ -215,7 +215,7 @@ struct FirmwareNotice: Codable, Identifiable {
         #endif
     }
 
-    private func query(_ device: SavedDevice, store: HeaterStore, build: Int?, attempt: String?) async throws -> FirmwareInfo {
+    private func query(_ device: SavedDevice, store: HeaterStore, build: Int?, attempt: String?, live: Bool = false) async throws -> FirmwareInfo {
         #if DEBUG
         if simulated {
             let target = FirmwareInfo.Release(version: "1.5.0", build: 6)
@@ -239,6 +239,6 @@ struct FirmwareNotice: Codable, Identifiable {
         guard let (client, identifier) = try store.cloudClient(for: device) else {
             throw URLError(.userAuthenticationRequired)
         }
-        return try await client.firmware(deviceID: identifier, install: build, attempt: attempt)
+        return try await client.firmware(deviceID: identifier, install: build, attempt: attempt, live: live)
     }
 }

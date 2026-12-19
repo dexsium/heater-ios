@@ -251,15 +251,15 @@ struct Dashboard: View {
                             tile("Свеча накала", "Нет данных", "bolt")
                         }
                         HStack { tile("Прокачка топлива", "Нет данных", "priming", horizontal: true); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING", horizontal: true) }
-                        if updates.pending(deviceID) {
-                            Text("Обновляется прошивка пульта")
+                        if updates.pending(deviceID) && !canStopWhileUpdating {
+                            Text(updates.states[deviceID]?.phase == "rebooting" ? "Восстанавливаем связь с пультом" : "Обновляется прошивка пульта")
                                 .font(.headline).foregroundStyle(amber)
                                 .frame(maxWidth: .infinity, minHeight: 50)
                                 .background(panel, in: RoundedRectangle(cornerRadius: 14))
                         } else if store.status?.fresh == true && store.status?.state == "OFF" {
-                            Button("Запустить отопитель") { Task { await store.command("power", device: device) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
+                            Button("Запустить отопитель") { Task { await store.command("power", device: device, desiredPower: true) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
                         } else if store.status?.fresh == true && store.status?.state == "RUNNING" {
-                            Button { Task { await store.command("power", device: device) } } label: { Label("Остановить отопитель", systemImage: "stop") }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
+                            Button { Task { await store.command("power", device: device, desiredPower: false) } } label: { Label("Остановить отопитель", systemImage: "stop") }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
                         } else {
                             Text("Нет подтверждённых данных о состоянии")
                                 .font(.headline).foregroundStyle(.secondary)
@@ -324,6 +324,12 @@ struct Dashboard: View {
                 .background(current == value ? amber : Color.clear, in: Capsule())
         }.disabled(!known || store.busy)
     }
+    private var canStopWhileUpdating: Bool {
+        guard let info = updates.states[deviceID], info.runningTransfer == true,
+              info.phase == "sending", info.progress < 99 else { return false }
+        return store.status?.fresh == true && store.status?.state == "RUNNING"
+    }
+
     private var pumpActive: Bool {
         guard let s = store.status, s.state == "RUNNING", s.pumpFrequencyText != nil else { return false }
         return (s.pump ?? 0) > 0

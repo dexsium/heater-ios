@@ -130,6 +130,11 @@ private struct RadioDetailsView: View {
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
         Form {
+            Section {
+                NavigationLink { RemoteMeterView(deviceID: deviceID) } label: {
+                    Label("Проверить брелок", systemImage: "waveform")
+                }.disabled(pairingTask != nil || device == nil)
+            }
             Section("Привязка отопителя") {
                 RadioProtocolPicker(version: $version).disabled(pairingTask != nil)
                 Text("Подключите iPhone к сети пульта. Убедитесь, что отопитель остановлен, и включите режим привязки на его панели.")

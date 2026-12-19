@@ -2,6 +2,29 @@ import XCTest
 @testable import Heater
 
 final class FirmwareTests: XCTestCase {
+    func testLiveInstallIsExplicitAndBoundToAnOffer() throws {
+        let json = #"{"installed":{"version":"1.8.0","build":21},"latest":{"version":"1.8.1","build":22},"phase":"idle","canInstall":false,"canInstallRunning":true,"progress":0}"#
+        let offer = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))
+        XCTAssertEqual(offer.offer?.build, 22)
+        XCTAssertTrue(offer.message.contains("без выключения"))
+        let old = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.replacingOccurrences(of: "true", with: "false").utf8))
+        XCTAssertNil(old.offer)
+        XCTAssertTrue(FirmwareInfo.problem("stopped").contains("остановки"))
+    }
+
+    func testMeterNeverReportsFrequencyForAnIncompleteOrAmbiguousReading() throws {
+        let json = #"{"phase":"done","khz":433920,"peak":-45,"floor":-101,"bursts":5}"#
+        func reading(_ value: String) throws -> RemoteMeterReading {
+            try JSONDecoder().decode(RemoteMeterReading.self, from: Data(value.utf8))
+        }
+        XCTAssertTrue(try XCTUnwrap(reading(json).frequency).contains("433,920"))
+        for (old, new) in [("done", "ambiguous"), ("done", "listen"), ("433920", "433927"),
+                           ("-45", "-97"), ("5}", "1}")] {
+            XCTAssertNil(try reading(json.replacingOccurrences(of: old, with: new)).frequency)
+        }
+        XCTAssertNil(try reading(#"{"phase":"no_signal"}"#).frequency)
+    }
+
     func testOfferRequiresNewerBuildAndExplicitReadiness() throws {
         let json = #"{"installed":{"version":"1.5.0","build":4},"latest":{"version":"1.5.0","build":5},"phase":"idle","reason":null,"canInstall":true,"progress":0}"#
         func decode(_ source: String) throws -> FirmwareInfo {

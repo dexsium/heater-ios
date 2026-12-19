@@ -16,6 +16,8 @@ struct FirmwareInfo: Decodable, Equatable {
     var attempt: String? = nil
     var target: Release? = nil
     var failure: String? = nil
+    var canInstallRunning: Bool? = nil
+    var runningTransfer: Bool? = nil
     var newer: Release? {
         guard let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
@@ -28,6 +30,7 @@ struct FirmwareInfo: Decodable, Equatable {
         case "boot_timeout": return "После перезапуска пульт не подтвердил версию вовремя. Проверьте его подключение."
         case "rollback": return "После перезапуска пульт вернулся к предыдущей версии."
         case "server_restart": return "Во время установки сервер перезапустился. Проверьте установленную версию."
+        case "stopped": return "Запись прошивки прервана для остановки отопителя. Проверьте его состояние на главном экране."
         case "unsafe": return "Изменилось состояние отопителя или пропала радиосвязь. Дождитесь подтверждения остановки."
         case "manifest": return "Пульт отклонил подпись или параметры этой прошивки."
         case "storage": return "Не удалось записать прошивку в память пульта."
@@ -47,18 +50,23 @@ struct FirmwareInfo: Decodable, Equatable {
 
     var installing: Bool { phase == "sending" || phase == "rebooting" }
     var offer: Release? {
-        guard canInstall, reason == nil, ["idle", "failed", "installed"].contains(phase),
+        guard canInstall || canInstallRunning == true, reason == nil, ["idle", "failed", "installed"].contains(phase),
               let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
     }
     var message: String {
+        if phase == "sending", runningTransfer == true {
+            return "Обогрев продолжается. До начала перезапуска можно прервать передачу кнопкой остановки отопителя."
+        }
         if phase == "sending" { return "Передача прошивки на пульт" }
+        if phase == "rebooting", runningTransfer == true { return "Пульт перезапускается и уточняет состояние отопителя по радио." }
+        if canInstallRunning == true { return "Доступно обновление без выключения отопителя. На время перезапуска пульта управление прервётся." }
         if phase == "rebooting" { return "Пульт перезапускается. Ждём подтверждения новой версии." }
         if phase == "failed" { return Self.problem(failure ?? "interrupted") }
         switch reason {
         case "offline": return "Пульт не в сети. Проверьте питание и подключение к Wi-Fi."
         case "usb": return "Для первого обновления нужна прошивка с поддержкой обновлений через интернет. Установите её по USB."
-        case "unsafe": return "Для обновления дождитесь остановки отопителя, окончания продувки и свежего ответа от пульта."
+        case "unsafe": return "Нужны свежие данные и устойчивое состояние без ошибок. До сборки 21 обновление возможно только после остановки отопителя."
         case "busy": return "Дождитесь завершения предыдущей команды или настройки."
         case "empty": return "На сервере пока нет опубликованной прошивки."
         case "current": return phase == "installed" ? "Обновление установлено" : "Установлена актуальная версия"

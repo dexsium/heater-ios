@@ -114,7 +114,7 @@ struct FirmwareDevicePage: View {
                            error: updates.errors[deviceID], pending: updates.pending(deviceID),
                            sending: updates.submittingCommand(deviceID),
                            refresh: { await updates.refresh(device, store: store) },
-                           install: { release in await updates.install(release, on: device, store: store) })
+                           install: { release, live in await updates.install(release, on: device, store: store, live: live) })
                 .task { await updates.refresh(device, store: store) }
         } else {
             Text("Устройство удалено")
@@ -147,7 +147,8 @@ struct FirmwareScreen: View {
     let pending: Bool
     let sending: Bool
     let refresh: @MainActor () async -> Void
-    let install: @MainActor (FirmwareInfo.Release) async -> Void
+    let install: @MainActor (FirmwareInfo.Release, Bool) async -> Void
+    @State private var proposedLive = false
     @State private var proposed: FirmwareInfo.Release?
     @State private var confirm = false
     @State private var checking = false
@@ -184,6 +185,7 @@ struct FirmwareScreen: View {
                 }
                 if !pending, error == nil, let release = info?.offer {
                     Button("Установить обновление") {
+                        proposedLive = info?.canInstallRunning == true
                         proposed = release
                         confirm = true
                     }.disabled(checking)
@@ -198,12 +200,15 @@ struct FirmwareScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .alert("Обновить пульт?", isPresented: $confirm, presenting: proposed) { release in
             Button("Установить") {
-                guard release == info?.offer else { return }
-                Task { await install(release) }
+                let live = proposedLive
+                guard release == info?.offer, live == (info?.canInstallRunning == true) else { return }
+                Task { await install(release, live) }
             }
             Button("Отмена", role: .cancel) {}
         } message: { release in
-            Text("Версия \(release.label). Во время установки управление будет недоступно. После начала передачи приложение можно закрыть.")
+            Text(proposedLive
+                ? "Версия \(release.label). Пульт перезапустится без выключения отопителя. До восстановления связи управление с телефона будет недоступно. Оставьте штатный пульт под рукой."
+                : "Версия \(release.label). Во время установки управление будет недоступно. После начала передачи приложение можно закрыть.")
         }
         .refreshable { await refresh() }
     }

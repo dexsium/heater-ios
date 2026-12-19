@@ -346,7 +346,7 @@ struct DemoView: View {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
                 let info = demoStatus(at: context.date)
                 FirmwareScreen(name: name, demo: true, info: info, error: nil, pending: info.installing,
-                               sending: false, refresh: {}, install: { _ in demoUpdateStarted = Date() })
+                               sending: false, refresh: {}, install: { _, _ in demoUpdateStarted = Date() })
             }
         } label: {
             Label("Обновление прошивки", systemImage: "arrow.down.circle")

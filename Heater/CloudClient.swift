@@ -107,9 +107,9 @@ final class CloudClient {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
     }
 
-    func firmware(deviceID: String, install build: Int? = nil, attempt: String? = nil) async throws -> FirmwareInfo {
-        struct Install: Encodable { let build: Int; let attempt: String? }
-        let data = try build.map { try JSONEncoder().encode(Install(build: $0, attempt: attempt)) }
+    func firmware(deviceID: String, install build: Int? = nil, attempt: String? = nil, live: Bool = false) async throws -> FirmwareInfo {
+        struct Install: Encodable { let build: Int; let attempt: String?; let live: Bool? }
+        let data = try build.map { try JSONEncoder().encode(Install(build: $0, attempt: attempt, live: live ? true : nil)) }
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/firmware",
                                  method: build == nil ? "GET" : "POST", body: data)
     }
