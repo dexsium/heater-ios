@@ -6,6 +6,7 @@ struct HeaterStatus: Decodable, Equatable {
     let ambient: Double?
     let caseTemperature: Double?
     let sht31: ControllerClimate?
+    let radio: RadioDiagnostics?
     let setpoint: Double?
     let pump: Double?
     let mode: String?
@@ -17,7 +18,7 @@ struct HeaterStatus: Decodable, Equatable {
     private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
-        case sht31
+        case sht31, radio
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -26,6 +27,7 @@ struct HeaterStatus: Decodable, Equatable {
         voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
         ambient = try? c.decode(Double.self, forKey: .ambient)
         sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
+        radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
         setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
         pump = try c.decodeIfPresent(Double.self, forKey: .pump)
@@ -77,6 +79,11 @@ struct HeaterStatus: Decodable, Equatable {
         default: return "Неизвестное состояние"
         }
     }
+    var radioSignal: Int? {
+        guard fresh, let radio, radio.chip == "ready", radio.paired, !radio.searching,
+              let dbm = radio.rssi, (-138 ... -1).contains(dbm) else { return nil }
+        return dbm
+    }
     var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
     var completeTelemetry: Bool { fresh && version == "V2" }
     var russianError: String? {
@@ -99,6 +106,32 @@ struct HeaterStatus: Decodable, Equatable {
     }
 }
 
+struct RadioDiagnostics: Codable, Equatable {
+    let chip: String
+    let paired, searching: Bool
+    let rssi, wifiRssi: Int?
+    let revision, reason: UInt8?
+    let drops, recoveries, repairs, restarts: UInt32?
+
+    var wifiSignal: Int? {
+        guard let wifiRssi, (-127 ... -1).contains(wifiRssi) else { return nil }
+        return wifiRssi
+    }
+    var label: String {
+        switch chip {
+        case "ready": return "Отвечает по SPI"
+        case "timeout": return "Нет ответа по SPI"
+        case "identity": return "Чип не опознан"
+        case "config": return "Ошибка настройки"
+        default: return "Не проверен"
+        }
+    }
+    static func strength(_ dbm: Int) -> String {
+        let grade = dbm >= -70 ? "Сильный" : dbm >= -90 ? "Средний" : "Слабый"
+        return "\(grade) · \(dbm) дБм"
+    }
+}
+
 struct CloudDeviceStatus: Codable {
     let online: Bool
     let state: String?
@@ -113,10 +146,11 @@ struct CloudDeviceStatus: Codable {
     let errorName: String?
     let caseTemperature: Double?
     let sht31: ControllerClimate?
+    let radio: RadioDiagnostics?
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
-        case sht31
+        case sht31, radio
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -133,6 +167,7 @@ struct CloudDeviceStatus: Codable {
         version = try c.decodeIfPresent(String.self, forKey: .version)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
         sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
+        radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
         commandPending = try c.decodeIfPresent(Bool.self, forKey: .commandPending)
     }

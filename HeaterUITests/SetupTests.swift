@@ -94,7 +94,7 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(connect.waitForExistence(timeout: 10))
         connect.tap()
         app.buttons["Начать привязку"].tap()
-        XCTAssertTrue(app.staticTexts["Нет актуального ответа отопителя. Проверьте радиосвязь и расширение прошивки."].waitForExistence(timeout: 35))
+        XCTAssertTrue(app.staticTexts["Отопитель не подтвердил привязку. Проверьте режим привязки и повторите попытку рядом с отопителем."].waitForExistence(timeout: 35))
         XCTAssertFalse(app.buttons["Сохранить только для домашней сети"].exists)
     }
     func testCancelPairingReturnsToInstructions() {

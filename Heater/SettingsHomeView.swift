@@ -21,7 +21,7 @@ struct SettingsHomeView: View {
                     NavigationLink { DeviceDetailsView(deviceID: deviceID) } label: { Label("Устройство", systemImage: "cpu") }
                     NavigationLink { ConnectionDetailsView(deviceID: deviceID) } label: { Label("Подключение", systemImage: "wifi") }
                     NavigationLink { RadioDetailsView(deviceID: deviceID) } label: { Label("Радиосвязь", systemImage: "link") }
-                    NavigationLink { DiagnosticsView() } label: { Label("Диагностика", systemImage: "waveform.path.ecg") }
+                    NavigationLink { DiagnosticsView(deviceID: deviceID) } label: { Label("Диагностика", systemImage: "waveform.path.ecg") }
                     NavigationLink { NotificationSettingsView(deviceID: deviceID) } label: { Label("Уведомления", systemImage: "bell") }
                     NavigationLink { ServiceView(deviceID: deviceID) } label: { Label("Обслуживание", systemImage: "wrench") }
                 }
@@ -124,40 +124,51 @@ private struct ConnectionDetailsView: View {
 private struct RadioDetailsView: View {
     @EnvironmentObject private var store: HeaterStore
     let deviceID: UUID
-    @State private var version = "V2"
-    @State private var working = false
+    @State private var version = "AUTO"
+    @State private var pairingTask: Task<Void, Never>?
     @State private var message: String?
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
         Form {
-            LabeledContent("Отопитель", value: store.status?.fresh == true ? "Отвечает" : "Нет актуального ответа")
-            LabeledContent("Текущий протокол", value: store.status?.version ?? "Нет данных")
-            Section("Протокол привязки") { Picker("Протокол", selection: $version) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented) }
-            Text("Переведите отопитель в режим привязки на штатном пульте. Во время поиска модуль может оставаться занят до 60 секунд.").font(.footnote).foregroundStyle(.secondary)
-            Button("Привязать заново") { Task { await pair() } }.disabled(working)
-            if working { ProgressView("Ожидание ответа…") }
-            if let message { Text(message).foregroundStyle(.secondary) }
+            Section("Привязка отопителя") {
+                RadioProtocolPicker(version: $version).disabled(pairingTask != nil)
+                Text("Подключите iPhone к сети пульта. Убедитесь, что отопитель остановлен, и включите режим привязки на его панели.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if let message { Text(message) }
+                if pairingTask != nil {
+                    ProgressView()
+                    Button("Отменить привязку", role: .cancel) {
+                        pairingTask?.cancel()
+                        message = "Ожидание отменено. Проверьте состояние привязки."
+                    }
+                } else {
+                    Button(store.status?.radio?.paired == true ? "Привязать заново" : "Начать привязку") {
+                        message = "Проверяем подключение к пульту…"
+                        pairingTask = Task { await pair() }
+                    }.disabled(device == nil || store.busy)
+                }
+            }
+            DeviceRadioReadings(deviceID: deviceID)
         }.navigationTitle("Радиосвязь")
+            .onDisappear { pairingTask?.cancel() }
     }
     private func pair() async {
-        guard let device, !store.busy else { return }
-        working = true; store.busy = true
-        defer { working = false; store.busy = false }
+        defer { pairingTask = nil }
+        guard let device else { return }
         do {
-            let result = try await store.api.request(host: device.host, path: "/api/pair/auto", query: [URLQueryItem(name: "version", value: version)], timeout: 75)
-            guard !(String(data: result, encoding: .utf8) ?? "").lowercased().contains("failed") else { message = "Привязка не выполнена."; return }
-            for _ in 0..<7 {
-                if let status = try? await store.readStatus(host: device.host), status.fresh {
-                    store.status = status; message = "Отопитель ответил."; return
-                }
-                try await Task.sleep(nanoseconds: 3_000_000_000)
-            }
-            message = "Нет актуального ответа отопителя. Проверьте радиосвязь и версию прошивки."
-        } catch { message = "Не удалось завершить привязку." }
+            let result = try await RadioPairing.run(api: store.api, host: device.host, expectedID: device.moduleID,
+                                                     version: version) { message = $0 }
+            try Task.checkCancellation()
+            message = "Отопитель привязан. Получен свежий ответ \(result.version)."
+            await store.refresh(device)
+        } catch {
+            if !Task.isCancelled { message = RadioPairing.message(error) }
+        }
     }
 }
 
 private struct DiagnosticsView: View {
+    let deviceID: UUID
     @EnvironmentObject private var store: HeaterStore
     var body: some View {
         List {
@@ -172,6 +183,7 @@ private struct DiagnosticsView: View {
             LabeledContent("Последний ответ", value: store.status?.fresh == true ? store.status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
             LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
             ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
+            DeviceRadioReadings(deviceID: deviceID)
         }.navigationTitle("Диагностика")
     }
 }

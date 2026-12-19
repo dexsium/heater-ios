@@ -46,7 +46,7 @@ struct DemoView: View {
     @State private var name = "Отопитель в гараже"
     @State private var ssid = "Гараж"
     @State private var password = ""
-    @State private var version = "V2"
+    @State private var version = "AUTO"
     @State private var startNotice = true
     @State private var errorNotice = true
     @State private var connectionNotice = false
@@ -262,7 +262,7 @@ struct DemoView: View {
             row("Проверка связи с модулем", "Ожидание", symbol: "network")
             action("Продолжить") { page = .pair }
         case .pair:
-            hero("antenna.radiowaves.left.and.right", "ESP32 в сети", "Включите режим привязки на штатном пульте")
+            hero("antenna.radiowaves.left.and.right", "ESP32 в сети", "Включите режим привязки на панели отопителя")
             action("Начать привязку") { page = .waiting }
             nextRow("Параметры протокола", "gearshape", .radio)
         case .waiting:
@@ -298,10 +298,15 @@ struct DemoView: View {
             action("Сменить сеть") { page = .wifi }
         case .radio:
             row("Отопитель отвечает", "Есть", symbol: "checkmark.circle")
-            row("Протокол", version, symbol: "link")
-            Picker("Протокол", selection: $version) { Text("V1").tag("V1"); Text("V2").tag("V2") }.pickerStyle(.segmented)
+            row("Протокол", "V2", symbol: "link")
+            row("CC1101", "Отвечает по SPI", symbol: "cpu")
+            row("Сигнал отопителя", "Сильный · −64 дБм", symbol: "antenna.radiowaves.left.and.right")
+            RadioProtocolPicker(version: $version)
             action("Привязать заново") { page = .pair }
         case .diagnostics:
+            row("CC1101", "Отвечает по SPI", symbol: "cpu")
+            row("Сигнал отопителя", "Сильный · −64 дБм", symbol: "antenna.radiowaves.left.and.right")
+            row("Сигнал Wi‑Fi", "−52 дБм", symbol: "wifi")
             row("Питание", "12,6 В", symbol: "battery.100")
             row("У пульта", "9,4 °C · 52,6 %", symbol: "drop")
             row("Теплообменник", "126 °C", symbol: "thermometer.medium")

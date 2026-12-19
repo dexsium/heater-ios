@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct CheckDeviceTelemetry {
-    static func main() throws {
+    @MainActor static func main() async throws {
         let custom = "https://example.com"
         for origin in CloudDefaults.previousAccounts {
             let item = SavedDevice(name: "Гараж", host: "192.0.2.10", cloudDeviceID: "device-one", cloudBaseURL: origin, moduleID: "0123456789AB", enteredSSID: "test")
@@ -21,6 +21,42 @@ struct CheckDeviceTelemetry {
         func cloud(_ json: String) throws -> HeaterStatus {
             try decoder.decode(CloudDeviceStatus.self, from: Data(json.utf8)).onlineReading()
         }
+        let rf = #"{"online":true,"state":"OFF","radioValid":true,"radioAgeMs":10,"version":"V2","radio":{"chip":"ready","paired":true,"searching":false,"rssi":-82,"wifiRssi":-47,"drops":4}}"#
+        let ok = try cloud(rf)
+        let direct = try decoder.decode(HeaterStatus.self, from: Data(rf.utf8))
+        precondition(direct.radio == ok.radio && ok.radioSignal == -82 && ok.radio?.wifiSignal == -47)
+        for (from, to) in [("ready","timeout"), ("-82","0"), ("-82","-139"), ("-82","true"),
+                           ("Ms\":10","Ms\":30000"), ("paired\":true","paired\":false"), ("searching\":false","searching\":true")] {
+            let rejected = try cloud(rf.replacingOccurrences(of: from, with: to))
+            precondition(rejected.radioSignal == nil)
+        }
+        let staleRF = try cloud(rf.replacingOccurrences(of: "Ms\":10", with: "Ms\":30000"))
+        precondition(staleRF.radio?.wifiSignal == -47 && !staleRF.stablePower)
+        var starts = 0, polls = 0
+        let done = Data(#"{"phase":"paired","protocol":"V2"}"#.utf8)
+        let chosen = try await RadioExchange.perform(version: "AUTO", start: {
+            starts += 1
+            throw URLError(.timedOut)
+        }, poll: {
+            polls += 1
+            if polls == 1 { return Data(#"{"phase":"listening","protocol":"V1"}"#.utf8) }
+            if polls == 2 { return Data(#"{"phase":"confirming","protocol":"V2"}"#.utf8) }
+            return done
+        }, reading: { ok }, progress: { _ in }, pause: {})
+        precondition(chosen == "V2" && starts == 1 && polls == 3)
+        for phase in ["timeout", "identity", "config", "busy", "running", "invalid_frame",
+                      "v1_detected", "no_signal", "no_reply", "storage", "different_module", "paired"] {
+            do {
+                _ = try await RadioExchange.perform(version: "AUTO", start: {
+                    Data(#"{"phase":"\#(phase)","protocol":"V2"}"#.utf8)
+                }, poll: { fatalError() }, reading: { staleRF }, progress: { _ in }, pause: {})
+                fatalError("unexpected pairing")
+            } catch let error as RadioExchange.Failure {
+                precondition(error.code == (phase == "paired" ? "verify" : phase))
+                precondition(error.localizedDescription != RadioExchange.explain("unknown"))
+            }
+        }
+        print("Radio, stale samples and pairing passed")
         let first = try cloud(#"{"online":true,"state":null,"radioValid":false,"sht31":{"temperature":-3.4,"humidity":0,"ageMs":500}}"#)
         precondition(!first.stablePower && first.validCaseTemperature == nil && first.ambient == nil)
         precondition(first.controllerClimate?.temperature == -3.4)

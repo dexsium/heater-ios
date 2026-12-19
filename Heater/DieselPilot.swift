@@ -10,6 +10,7 @@ struct ModuleInfo: Decodable {
     let firmwareBuild: Int?
     let cloudConnected: Bool?
     let wifiScan: Bool?
+    let radioApi: Int?
     let wifiState: String?
     let wifiError: String?
     let wifiSSID: String?
@@ -17,6 +18,7 @@ struct ModuleInfo: Decodable {
 }
 
 protocol HeaterAPI {
+    func radioPost(host: String, path: String, fields: [String: String]) async throws -> Data
     func info(host: String) async throws -> ModuleInfo
     func probe(host: String) async throws -> ModuleInfo
     func status(host: String) async throws -> HeaterStatus
@@ -25,6 +27,9 @@ protocol HeaterAPI {
 }
 
 extension HeaterAPI {
+    func radioPost(host: String, path: String, fields: [String: String]) async throws -> Data {
+        throw URLError(.unsupportedURL)
+    }
     func probe(host: String) async throws -> ModuleInfo { try await info(host: host) }
     func configureWiFi(host: String, ssid: String, password: String, deviceName: String) async throws {
         try await CloudProvisioner.configureWiFi(moduleHost: host, ssid: ssid, password: password, deviceName: deviceName)
@@ -56,6 +61,16 @@ struct DieselPilotAPI: HeaterAPI {
         }
     }
     func request(host: String, path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 10) async throws -> Data {
+        try await send(host: host, path: path, query: query, body: nil, timeout: timeout)
+    }
+    func radioPost(host: String, path: String, fields: [String: String]) async throws -> Data {
+        guard path == "/api/v1/radio/pair" || path == "/api/v1/radio/cancel" else { throw Failure.invalidAddress }
+        var form = URLComponents()
+        form.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let encoded = form.percentEncodedQuery else { throw Failure.invalidAddress }
+        return try await send(host: host, path: path, query: [], body: Data(encoded.utf8), timeout: 5)
+    }
+    private func send(host: String, path: String, query: [URLQueryItem], body: Data?, timeout: TimeInterval) async throws -> Data {
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.allowedHost(host) else { throw Failure.invalidAddress }
         var components = URLComponents()
@@ -66,6 +81,11 @@ struct DieselPilotAPI: HeaterAPI {
         guard let url = components.url else { throw Failure.invalidAddress }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.urlCredentialStorage = nil

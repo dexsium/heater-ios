@@ -1,0 +1,153 @@
+import SwiftUI
+
+enum RadioPairing {
+    static func message(_ error: Error) -> String {
+        if let failure = error as? RadioExchange.Failure { return failure.localizedDescription }
+        if case ModuleWiFi.Failure.mismatch = error { return RadioExchange.explain("different_module") }
+        return RadioExchange.explain("unreachable")
+    }
+
+    @MainActor static func run(api: any HeaterAPI, host: String, expectedID: String?, version: String,
+                               progress: (String) -> Void) async throws -> (host: String, version: String) {
+        let target = try await ModuleWiFi.resolve(api: api, host: host, expectedID: expectedID)
+        try Task.checkCancellation()
+        let address = target.host
+        if target.info.radioApi == nil {
+            guard version == "V1" || version == "V2" else { throw RadioExchange.Failure("legacy") }
+            if let previous = try? await api.status(host: address), previous.fresh && previous.state != "OFF" {
+                throw RadioExchange.Failure("running")
+            }
+            try Task.checkCancellation()
+            progress("Поиск \(version) на старой прошивке. Отмена прервёт только ожидание.")
+            guard let data = try? await api.request(host: address, path: "/api/pair/auto",
+                    query: [URLQueryItem(name: "version", value: version)], timeout: 75) else {
+                throw RadioExchange.Failure("interrupted")
+            }
+            guard String(decoding: data, as: UTF8.self).hasPrefix("\(version) Paired") else {
+                throw RadioExchange.Failure("no_signal")
+            }
+            for _ in 0..<7 {
+                try Task.checkCancellation()
+                if let sample = try? await api.status(host: address), sample.fresh, sample.version == version {
+                    try Task.checkCancellation()
+                    return (address, version)
+                }
+                try await Task.sleep(for: .seconds(3))
+            }
+            throw RadioExchange.Failure("verify")
+        }
+
+        guard target.info.radioApi == 1, let id = target.info.moduleID, ModuleWiFi.bonjourName(id) != nil else {
+            throw RadioExchange.Failure("invalid")
+        }
+        let attempt = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let path = "/api/v1/radio/pair"
+        progress("Проверяем CC1101")
+        do {
+            let confirmed = try await RadioExchange.perform(version: version, start: {
+                try await api.radioPost(host: address, path: path,
+                                        fields: ["module": id, "version": version, "attempt": attempt])
+            }, poll: {
+                try await api.request(host: address, path: path, query: [URLQueryItem(name: "attempt", value: attempt)], timeout: 4)
+            }, reading: {
+                try await api.status(host: address)
+            }, progress: progress)
+            return (address, confirmed)
+        } catch {
+            if Task.isCancelled {
+                // An independent task can send the cancellation even when the view has disappeared.
+                Task {
+                    _ = try? await api.radioPost(host: address, path: "/api/v1/radio/cancel", fields: ["attempt": attempt])
+                }
+                throw CancellationError()
+            }
+            throw error
+        }
+    }
+}
+
+struct RadioProtocolPicker: View {
+    @Binding var version: String
+    var body: some View {
+        Picker("Протокол", selection: $version) {
+            Text("Авто").tag("AUTO")
+            Text("V2").tag("V2")
+            Text("V1").tag("V1")
+        }.pickerStyle(.segmented)
+        Text(instructions).font(.footnote).foregroundStyle(.secondary)
+    }
+    private var instructions: String {
+        switch version {
+        case "V1": return "V1 сразу передаёт код привязки и может заменить штатный пульт. Выбирайте этот режим только для совместимого отопителя."
+        case "V2": return "Пульт дождётся сигнала привязки V2 и проверит ответ отопителя."
+        default: return "Пульт слушает V2 и V1 до минуты. Для V2 проверит ответ автоматически. Если распознает V1, предложит выбрать его вручную."
+        }
+    }
+}
+
+struct RadioReadings: View {
+    let status: HeaterStatus?
+    var isLocal = false
+    private var data: RadioDiagnostics? { status?.radio }
+    var body: some View {
+        Section("Радиосвязь с отопителем") {
+            if isLocal { Text("Диагностика по локальной сети").font(.footnote) }
+            LabeledContent("CC1101", value: data?.label ?? "Нет данных")
+            if let data {
+                if let revision = data.revision, data.chip == "ready" {
+                    LabeledContent("Ревизия чипа", value: String(format: "0x%02X", Int(revision)))
+                }
+                LabeledContent("Привязка", value: data.searching ? "Идёт поиск" : data.paired ? "Сохранена" : "Нет")
+                if data.chip == "ready" {
+                    Text("Ответ по SPI подтверждает связь с чипом. Приём по антенне проверяется по ответу отопителя.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if ["timeout", "identity", "config"].contains(data.chip) {
+                    Text(RadioExchange.explain(data.chip)).font(.footnote).foregroundStyle(.orange)
+                }
+            } else if status != nil {
+                Text("Для диагностики требуется прошивка 1.7.0 (20) или новее и поддержка на сервере либо связь по локальной сети.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            LabeledContent("Сигнал отопителя", value: status?.radioSignal.map(RadioDiagnostics.strength) ?? "Нет данных")
+            LabeledContent("Протокол", value: status?.fresh == true ? status?.version ?? "Нет данных" : "Нет подтверждения")
+        }
+        if let data {
+            Section("Сеть пульта с момента включения") {
+                LabeledContent("Сигнал Wi‑Fi", value: data.wifiSignal.map { "\($0) дБм" } ?? "Нет данных")
+                if let value = data.drops { LabeledContent("Обрывы Wi‑Fi", value: String(value)) }
+                if let value = data.recoveries { LabeledContent("Восстановления Wi‑Fi", value: String(value)) }
+                if let value = data.repairs { LabeledContent("Повторные подключения", value: String(value)) }
+                if let value = data.restarts { LabeledContent("Перезапуски связи с сервером", value: String(value)) }
+                if let code = data.reason, code > 0 { LabeledContent("Код последнего обрыва", value: String(code)) }
+            }
+        }
+    }
+}
+
+// Observe the same cloud status as the dashboard. While an older relay omits radio,
+// obtain the extra read-only data only from the matching module on the same LAN.
+struct DeviceRadioReadings: View {
+    @EnvironmentObject private var store: HeaterStore
+    @Environment(\.scenePhase) private var scenePhase
+    let deviceID: UUID
+    @State private var local: HeaterStatus?
+    var body: some View {
+        RadioReadings(status: store.status?.radio != nil ? store.status : local ?? store.status,
+                      isLocal: local != nil && store.status?.radio == nil)
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { local = nil; return }
+            while !Task.isCancelled {
+                guard let device = store.devices.first(where: { $0.id == deviceID }) else { return }
+                await store.refresh(device)
+                var delay = 3
+                if store.status?.radio == nil && device.cloudDeviceID != nil, let id = device.moduleID {
+                    if let target = try? await ModuleWiFi.resolve(api: store.api, host: device.host, expectedID: id),
+                       target.info.radioApi == 1 {
+                        local = try? await store.readStatus(host: target.host)
+                    } else { local = nil; delay = 10 }
+                } else { local = nil }
+                try? await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+}

@@ -5,6 +5,8 @@ import Foundation
 actor FixtureHeaterAPI: HeaterAPI {
     private var statusCount = 0
     private var pulled = false
+    private var sensorAttached = false
+    func attachSensor() { sensorAttached = true }
     func simulateNewReading() { pulled = true }
     private var configured = ProcessInfo.processInfo.arguments.contains("-ui-mock-already-network")
     private var attempted = false
@@ -14,7 +16,7 @@ actor FixtureHeaterAPI: HeaterAPI {
     func info(host: String) async throws -> ModuleInfo {
         if failSearch { throw URLError(.notConnectedToInternet) }
         let mode = configured ? "STA" : "AP"
-        var data: [String: Any] = ["hostname": "ESP32", "wifiMode": mode, "wifiScan": true, "version": "1.3.1", "firmwareBuild": 2]
+        var data: [String: Any] = ["hostname": "ESP32", "wifiMode": mode, "wifiScan": true, "version": "1.3.1", "firmwareBuild": 20, "moduleID": "112233AABBCC", "radioApi": 1]
         if configured { data["wifiSSID"] = "Garage" }
         if attempted && !configured { data["wifiError"] = "auth" }
         return try JSONDecoder().decode(ModuleInfo.self, from: JSONSerialization.data(withJSONObject: data))
@@ -28,13 +30,25 @@ actor FixtureHeaterAPI: HeaterAPI {
         let state = arguments.contains("-ui-mock-running") ? "RUNNING" : arguments.contains("-ui-mock-cooling") ? "COOLING" : arguments.contains("-ui-mock-starting") ? "STARTUP" : "OFF"
         let mode = arguments.contains("-ui-mock-power-mode") ? "MANUAL" : "AUTO"
         let hasSensor = arguments.contains("-ui-mock-climate") ||
-            (arguments.contains("-ui-mock-attach-climate") && statusCount >= 4)
+            (arguments.contains("-ui-mock-attach-climate") && sensorAttached)
         let sensor = hasSensor ? #","sht31":{"temperature":-3.4,"humidity":52.6,"ageMs":100}"# : ""
-        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":\(pulled ? 87 : 126),\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"\(sensor)}".utf8))
+        let radio = #","radio":{"chip":"ready","revision":20,"paired":true,"searching":false,"rssi":-64,"wifiRssi":-51,"drops":2,"recoveries":2}"#
+        return try JSONDecoder().decode(HeaterStatus.self, from: Data("{\"state\":\"\(state)\",\"version\":\"V2\",\"radioValid\":\(valid),\"radioAgeMs\":100,\"mode\":\"\(mode)\",\"ambient\":9,\"case\":\(pulled ? 87 : 126),\"voltage\":12.6,\"setpoint\":35,\"pump\":3.2,\"errorName\":\"NORMAL\"\(radio)\(sensor)}".utf8))
+    }
+    func radioPost(host: String, path: String, fields: [String: String]) async throws -> Data {
+        if path.hasSuffix("/cancel") { return Data(#"{"phase":"cancelled","protocol":"V2"}"#.utf8) }
+        return Data(#"{"phase":"listening","protocol":"V2"}"#.utf8)
     }
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data {
         if path == "/api/wifi/networks" { return Data("{\"networks\":[\"Garage\"]}".utf8) }
         if path == "/api/wifi" { configured = query.first(where: { $0.name == "pass" })?.value == "correct-password" }
+        if path == "/api/v1/radio/pair" {
+            if pairTimeout {
+                try await Task.sleep(for: .seconds(2))
+                return Data(#"{"phase":"no_reply","protocol":"V2"}"#.utf8)
+            }
+            return Data(#"{"phase":"paired","protocol":"V2"}"#.utf8)
+        }
         if path == "/api/pair/auto" { return Data("V2 Paired".utf8) }
         return Data("OK".utf8)
     }

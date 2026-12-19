@@ -164,7 +164,8 @@ final class DemoTests: XCTestCase {
         empty.lifetime = .keepAlways
         add(empty)
 
-        // A later regular poll sees the sensor. No user interaction required.
+        // Connect only the simulated sensor. The app still has to discover it by polling.
+        app.buttons["attachTestSensor"].tap()
         expectation(for: NSPredicate(format: "value == %@", "-3,4 °C"), evaluatedWith: left)
         waitForExpectations(timeout: 20)
         XCTAssertEqual(humidity.value as? String, "52,6 %")

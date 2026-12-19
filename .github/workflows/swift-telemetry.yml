@@ -2,7 +2,7 @@ name: Swift telemetry
 on:
   push:
     branches: [main, work/secure-wifi-setup]
-    paths: ['Heater/DeviceConnection.swift', 'Heater/DeviceTelemetry.swift', 'Heater/ControllerClimate.swift', 'scripts/check-telemetry.swift', '.github/workflows/swift-telemetry.yml']
+    paths: ['Heater/DeviceConnection.swift', 'Heater/DeviceTelemetry.swift', 'Heater/RadioExchange.swift', 'Heater/ControllerClimate.swift', 'scripts/check-telemetry.swift', '.github/workflows/swift-telemetry.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,5 +15,5 @@ jobs:
         run: |
           swiftc --version
           swiftc -frontend -parse Heater/*.swift HeaterTests/*.swift
-          swiftc -swift-version 5 Heater/DeviceConnection.swift Heater/DeviceTelemetry.swift Heater/ControllerClimate.swift scripts/check-telemetry.swift -o "$RUNNER_TEMP/check-telemetry"
+          swiftc -swift-version 5 Heater/RadioExchange.swift Heater/DeviceConnection.swift Heater/DeviceTelemetry.swift Heater/ControllerClimate.swift scripts/check-telemetry.swift -o "$RUNNER_TEMP/check-telemetry"
           "$RUNNER_TEMP/check-telemetry"

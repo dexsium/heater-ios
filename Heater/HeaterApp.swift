@@ -201,7 +201,22 @@ struct Dashboard: View {
                                 Text(title).font(.title2.bold())
                             }
                             if store.moduleOnline {
-                                Text("Модуль в сети").foregroundStyle(.green)
+                                HStack(spacing: 8) {
+                                    #if DEBUG
+                                    if ProcessInfo.processInfo.arguments.contains("-ui-mock-attach-climate") {
+                                        Button("Модуль в сети") {
+                                            Task { await (store.api as? FixtureHeaterAPI)?.attachSensor() }
+                                        }.accessibilityIdentifier("attachTestSensor")
+                                    } else { Text("Модуль в сети") }
+                                    #else
+                                    Text("Модуль в сети")
+                                    #endif
+                                    if let dbm = store.status?.radioSignal {
+                                        Label("\(dbm) дБм", systemImage: "antenna.radiowaves.left.and.right")
+                                            .accessibilityLabel("Сигнал отопителя \(dbm) дБм")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }.foregroundStyle(.green).font(.subheadline)
                             } else {
                                 Text(store.connectionIssue?.explanation ?? "Проверьте подключение к сети.")
                                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -231,8 +246,8 @@ struct Dashboard: View {
                         }.padding(4).background(panel, in: Capsule())
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            tile("Насос", store.status?.pumpFrequencyText ?? "Нет данных", "fuelpump")
-                            tile("Вентилятор", "Нет данных", "fan", spinning: store.status?.fresh == true && store.status?.state == "RUNNING")
+                            tile("Насос", store.status?.pumpFrequencyText ?? "Нет данных", "fuelpump", active: pumpActive)
+                            tile("Вентилятор", fanExpected ? "По режиму" : "Нет данных", "fan", active: fanExpected, spinning: fanExpected)
                             tile("Свеча накала", "Нет данных", "bolt")
                         }
                         HStack { tile("Прокачка топлива", "Нет данных", "priming", horizontal: true); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING", horizontal: true) }
@@ -308,6 +323,14 @@ struct Dashboard: View {
                 .foregroundStyle(current == value ? Color.black : Color.white)
                 .background(current == value ? amber : Color.clear, in: Capsule())
         }.disabled(!known || store.busy)
+    }
+    private var pumpActive: Bool {
+        guard let s = store.status, s.state == "RUNNING", s.pumpFrequencyText != nil else { return false }
+        return (s.pump ?? 0) > 0
+    }
+    private var fanExpected: Bool {
+        guard let s = store.status, s.fresh else { return false }
+        return s.state == "RUNNING" || s.state == "COOLING"
     }
     func tile(_ title: String, _ detail: String, _ icon: String, active: Bool = false, spinning: Bool = false, horizontal: Bool = false) -> some View {
         IndicatorTile(title: title, detail: detail, symbol: icon, accent: amber, background: panel, active: active, spinning: spinning, horizontal: horizontal)
