@@ -87,7 +87,16 @@ struct DeviceList: View {
                             .accessibilityIdentifier("appVersion")
                     }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
                 }
-                .onAppear { visible = true }
+                .onAppear {
+                    visible = true
+                    #if DEBUG
+                    let arguments = ProcessInfo.processInfo.arguments
+                    if arguments.contains("-ui-preview-dashboard") && arguments.contains("-ui-test-empty")
+                        && arguments.contains("-ui-mock-api") {
+                        showingDemo = true
+                    }
+                    #endif
+                }
                 .onDisappear { visible = false }
                 .sheet(isPresented: $adding) { SetupView() }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
@@ -190,6 +199,7 @@ struct ActionStyle: ButtonStyle {
         configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).contentShape(Rectangle()).foregroundStyle(.black).background(amber.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
     }
 }
+
 struct Dashboard: View {
     @EnvironmentObject var store: HeaterStore
     @EnvironmentObject private var updates: FirmwareTracker
@@ -282,7 +292,7 @@ struct Dashboard: View {
     var adjustmentValue: String {
         guard let status = store.status, status.adjustment != nil else { return "—" }
         if status.version == "V1", status.mode == "MANUAL", let level = status.powerLevel { return "H\(level)" }
-        if status.mode == "AUTO", let value = status.setpoint { return "\(Int(value)) °C" }
+        if status.mode == "AUTO", let value = status.setpoint, let degrees = Int(exactly: value) { return "\(degrees) °C" }
         if status.mode == "MANUAL", let value = status.pumpFrequencyText { return value }
         return "—"
     }

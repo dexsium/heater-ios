@@ -23,7 +23,7 @@ struct DashboardLayout {
         bottom = max(9, 32 * scale)
         controls = max(116, 235 * scale)
         let available = size.height - header - action - bottom - controls
-        y = max(max(0.365, scale * 0.77), min(scale * 1.14, (available - 2) / 1379))
+        y = max(max(0.30, scale * 0.707), min(scale * 1.14, (available - 2) / 1379))
     }
 }
 
@@ -37,7 +37,7 @@ struct DashboardHeader: View {
     var body: some View {
         let u = layout.x
         ZStack {
-            Text("Пульт отопителя")
+            Text("Пульт отопителя").tracking(0.85 * u)
                 .font(.system(size: 43 * u, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.76).padding(.horizontal, (screens == nil ? 126 : 183) * u)
                 .accessibilityLabel("Пульт отопителя, \(deviceName)")
@@ -80,7 +80,7 @@ struct DashboardStatusLine: View {
     var body: some View {
         let u = layout.x
         HStack(spacing: 0) {
-            Text(state).frame(maxWidth: .infinity, alignment: .leading)
+            Text(state).tracking(0.75 * u).frame(maxWidth: .infinity, alignment: .leading)
                 .lineLimit(1).minimumScaleFactor(0.64).padding(.trailing, 18 * u)
             Rectangle().fill(Color.white.opacity(0.67)).frame(width: max(0.5, u), height: 48 * layout.y)
             Group {
@@ -221,15 +221,22 @@ struct DashboardAdjustment: View {
         }.frame(height: layout.controls - 19 * layout.y)
             .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
             .padding(.top, 19 * layout.y)
-            .buttonStyle(.plain)
+            .buttonStyle(SettingButtonStyle())
     }
+
+    private struct SettingButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+        }
+    }
+
     private func option(_ title: String, auto: Bool) -> some View {
         Button { if enabled && auto != automatic { choose(auto) } } label: {
             Text(title).font(.system(size: 32 * layout.x, weight: .semibold)).lineLimit(1)
                 .minimumScaleFactor(0.72).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(automatic == auto ? (enabled ? DashboardLayout.orange : Color.white.opacity(0.09)) : .clear,
                             in: RoundedRectangle(cornerRadius: 19 * layout.x)).contentShape(Rectangle())
-        }.disabled(!enabled).opacity(enabled ? 1 : 0.65)
+        }.disabled(!enabled).opacity(enabled ? 1 : 0.60)
             .accessibilityAddTraits(automatic == auto ? .isSelected : [])
     }
     private func step(_ direction: Int) -> some View {
@@ -240,7 +247,7 @@ struct DashboardAdjustment: View {
                 .frame(width: layout.x * 196).frame(maxHeight: .infinity)
                 .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18 * layout.x))
                 .contentShape(Rectangle())
-        }.disabled(!available).opacity(available ? 1 : 0.53)
+        }.disabled(!available).opacity(available ? 1 : 0.62)
             .accessibilityLabel(direction < 0 ? "Уменьшить" : "Увеличить")
     }
 }

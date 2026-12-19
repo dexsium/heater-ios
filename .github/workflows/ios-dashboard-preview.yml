@@ -2,6 +2,10 @@ name: iOS dashboard preview
 on:
   workflow_dispatch:
     inputs:
+      dashboard:
+        description: 'Снять экраны пульта на демонстрационных данных без XCTest'
+        type: boolean
+        default: false
       ota:
         description: 'Проверить экраны обновления после закрытия приложения без XCTest'
         type: boolean
@@ -36,10 +40,10 @@ jobs:
           fi
           echo "SIMULATOR_ID=$ID" >> "$GITHUB_ENV"
       - name: Приложение с тестовым ответом сервера
-        if: inputs.ota
+        if: inputs.ota || inputs.dashboard
         run: xcodebuild build -configuration Debug -jobs 2 -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
       - name: Сборка приложения и тестов до запуска симулятора
-        if: ${{ !inputs.ota }}
+        if: ${{ !inputs.ota && !inputs.dashboard }}
         timeout-minutes: 15
         run: |
           xcodebuild build-for-testing -jobs 2 -scheme Heater \
@@ -53,16 +57,31 @@ jobs:
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl status_bar "$ID" override --time '9:41' --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100
       - name: Проверка кнопки «Демо» и показаний на главном экране
-        if: ${{ !inputs.ota }}
+        if: ${{ !inputs.ota && !inputs.dashboard }}
         timeout-minutes: 20
         run: |
           xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath build -resultBundlePath Preview.xcresult -parallel-testing-enabled NO \
+            -only-testing:HeaterUITests/DemoTests/testAdjustmentsOnlyAfterStart \
             -only-testing:HeaterUITests/DemoTests/testDemoWithSavedDevice \
             -only-testing:HeaterUITests/DemoTests/testDemoOpensWhenTappingEitherSideOfButton \
             -only-testing:HeaterUITests/DemoTests/testDashboardPreview \
             -only-testing:HeaterUITests/DemoTests/testControllerStillVisibleWhenHeaterIsStale \
             CODE_SIGNING_ALLOWED=NO
+      - name: Главная панель в симуляторе без связи с устройствами
+        if: inputs.dashboard
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          mkdir -p Preview
+          ID="$SIMULATOR_ID"
+          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
+          for page in 21 10 22 11 12; do
+            xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
+              -ui-test-empty -ui-mock-api -ui-preview-dashboard -ui-demo-page "$page"
+            sleep 5
+            xcrun simctl io "$ID" screenshot "Preview/dashboard-$page.png"
+          done
       - name: Повторное открытие во время установки
         if: inputs.ota
         timeout-minutes: 10

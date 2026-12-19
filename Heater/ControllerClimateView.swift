@@ -18,8 +18,10 @@ struct DashboardClimateView: View {
                     .padding(.leading, 36 * u).frame(height: 78 * v)
                 HStack(spacing: 0) {
                     Text(verbatim: climate.controllerTemperature)
-                        .font(.system(size: 132 * u, weight: .bold)).tracking(-3 * u)
+                        .font(.system(size: 132 * min(u, 1.27 * v), weight: .bold)).tracking(-3 * u)
                         .lineLimit(1).minimumScaleFactor(0.48)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(height: 149 * v)
                         .padding(.leading, 35 * u).padding(.trailing, 16 * u)
                         .frame(width: 516 * u, alignment: .leading)
                         .accessibilityLabel("Температура у пульта")
@@ -28,7 +30,7 @@ struct DashboardClimateView: View {
                     Rectangle().fill(Color.white.opacity(0.76)).frame(width: max(0.5, u), height: 149 * v)
                     VStack(spacing: 6 * v) {
                         HStack(spacing: 23 * u) {
-                            Image(systemName: "drop").font(.system(size: 61 * u))
+                            Image(systemName: "drop").font(.system(size: 66 * u))
                             Text(verbatim: humidity).font(.system(size: 63 * u, weight: .bold))
                                 .lineLimit(1).minimumScaleFactor(0.55)
                         }
