@@ -299,7 +299,7 @@ static void cloudTick() {
             heaterStatus.pumpFreq / 10.0f, heaterStatus.autoMode ? "AUTO" : "MANUAL",
             heaterVersion.c_str(), getErrorName(heaterStatus.errorCode),
             HEATER_VERSION, HEATER_BUILD, heaterPaired, heater_ota::ready(), !heater_ota::trial,
-            controllerSensor.current(now), radioSnapshot()};
+            controllerSensor.current(now), radioSnapshot(), v1Readings.snapshot(now)};
         if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), fresh, age, radioStateSequence, telemetry)) {
             cloudExecutor.observed(fresh, age, cloudHeaterState(), radioStateSequence);
             cloudAdjustment.observed(fresh, age, radioStateSequence, heaterStatus.autoMode,

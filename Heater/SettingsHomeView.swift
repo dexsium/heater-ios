@@ -177,7 +177,12 @@ private struct DiagnosticsView: View {
     @EnvironmentObject private var store: HeaterStore
     var body: some View {
         List {
-            LabeledContent("Питание", value: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных" : "Нет данных")
+            if let status = store.status, status.version == "V1" {
+                LabeledContent("Отопитель", value: status.fresh ? status.russianState : "Нет ответа")
+                Text(status.v1Detail).font(.footnote).foregroundStyle(.secondary)
+                LabeledContent("В помещении", value: status.roomTemperature.map { "\($0) °C" } ?? "Нет данных")
+            }
+            LabeledContent("Питание", value: store.status?.voltageText ?? "Нет данных")
             LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Теплообменник")

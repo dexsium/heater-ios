@@ -7,6 +7,7 @@
 #include <esp_transport_ws.h>
 #include "sht31.h"
 #include "radio_snapshot.h"
+#include "v1_telemetry.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "cloud_frame_assembler.h"
@@ -38,6 +39,7 @@ struct CloudTelemetry {
     bool confirmed;
     heater_climate::Sample climate;
     radio_policy::Snapshot radio;
+    heater_v1::Snapshot v1;
 };
 
 struct OtaStart {

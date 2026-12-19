@@ -232,18 +232,31 @@ struct Dashboard: View {
                                 Task { await store.refreshManually(device) }
                             }
                         HeatExchangerCard(value: store.status?.caseTemperatureText ?? "— °C", hasData: store.status?.validCaseTemperature != nil)
-                        HStack {
-                                Text(store.status?.mode == "MANUAL" ? "Частота насоса" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                                Spacer()
-                                Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust)
-                                Text(adjustmentValue).font(.title2.bold()).foregroundStyle(amber)
-                                Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust)
-                        }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
-                            .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
-                        HStack(spacing: 0) {
-                            modeButton("По температуре", value: "AUTO", device: device)
-                            modeButton("По мощности", value: "MANUAL", device: device)
-                        }.padding(4).background(panel, in: Capsule())
+                        if let status = store.status, status.version == "V1" {
+                            HStack(spacing: 12) {
+                                Text("V1").font(.headline).foregroundStyle(amber)
+                                Text(status.v1Detail)
+                                    .font(status.v1Setting == nil ? .subheadline : .headline)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
+                                .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("v1Readings")
+                        } else {
+                            HStack {
+                                    Text(store.status?.mode == "MANUAL" ? "Частота насоса" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                                    Spacer()
+                                    Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust)
+                                    Text(adjustmentValue).font(.title2.bold()).foregroundStyle(amber)
+                                    Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust)
+                            }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
+                                .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
+                            HStack(spacing: 0) {
+                                modeButton("По температуре", value: "AUTO", device: device)
+                                modeButton("По мощности", value: "MANUAL", device: device)
+                            }.padding(4).background(panel, in: Capsule())
+                        }
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                             tile("Насос", store.status?.pumpFrequencyText ?? "Нет данных", "fuelpump", active: pumpActive)
@@ -267,7 +280,7 @@ struct Dashboard: View {
                                 .background(panel, in: RoundedRectangle(cornerRadius: 14))
                                 .accessibilityIdentifier("unknownHeaterState")
                         }
-                        DashboardFooter(voltage: store.status?.completeTelemetry == true ? store.status?.voltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) } ?? "Нет данных о напряжении" : "Нет данных о напряжении", error: store.status?.russianError ?? "Нет данных об ошибках")
+                        DashboardFooter(voltage: store.status?.voltageText ?? "Нет данных о напряжении", error: store.status?.russianError ?? "Нет данных об ошибках")
                     }.padding(.horizontal, 12).padding(.vertical, 6)
                 }
                 .refreshable {

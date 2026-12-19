@@ -34,6 +34,46 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         return await response.json()
 
 
+    async def test_v1_status_uses_independent_ages(self):
+        config = await self.register()
+        device = config['device_id']
+        ws = await self.client.ws_connect('/v1/device-channel/' + device,
+            headers={'Authorization': 'Bearer ' + config['device_key']})
+        async def read():
+            return await (await self.client.get('/v1/devices/' + device + '/status', headers=self.headers)).json()
+
+        async def report(seq, **changes):
+            msg = dict(type='status', state='RUNNING', version='V1', radio_valid=True,
+                       radio_age_ms=0, radio_seq=seq, ambient=19, case=0, voltage=12,
+                       pump=2, mode='MANUAL', powerLevel=2, errorName='NORMAL',
+                       fw=dict(version='1.8.1', build=22, paired=True, ready=True,
+                               confirmed=True, status_ack=True))
+            await ws.send_json({**msg, **changes})
+            self.assertEqual((await ws.receive_json(timeout=2))['type'], 'status_ack')
+            return await read()
+
+        unconfirmed = await report(1, state='OFF')
+        self.assertEqual(unconfirmed['state'], 'OFF')
+        self.assertEqual(unconfirmed['errorName'], 'NORMAL')
+        self.assertFalse({'case','ambient','voltage','pump','mode','v1AgeMs'} & unconfirmed.keys())
+        received = await report(2, v1AgeMs=dict(ambient=29000, heat=0, control=30, voltage=30000))
+        self.assertEqual(received['ambient'], 19)
+        self.assertEqual(received['powerLevel'], 2)
+        self.assertEqual(received['case'], 0)
+        self.assertFalse({'pump', 'voltage'} & received.keys())
+        self.now += 1
+        self.assertNotIn('ambient', await read())
+        self.now += 1
+        self.assertEqual((await read())['v1AgeMs'], dict(heat=2000, control=2030))
+        invalid = await report(3, v1AgeMs=dict(ambient=-1, heat=True, control='3', voltage=0, extra=5))
+        self.assertEqual(invalid['v1AgeMs'], dict(voltage=0))
+        self.assertFalse({'ambient', 'case', 'powerLevel'} & invalid.keys())
+        lost = await report(4, radio_valid=False, v1AgeMs=dict(heat=2))
+        self.assertFalse({'case', 'v1AgeMs'} & lost.keys())
+        restored = await report(5, case=126, v1AgeMs=dict(heat=5))
+        self.assertEqual(restored['case'], 126)
+        await ws.close()
+
     async def test_radio_live_and_missing_signal(self):
         config = await self.register()
         device = config['device_id']

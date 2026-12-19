@@ -21,6 +21,15 @@ struct CheckDeviceTelemetry {
         func cloud(_ json: String) throws -> HeaterStatus {
             try decoder.decode(CloudDeviceStatus.self, from: Data(json.utf8)).onlineReading()
         }
+        let v1Packet = #"{"online":true,"state":"RUNNING","radioValid":true,"radioAgeMs":10,"version":"V1","ambient":19,"case":0,"voltage":12,"pump":3,"powerLevel":3,"mode":"MANUAL","errorName":"NORMAL","v1AgeMs":{"ambient":0,"voltage":100,"heat":0,"control":14}}"#
+        let localV1 = try decoder.decode(HeaterStatus.self, from: Data(v1Packet.utf8))
+        for v1 in [localV1, try cloud(v1Packet)] {
+            precondition(v1.roomTemperature == 19 && v1.caseTemperatureText == "0 °C" && v1.displayVoltage == 12)
+            precondition(v1.v1Setting == "Мощность H3" && v1.pumpFrequencyText == nil && !v1.completeTelemetry)
+            precondition(v1.russianError == "Нет ошибок")
+        }
+        let expiredV1 = try cloud(v1Packet.replacingOccurrences(of: "\"heat\":0", with: "\"heat\":30000"))
+        precondition(expiredV1.validCaseTemperature == nil && expiredV1.roomTemperature == 19)
         let rf = #"{"online":true,"state":"OFF","radioValid":true,"radioAgeMs":10,"version":"V2","radio":{"chip":"ready","paired":true,"searching":false,"rssi":-82,"wifiRssi":-47,"drops":4}}"#
         let ok = try cloud(rf)
         let direct = try decoder.decode(HeaterStatus.self, from: Data(rf.utf8))

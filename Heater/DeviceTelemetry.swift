@@ -1,5 +1,17 @@
 import Foundation
 
+struct V1SampleAges: Codable, Equatable {
+    let ambient, heat, voltage, control: UInt32?
+    private enum CodingKeys: String, CodingKey { case ambient, heat, voltage, control }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ambient = try? c.decode(UInt32.self, forKey: .ambient)
+        heat = try? c.decode(UInt32.self, forKey: .heat)
+        voltage = try? c.decode(UInt32.self, forKey: .voltage)
+        control = try? c.decode(UInt32.self, forKey: .control)
+    }
+}
+
 struct HeaterStatus: Decodable, Equatable {
     let state: String
     let voltage: Double?
@@ -13,12 +25,14 @@ struct HeaterStatus: Decodable, Equatable {
     let errorName: String?
     let addr: String?
     let version: String?
+    let v1AgeMs: V1SampleAges?
+    let powerLevel: Int?
     let radioAgeMs: UInt64?
     let radioValid: Bool?
     private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
-        case sht31, radio
+        case sht31, radio, v1AgeMs, powerLevel
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -35,6 +49,8 @@ struct HeaterStatus: Decodable, Equatable {
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
         addr = try c.decodeIfPresent(String.self, forKey: .addr)
         version = try c.decodeIfPresent(String.self, forKey: .version)
+        v1AgeMs = try? c.decode(V1SampleAges.self, forKey: .v1AgeMs)
+        powerLevel = try? c.decode(Int.self, forKey: .powerLevel)
         radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
         radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
     }
@@ -42,12 +58,40 @@ struct HeaterStatus: Decodable, Equatable {
         guard let sht31, sht31.isFresh(after: ProcessInfo.processInfo.systemUptime - receivedAtUptime) else { return nil }
         return sht31
     }
+    // A V1 state reply may be newer than any of its display pages.
+    private func recentV1(_ age: UInt32?) -> Bool {
+        guard version == "V1", fresh, let age, age < 30_000 else { return false }
+        return Double(age) / 1000 + max(0, ProcessInfo.processInfo.systemUptime - receivedAtUptime) < 30
+    }
+    var displayVoltage: Double? {
+        guard completeTelemetry || recentV1(v1AgeMs?.voltage), let voltage, voltage.isFinite,
+              voltage > 0, voltage <= 60 else { return nil }
+        return voltage
+    }
+    var voltageText: String? {
+        displayVoltage.map { String(format: "%.1f В", locale: Locale(identifier: "ru_RU"), $0) }
+    }
+    var v1Setting: String? {
+        guard recentV1(v1AgeMs?.control) else { return nil }
+        if mode == "MANUAL", let powerLevel, (1...6).contains(powerLevel) { return "Мощность H\(powerLevel)" }
+        if mode == "AUTO", let setpoint, let degrees = Int8(exactly: setpoint), degrees > 0 {
+            return "Задано \(degrees) °C"
+        }
+        return nil
+    }
+    var v1Detail: String {
+        guard fresh else { return "Ждём ответ отопителя" }
+        if v1AgeMs == nil { return "Чтобы видеть отдельные показания V1, обновите прошивку пульта до сборки 22 или выше." }
+        if let v1Setting { return v1Setting }
+        if state == "OFF" { return "В режиме ожидания отопитель может сообщать только состояние и ошибки." }
+        return "Показания поступают по очереди. Прочерк означает, что свежих данных пока нет."
+    }
     var roomTemperature: Int8? {
-        guard completeTelemetry, let ambient else { return nil }
+        guard completeTelemetry || recentV1(v1AgeMs?.ambient), let ambient else { return nil }
         return Int8(exactly: ambient)
     }
     var validCaseTemperature: Double? {
-        guard completeTelemetry, let value = caseTemperature, value.isFinite,
+        guard completeTelemetry || recentV1(v1AgeMs?.heat), let value = caseTemperature, value.isFinite,
               (0...255).contains(value), value.rounded() == value else { return nil }
         return value
     }
@@ -85,9 +129,10 @@ struct HeaterStatus: Decodable, Equatable {
         return dbm
     }
     var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
+    // V2 alone confirms mode and +/- commands. V1 pages are read-only.
     var completeTelemetry: Bool { fresh && version == "V2" }
     var russianError: String? {
-        guard completeTelemetry, let name = errorName else { return nil }
+        guard fresh, version == "V1" || version == "V2", let name = errorName else { return nil }
         switch name {
         case "NORMAL": return "Нет ошибок"
         case "UNDERVOLTAGE": return "Низкое напряжение"
@@ -143,6 +188,8 @@ struct CloudDeviceStatus: Codable {
     let pump: Double?
     let mode: String?
     let version: String?
+    let v1AgeMs: V1SampleAges?
+    let powerLevel: Int?
     let errorName: String?
     let caseTemperature: Double?
     let sht31: ControllerClimate?
@@ -150,7 +197,7 @@ struct CloudDeviceStatus: Codable {
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
-        case sht31, radio
+        case sht31, radio, v1AgeMs, powerLevel
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -165,6 +212,8 @@ struct CloudDeviceStatus: Codable {
         pump = try c.decodeIfPresent(Double.self, forKey: .pump)
         mode = try c.decodeIfPresent(String.self, forKey: .mode)
         version = try c.decodeIfPresent(String.self, forKey: .version)
+        v1AgeMs = try? c.decode(V1SampleAges.self, forKey: .v1AgeMs)
+        powerLevel = try? c.decode(Int.self, forKey: .powerLevel)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
         sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
         radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)

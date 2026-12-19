@@ -158,6 +158,8 @@ class CloudService:
             if sample:
                 result.update(self.telemetry_fields.get(device_id, {}))
             report = self.radio_samples.get(device_id)
+            if sample and result.get('version') == 'V1':
+                self.v1_readings(result, report, now)
             if online and report:
                 sensor = self.climate(report.get('sht31'), now - report['time'])
                 if sensor is not None:
@@ -203,6 +205,34 @@ class CloudService:
         if age >= 15_000:
             return None
         return {'temperature': t, 'humidity': rh, 'ageMs': age}
+
+    @staticmethod
+    def v1_readings(result, report, now):
+        # A V1 reply may contain only the heater state. Never renew a stored
+        # measurement from a newer state or from polling this HTTP endpoint.
+        result.pop('pump', None)
+        raw = report.get('v1AgeMs') if report else None
+        ages = {}
+        if isinstance(raw, dict):
+            elapsed = now - report['time']
+            if 0 <= elapsed < 30:
+                delta = int(elapsed * 1000)
+                for key in ('ambient', 'heat', 'voltage', 'control'):
+                    age = raw.get(key)
+                    if type(age) is int and 0 <= age < 30000 - delta:
+                        ages[key] = age + delta
+            result['v1AgeMs'] = ages
+        for key, field in (('ambient', 'ambient'), ('heat', 'case'), ('voltage', 'voltage')):
+            if key not in ages:
+                result.pop(field, None)
+        if 'control' not in ages:
+            result.pop('mode', None)
+        if result.get('mode') != 'AUTO':
+            result.pop('setpoint', None)
+        if result.get('mode') == 'MANUAL':
+            level = report.get('powerLevel')
+            if type(level) is int and 1 <= level <= 6:
+                result['powerLevel'] = level
 
     @staticmethod
     def fields(data):
@@ -469,6 +499,8 @@ class CloudService:
                             self.radio_samples[device_id] = {'sequence': sequence, 'state': data['state'],
                                                               'age': age, 'time': now,
                                                               'radio': self.radio_status(data.get('radio'), data['radio_valid'] and age < 30000),
+                                                              'v1AgeMs': data.get('v1AgeMs'),
+                                                              'powerLevel': data.get('powerLevel'),
                                                               'sht31': self.climate(data.get('sht31'))}
                             self.ota.report(device_id, session, data, age)
                             self.telemetry_fields[device_id] = fields

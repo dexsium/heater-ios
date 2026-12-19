@@ -25,7 +25,7 @@ enum NoticeKind: String, CaseIterable {
     func observe(device: SavedDevice, status: HeaterStatus?) {
         let connected = status?.fresh == true
         let state = connected ? status?.state : nil
-        let error = status?.completeTelemetry == true ? status?.errorName : nil
+        let error = status?.russianError != nil ? status?.errorName : nil
         let current = Observation(connected: connected, state: state, error: error)
         defer { previous[device.id] = current }
         guard let old = previous[device.id] else { return }

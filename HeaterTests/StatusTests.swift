@@ -2,6 +2,39 @@ import XCTest
 @testable import Heater
 
 final class StatusTests: XCTestCase {
+    func testV1PagesDoNotRenewEachOther() throws {
+        func packet(_ ages: String, valid: Bool = true) throws -> HeaterStatus {
+            let json = #"{"online":true,"version":"V1","state":"RUNNING","radioValid":\#(valid),"radioAgeMs":0,"errorName":"NORMAL","ambient":19,"case":126,"voltage":12,"mode":"AUTO","setpoint":35,"v1AgeMs":\#(ages)}"#
+            return try JSONDecoder().decode(CloudDeviceStatus.self, from: Data(json.utf8)).onlineReading()
+        }
+        let partial = try packet(#"{"ambient":30000,"heat":0,"voltage":false,"control":200}"#)
+        XCTAssertNil(partial.roomTemperature)
+        XCTAssertNil(partial.displayVoltage)
+        XCTAssertEqual(partial.caseTemperatureText, "126 °C")
+        XCTAssertEqual(partial.caseTemperatureDiagnosticText, partial.caseTemperatureText)
+        XCTAssertEqual(partial.v1Setting, "Задано 35 °C")
+        XCTAssertFalse(partial.completeTelemetry)
+        let lost = try packet(#"{"heat":0}"#, valid: false)
+        XCTAssertNil(lost.validCaseTemperature)
+        XCTAssertNil(lost.russianError)
+        let restored = try packet(#"{"voltage":100,"ambient":0}"#)
+        XCTAssertNil(restored.v1Setting)
+        XCTAssertNil(restored.validCaseTemperature)
+        XCTAssertEqual(restored.displayVoltage, 12)
+        XCTAssertEqual(restored.roomTemperature, 19)
+    }
+
+    func testV1StandbyWithoutMeasurements() throws {
+        let data = Data(#"{"state":"OFF","version":"V1","radioAgeMs":0,"radioValid":true,"errorName":"SENSOR","ambient":0,"voltage":0,"case":0,"v1AgeMs":{}}"#.utf8)
+        let status = try JSONDecoder().decode(HeaterStatus.self, from: data)
+        XCTAssertEqual(status.russianState, "Выключен")
+        XCTAssertEqual(status.russianError, "Ошибка датчика")
+        XCTAssertNil(status.roomTemperature)
+        XCTAssertNil(status.displayVoltage)
+        XCTAssertNil(status.validCaseTemperature)
+        XCTAssertTrue(status.v1Detail.contains("ожидания"))
+    }
+
     func testControllerIndependentOfRadioAndCloudRoundTrip() throws {
         let packet = Data(#"{"online":true,"state":"UNKNOWN","radioValid":false,"sht31":{"temperature":-3.4,"humidity":0,"ageMs":900}}"#.utf8)
         let cloud = try JSONDecoder().decode(CloudDeviceStatus.self, from: packet)
