@@ -25,7 +25,8 @@ struct DashboardLayout {
         let available = size.height - header - action - bottom - controls
         // The status, cards, indicators, footer and gaps occupy 1127 units.
         // The two control rows keep their touch targets on short screens.
-        y = max(max(0.36, scale * 0.84), min(scale * 1.14, (available - 2) / 1127))
+        let fit = min((available - 2) / 1127, (available - 2 - 44) / (1127 - 92))
+        y = max(max(0.36, scale * 0.84), min(scale * 1.14, fit))
     }
 }
 
@@ -191,28 +192,60 @@ struct HeatExchangerCard: View {
     }
 }
 
+extension HeaterFaultState {
+    var symbol: String {
+        switch self {
+        case .clear: return "checkmark.circle"
+        case .fault: return "exclamationmark.triangle"
+        case .unknown, .unavailable: return "questionmark.circle"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .clear: return DashboardLayout.mint
+        case .fault: return Color(red: 1, green: 0.44, blue: 0.41)
+        case .unknown: return DashboardLayout.orange
+        case .unavailable: return DashboardLayout.hint
+        }
+    }
+}
+
 struct DashboardFooter: View {
     let layout: DashboardLayout
     let voltage: String
-    let error: String
+    let warning: SupplyWarning?
+    let fault: HeaterFaultState
+    let openFaultGuide: () -> Void
     var body: some View {
         let u = layout.x
-        let normal = error == "Нет ошибок"
-        let unknown = error == "Нет данных"
         HStack(spacing: 0) {
             HStack(spacing: 36 * u) {
                 BatteryMark().frame(width: 63 * u, height: 41 * u)
                 Text(voltage).font(.system(size: 46 * u, weight: .bold))
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 52 * u)
+                .foregroundStyle(warning == nil ? Color.white : DashboardLayout.orange)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text((warning?.rawValue ?? "Напряжение") + ", " + voltage))
             Rectangle().fill(Color.white.opacity(0.75)).frame(width: max(0.5, u), height: 46 * layout.y)
-            HStack(spacing: 26 * u) {
-                Image(systemName: normal ? "checkmark.circle" : unknown ? "questionmark.circle" : "exclamationmark.triangle")
-                    .font(.system(size: 49 * u, weight: .regular))
-                Text(error).font(.system(size: 35 * u, weight: .regular)).lineLimit(2).minimumScaleFactor(0.64)
-            }.foregroundStyle(normal ? .white : unknown ? DashboardLayout.hint : .red)
-                .frame(width: 431 * u)
+            Button(action: openFaultGuide) {
+                HStack(spacing: 18 * u) {
+                    Image(systemName: fault.symbol).font(.system(size: 49 * u))
+                    Text(fault.buttonTitle).font(.system(size: 35 * u)).minimumScaleFactor(0.72)
+                    Image(systemName: "chevron.right").font(.system(size: 21 * u, weight: .semibold))
+                        .foregroundStyle(DashboardLayout.hint)
+                }
+                .foregroundStyle(fault == .clear ? Color.white : fault.tint)
+                .padding(.horizontal, 16 * u)
+                .frame(width: 431 * u, height: max(44, 92 * layout.y))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(fault.buttonTitle))
+            .accessibilityValue(Text(fault.current?.title ?? ""))
+            .accessibilityHint("Открыть список ошибок и рекомендации")
+            .accessibilityIdentifier("heaterFaultButton")
         }.lineLimit(1).minimumScaleFactor(0.7)
-            .frame(height: 92 * layout.y)
             .background { DashboardGlass(layout: layout) }
     }
 }

@@ -206,6 +206,7 @@ struct Dashboard: View {
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
+    @State private var showFaultGuide = false
     @State private var heartbeat = Date()
     let deviceID: UUID
     var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
@@ -225,7 +226,10 @@ struct Dashboard: View {
                         controls: controls(layout, device),
                         grid: DashboardGrid(layout: layout, pump: indicators.pump, fan: indicators.fan,
                                             glowPlug: indicators.glowPlug, purge: indicators.purge),
-                        voltage: status?.voltageText, error: status?.russianError,
+                        voltage: status?.voltageText,
+                        supplyWarning: SupplyWarning.check(status?.displayVoltage, nominal: SupplyWarning.profile(device.id)),
+                        fault: HeaterFaultState(status: status),
+                        openFaultGuide: { showFaultGuide = true },
                         back: { dismiss() }, settings: { showSettings = true }, attach: attachTestSensor,
                         notice: {
                             FirmwareBadge(deviceID: deviceID)
@@ -253,6 +257,15 @@ struct Dashboard: View {
                 .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
+                // A sheet keeps the dashboard's single status poll alive while reading the guide.
+                .sheet(isPresented: $showFaultGuide) {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let reading = store.moduleOnline ? store.status : nil
+                        FaultGuideView(state: HeaterFaultState(status: reading), v1: reading?.version == "V1",
+                                       device: device, voltage: reading?.displayVoltage)
+                    }
+                    .presentationDetents([.large])
+                }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
                 .onAppear { store.activate(deviceID) }
                 .onDisappear { store.deselect(deviceID) }

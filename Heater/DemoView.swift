@@ -4,7 +4,7 @@ import SwiftUI
 private enum DemoPage: Int, CaseIterable, Identifiable {
     case welcome = 1, search, found, wifi, connecting, pair, waiting, added, devices
     case running, starting, stopping, settings, device, connection, radio, diagnostics, notifications, service
-    case noResponse, off, power, notFound, wifiError
+    case noResponse, off, power, notFound, wifiError, pumpFault
     var id: Int { rawValue }
     var title: String {
         switch self {
@@ -32,9 +32,10 @@ private enum DemoPage: Int, CaseIterable, Identifiable {
         case .power: return "Режим мощности"
         case .notFound: return "Модуль не найден"
         case .wifiError: return "Ошибка подключения"
+        case .pumpFault: return HeaterFault.pump.title
         }
     }
-    var dashboard: Bool { [.running, .starting, .stopping, .noResponse, .off, .power].contains(self) }
+    var dashboard: Bool { [.running, .starting, .stopping, .noResponse, .off, .power, .pumpFault].contains(self) }
 }
 
 struct DemoView: View {
@@ -42,6 +43,7 @@ struct DemoView: View {
     @State private var page: DemoPage
     @State private var lastDashboard = DemoPage.off
     @State private var showPages = false
+    @State private var showFaultGuide = false
     @State private var temperature = 35
     @State private var level = 3
     @State private var name = "Отопитель в гараже"
@@ -122,6 +124,10 @@ struct DemoView: View {
             } message: {
                 Text("Сбросятся только данные демо. Настройки настоящего пульта сохранятся.")
             }
+            .sheet(isPresented: $showFaultGuide) {
+                FaultGuideView(state: demoFaultState, v1: version != "V2", demo: true)
+                    .presentationDetents([.large])
+            }
             .sheet(isPresented: $showPages) {
                 NavigationStack {
                     List(DemoPage.allCases) { item in
@@ -171,10 +177,17 @@ struct DemoView: View {
     }
 
     private var running: Bool { page == .running || page == .power }
+    private var demoFaultState: HeaterFaultState {
+        switch page {
+        case .noResponse: return .unavailable
+        case .pumpFault: return .fault(.pump)
+        default: return .clear
+        }
+    }
 
     private var dashboardStatus: String {
         switch page {
-        case .off: return "В режиме ожидания"
+        case .off, .pumpFault: return "В режиме ожидания"
         case .starting: return "Запуск"
         case .stopping: return "Охлаждение"
         case .noResponse: return "Нет ответа отопителя"
@@ -183,11 +196,11 @@ struct DemoView: View {
     }
 
     private func dashboard(_ layout: DashboardLayout) -> some View {
-        let idle = page == .off
+        let idle = page == .off || page == .pumpFault
         let fresh = page != .noResponse
         let quiet: HeaterIndicators.Reading = fresh ? .standby : .noData
         let sensor = ControllerClimate(temperature: idle ? 18.5 : 9.4, humidity: idle ? 46 : 52.6, ageMs: 0)
-        let grid = DashboardGrid(layout: layout, pump: running ? .fuel : quiet,
+        let grid = DashboardGrid(layout: layout, pump: page == .pumpFault ? .fault : (running ? .fuel : quiet),
                                  fan: running || page == .starting || page == .stopping ? .running : quiet,
                                  glowPlug: page == .starting ? .running : quiet,
                                  purge: page == .stopping ? .cooling : quiet,
@@ -197,7 +210,8 @@ struct DemoView: View {
             climate: DashboardClimate(controller: fresh ? sensor : nil, room: fresh ? (idle ? 0 : 9) : nil),
             exchanger: fresh && !idle ? "126 °C" : nil,
             controls: settingsControls(layout), grid: grid,
-            voltage: fresh ? (idle ? "13,0 В" : "12,6 В") : nil, error: fresh ? "Нет ошибок" : nil,
+            voltage: fresh ? (idle ? "13,0 В" : "12,6 В") : nil,
+            fault: demoFaultState, openFaultGuide: { showFaultGuide = true },
             back: { dismiss() }, settings: { lastDashboard = page; page = .settings },
             screens: { showPages = true }, notice: { EmptyView() }, power: { demoPower(layout) }
         )
@@ -206,7 +220,7 @@ struct DemoView: View {
     private func settingsControls(_ layout: DashboardLayout) -> DashboardAdjustment {
         let manual = page == .power
         return DashboardAdjustment(
-            layout: layout, automatic: running ? !manual : nil, standby: page == .off,
+            layout: layout, automatic: running ? !manual : nil, standby: page == .off || page == .pumpFault,
             value: running ? (manual ? "H\(level)" : "\(temperature) °C") : "—",
             enabled: running, decrease: manual ? level > 1 : temperature > 8,
             increase: manual ? level < 6 : temperature < 35,
@@ -222,6 +236,7 @@ struct DemoView: View {
         Group {
             switch page {
             case .off: Button("Запустить отопитель") { page = .starting }
+            case .pumpFault: Button("Показать без ошибки") { page = .off }
             case .starting: Button("Показать работу") { page = .running }
             case .stopping: Button("Показать режим ожидания") { page = .off }
             case .noResponse: Button("Проверить связь") { page = .running }

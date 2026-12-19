@@ -2,6 +2,139 @@ import XCTest
 @testable import Heater
 
 final class StatusTests: XCTestCase {
+    func testFaultGuideUsesNamesForLocalAndCloudReports() throws {
+        let fields = ["UNDERVOLTAGE", "OVERVOLTAGE", "SPARK PLUG", "OIL PUMP", "OVERHEAT",
+                      "MOTOR", "DISCONNECT", "EXTINGUISHED", "SENSOR", "IGNITION"]
+        let decoder = JSONDecoder()
+        XCTAssertEqual(HeaterFault.allCases.map(\.code), (1...12).map { String(format: "E-%02d", $0) })
+        for fault in HeaterFault.allCases {
+            XCTAssertFalse(fault.guide.cause.isEmpty)
+            XCTAssertFalse(fault.guide.action.isEmpty)
+        }
+        for (index, name) in fields.enumerated() {
+            let version = [2, 3, 7, 8].contains(index) ? "V1" : "V2"
+            let data = Data(#"{"online":true,"state":"OFF","version":"\#(version)","radioValid":true,"radioAgeMs":1,"errorName":"\#(name)","errorCode":12}"#.utf8)
+            let local = try decoder.decode(HeaterStatus.self, from: data)
+            let remote = try decoder.decode(CloudDeviceStatus.self, from: data).onlineReading()
+            let expected = HeaterFault.allCases[index]
+            for sample in [local, remote] {
+                let state = HeaterFaultState(status: sample)
+                XCTAssertEqual(state, .fault(expected))
+                XCTAssertEqual(state.buttonTitle, "Есть ошибка")
+                XCTAssertEqual(sample.russianError, expected.title)
+            }
+        }
+    }
+
+    func testRecordingKeepsRepeatedRowsInOrderAndExportsOnlyTelemetry() throws {
+        let payload = #"{"session":{"id":941781,"at":1800000000123,"seconds":60,"elapsed":60000,"received":3,"lost":2,"tag":"priming","updated":1800000060123,"state":"partial"},"rows":[[30,"3100068E0F"],[30,"3100068E0F"],[59999,"3B00068E0F"]]}"#
+        func decode(_ input: String) throws -> V1RecordingDetail {
+            try JSONDecoder().decode(V1RecordingDetail.self, from: Data(input.utf8))
+        }
+        let detail = try decode(payload)
+        XCTAssertEqual(detail.rows.map(\.offset), ["00:00.030", "00:00.030", "00:59.999"])
+        XCTAssertEqual(detail.session.tag, .priming)
+        XCTAssertEqual(detail.session.lost, 2)
+        XCTAssertEqual(detail.session.remaining, "00:00")
+        XCTAssertFalse(detail.session.active)
+        XCTAssertTrue(detail.csv.contains("1,30,31 00 06 8E 0F,priming"))
+        XCTAssertTrue(detail.csv.contains("2,30,31 00 06 8E 0F,priming"))
+        XCTAssertTrue(detail.csv.contains(",60,partial,2"))
+        XCTAssertFalse(detail.csv.contains("941781"))
+        for invalid in ["-1", "12", "60000"] {
+            XCTAssertThrowsError(try decode(payload.replacingOccurrences(of: "59999", with: invalid)))
+        }
+        XCTAssertThrowsError(try decode(payload.replacingOccurrences(of: "3B00068E0F", with: "2B00068E0F")))
+        XCTAssertThrowsError(try decode(payload.replacingOccurrences(of: "3B00068E0F", with: "3B00068E0F00")))
+    }
+
+    func testRecordingDoesNotDeclareStartBeforeTheControllerAcknowledges() throws {
+        let json = #"{"availability":"ready","now":1800000000000,"sessions":[{"id":2,"at":1800000000000,"seconds":300,"elapsed":0,"received":0,"lost":0,"tag":"other","updated":1800000000000,"state":"pending"}]}"#
+        let index = try JSONDecoder().decode(V1Recordings.self, from: Data(json.utf8))
+        XCTAssertFalse(index.canStart)
+        XCTAssertEqual(index.active?.title, "Ждём подтверждения пульта")
+        XCTAssertEqual(index.active?.remaining, "05:00")
+        XCTAssertFalse(V1Recordings(availability: "offline", now: 0, sessions: []).canStart)
+        XCTAssertTrue(V1Recordings(availability: "ready", now: 0, sessions: []).canStart)
+    }
+
+    func testV1JournalKeepsPanelLabelSeparateFromRecognition() throws {
+        let packet = #"{"nominal":12,"entries":[{"id":42,"at":1230,"last":1231,"kind":"unknown","version":"V1","build":29,"hits":2,"raw":"3100658E0E","prior":"3100068E0F","following":"3100068E0E","panel":12,"device":"not-exported"}]}"#
+        let journal = try JSONDecoder().decode(FaultJournal.self, from: Data(packet.utf8))
+        XCTAssertEqual(journal.nominal, 12)
+        let entry = try XCTUnwrap(journal.entries.first)
+        XCTAssertEqual(entry.panelCode, "E-12")
+        XCTAssertEqual(entry.title, "Неизвестный ответ")
+        XCTAssertNil(entry.name)
+        XCTAssertTrue(entry.export.contains("31 00 65 8E 0E × 2"))
+        XCTAssertTrue(entry.export.contains("31 00 06 8E 0F"))
+        XCTAssertTrue(entry.export.contains("31 00 06 8E 0E"))
+        XCTAssertTrue(entry.export.contains("E-12"))
+        XCTAssertFalse(entry.export.contains("not-exported"))
+        XCTAssertNil(FaultJournal.Entry.bytes("3100658E0E11"))
+        XCTAssertNil(FaultJournal.Entry.bytes("3100ZZ8E0E"))
+    }
+
+    func testRepeatedV1EpisodesDoNotSilentlyAssignCodes() throws {
+        func event(_ id: Int, _ raw: String, _ panel: Int?) -> FaultJournal.Entry {
+            .init(id: id, at: 100, last: 120, kind: "unknown", version: "V1", build: 29,
+                  name: nil, voltage: nil, hits: 88, raw: raw, prior: nil, following: nil, panel: panel)
+        }
+        let first = event(1, "3100658E00", nil)
+        let other = event(2, "3168658E00", 3)
+        XCTAssertNil(FaultJournal(nominal: 0, entries: [first, other]).comparison(for: first))
+        let journal = FaultJournal(nominal: 0, entries: [first, other, event(3, "3100658E09", 5),
+                                                        event(4, "3100650E01", 5), event(5, "3100650EFF", 11)])
+        let text = try XCTUnwrap(journal.comparison(for: first))
+        XCTAssertTrue(text.contains("E-05 × 2"))
+        XCTAssertTrue(text.contains("E-11 × 1"))
+        XCTAssertTrue(text.contains("Коды различаются"))
+        XCTAssertFalse(text.contains("E-03"))
+        XCTAssertNil(first.panelCode)
+        XCTAssertEqual(first.title, "Неизвестный ответ")
+    }
+
+    func testVoltageAdviceDoesNotInventAFault() throws {
+        let json = #"{"online":true,"state":"OFF","version":"V1","radioValid":true,"radioAgeMs":1,"errorName":"NORMAL","voltage":18,"v1AgeMs":{"voltage":0},"supplyNominal":12}"#
+        let status = try JSONDecoder().decode(CloudDeviceStatus.self, from: Data(json.utf8)).onlineReading()
+        XCTAssertEqual(status.supplyNominal, 12)
+        XCTAssertEqual(SupplyWarning.check(status.displayVoltage, nominal: 12), .high)
+        XCTAssertEqual(HeaterFaultState(status: status), .clear)
+        XCTAssertNil(SupplyWarning.check(18, nominal: 0))
+        XCTAssertNil(SupplyWarning.check(18, nominal: 24))
+        XCTAssertNil(SupplyWarning.check(32, nominal: 24))
+        XCTAssertEqual(SupplyWarning.check(33, nominal: 24), .high)
+        XCTAssertEqual(SupplyWarning.check(17, nominal: 24), .low)
+        XCTAssertEqual(SupplyWarning.check(11, nominal: 0), .low)
+        XCTAssertNil(SupplyWarning.check(11.5, nominal: 12))
+        XCTAssertNil(SupplyWarning.check(17, nominal: 12))
+        XCTAssertNil(SupplyWarning.check(nil, nominal: 12))
+        XCTAssertNil(SupplyWarning.check(.nan, nominal: 12))
+    }
+
+    func testFaultButtonRequiresFreshConfirmedReading() throws {
+        func reading(_ name: String?, age: Int = 0, valid: Bool = true,
+                     version: String = "V1", searching: Bool = false) throws -> HeaterFaultState {
+            var data: [String: Any] = ["state": "OFF", "version": version, "radioAgeMs": age,
+                                       "radioValid": valid, "errorCode": 12,
+                                       "radio": ["chip": "ready", "paired": true, "searching": searching]]
+            data["errorName"] = name
+            let sample = try JSONDecoder().decode(HeaterStatus.self, from: JSONSerialization.data(withJSONObject: data))
+            return HeaterFaultState(status: sample)
+        }
+        XCTAssertEqual(HeaterFaultState(status: nil).buttonTitle, "Нет данных")
+        XCTAssertEqual(try reading("NORMAL").buttonTitle, "Нет ошибок")
+        XCTAssertEqual(try reading("OIL PUMP"), .fault(.pump))
+        XCTAssertEqual(try reading("OIL PUMP", age: 30_000), .unavailable)
+        XCTAssertEqual(try reading("NORMAL", valid: false), .unavailable)
+        XCTAssertEqual(try reading("NORMAL", searching: true), .unavailable)
+        XCTAssertEqual(try reading("NORMAL", version: "V3"), .unavailable)
+        XCTAssertEqual(try reading(nil), .unavailable)
+        XCTAssertEqual(try reading("UNKNOWN"), .unknown)
+        XCTAssertEqual(try reading("FUTURE_ERROR"), .unknown)
+        XCTAssertEqual(try reading("STANDBY", version: "V2"), .clear)
+    }
+
     func testV1PagesDoNotRenewEachOther() throws {
         func packet(_ ages: String, valid: Bool = true) throws -> HeaterStatus {
             let json = #"{"online":true,"version":"V1","state":"RUNNING","radioValid":\#(valid),"radioAgeMs":0,"errorName":"NORMAL","ambient":19,"case":126,"voltage":12,"mode":"AUTO","setpoint":35,"v1AgeMs":\#(ages)}"#

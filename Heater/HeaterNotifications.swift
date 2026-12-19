@@ -11,7 +11,7 @@ enum NoticeKind: String, CaseIterable, Codable {
         case .error: return "Ошибка отопителя"
         case .lost: return "Потеря связи"
         case .restored: return "Связь восстановлена"
-        case .lowVoltage: return "Низкое напряжение"
+        case .lowVoltage: return "Напряжение питания"
         case .schedule: return "Таймер и расписание"
         }
     }
@@ -24,7 +24,7 @@ enum NoticeKind: String, CaseIterable, Codable {
         let state: String?
         let error: String?
     }
-    private var low: Set<UUID> = []
+    private var supplyWarnings: [UUID: SupplyWarning] = [:]
     private var previous: [UUID: Observation] = [:]
 
     override init() {
@@ -40,10 +40,17 @@ enum NoticeKind: String, CaseIterable, Codable {
         defer { previous[device.id] = current }
         let old = previous[device.id] ?? Observation(connected: connected, state: state, error: nil)
         if connected && !old.connected { send(.restored, device: device, body: "Отопитель снова отвечает.") }
+        if let nominal = status?.supplyNominal { SupplyWarning.remember(nominal, for: device.id) }
         if let voltage = status?.displayVoltage {
-            if voltage >= 12 { low.remove(device.id) }
-            if voltage < 11.5 && low.insert(device.id).inserted {
-                send(.lowVoltage, device: device, body: "Напряжение ниже 11,5 В.")
+            let nominal = SupplyWarning.profile(device.id)
+            let last = supplyWarnings[device.id]
+            if let warning = SupplyWarning.check(voltage, nominal: nominal) {
+                if warning != last {
+                    supplyWarnings[device.id] = warning
+                    send(.lowVoltage, device: device, body: warning.rawValue + " · " + (status?.voltageText ?? ""))
+                }
+            } else if last != .low || voltage >= (nominal == 24 ? 19 : 12) {
+                supplyWarnings[device.id] = nil
             }
         }
         let ending = ["SHUTDOWN", "SHUTTING", "COOLING"]

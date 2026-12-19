@@ -178,6 +178,7 @@ private struct RadioDetailsView: View {
 
 private struct DiagnosticsView: View {
     let deviceID: UUID
+    @State private var showRecordings = false
     @EnvironmentObject private var store: HeaterStore
     var body: some View {
         List {
@@ -197,12 +198,18 @@ private struct DiagnosticsView: View {
             LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
             if let device = store.devices.first(where: { $0.id == deviceID }),
                device.cloudDeviceID != nil, store.status?.version != "V2" {
+                Button { showRecordings = true } label: {
+                    Label("Запись ответов V1", systemImage: "waveform")
+                }.accessibilityIdentifier("diagnosticV1Recordings")
                 InternetTemperatureSection(device: device)
                 if device.moduleID != nil { TemperatureComparisonSection(device: device) }
             }
             ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
             DeviceRadioReadings(deviceID: deviceID)
         }.navigationTitle("Диагностика")
+        .sheet(isPresented: $showRecordings) {
+            V1RecordingView(device: store.devices.first { $0.id == deviceID }, demo: false)
+        }
     }
 }
 

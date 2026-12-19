@@ -12,7 +12,9 @@ struct DashboardPanel<Notice: View, Power: View>: View {
     let controls: DashboardAdjustment
     let grid: DashboardGrid
     let voltage: String?
-    let error: String?
+    var supplyWarning: SupplyWarning? = nil
+    let fault: HeaterFaultState
+    let openFaultGuide: () -> Void
     let back: () -> Void
     let settings: () -> Void
     var screens: (() -> Void)? = nil
@@ -34,7 +36,8 @@ struct DashboardPanel<Notice: View, Power: View>: View {
                         .padding(.top, 13 * layout.y)
                     controls
                     grid
-                    DashboardFooter(layout: layout, voltage: voltage ?? "— В", error: error ?? "Нет данных")
+                    DashboardFooter(layout: layout, voltage: voltage ?? "— В", warning: supplyWarning, fault: fault,
+                                    openFaultGuide: openFaultGuide)
                         .padding(.top, 20 * layout.y)
                 }.padding(.horizontal, layout.inset)
             }

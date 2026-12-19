@@ -113,6 +113,32 @@ final class CloudClient {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
     }
 
+    func recordings(deviceID: String) async throws -> V1Recordings {
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings", method: "GET", body: nil)
+    }
+
+    func startRecording(deviceID: String, seconds: Int, tag: V1RecordingTag) async throws -> V1Recordings {
+        guard [60, 180, 300].contains(seconds) else { throw Failure.invalidDevice }
+        let attempt = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let body = try JSONSerialization.data(withJSONObject: ["attempt": attempt, "seconds": seconds,
+                                                                "tag": tag.rawValue] as [String: Any])
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings",
+                                 method: "POST", body: body)
+    }
+
+    func recording(deviceID: String, id: Int, tag: V1RecordingTag? = nil) async throws -> V1RecordingDetail {
+        guard id > 0 else { throw Failure.invalidDevice }
+        let body = try tag.map { try JSONEncoder().encode(["tag": $0]) }
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings/\(id)",
+                                 method: tag == nil ? "GET" : "POST", body: body)
+    }
+
+    func diagnostics(deviceID: String, update: [String: Int]? = nil) async throws -> FaultJournal {
+        let data = try update.map { try JSONSerialization.data(withJSONObject: $0) }
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/diagnostics",
+                                 method: update == nil ? "GET" : "POST", body: data)
+    }
+
     func activity(deviceID: String) async throws -> HeaterActivity {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/activity", method: "GET", body: nil)
     }
@@ -203,8 +229,10 @@ final class CloudClient {
         guard let response = response as? HTTPURLResponse else { throw Failure.response }
         if response.statusCode == 404 { throw Failure.notFound }
         if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
-        if path.hasSuffix("/firmware"), response.statusCode == 409 { throw Failure.conflict }
-        guard (200..<300).contains(response.statusCode), data.count <= (["/activity", "/schedule"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384) else {
+        if path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings"), response.statusCode == 409 { throw Failure.conflict }
+        let limit = path.contains("/v1-recordings/") ? 1_500_000 :
+            (["/activity", "/schedule", "/diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
+        guard (200..<300).contains(response.statusCode), data.count <= limit else {
             throw Failure.response
         }
         return try JSONDecoder().decode(T.self, from: data)

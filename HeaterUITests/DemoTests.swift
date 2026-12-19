@@ -1,6 +1,81 @@
 import XCTest
 
 final class DemoTests: XCTestCase {
+    func testFaultGuideShowsActiveAdviceAndManualEntries() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "25"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let status = app.buttons["heaterFaultButton"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "Есть ошибка")
+        status.tap()
+        XCTAssertTrue(app.staticTexts["faultAdvice-E-04"].waitForExistence(timeout: 5))
+        let entry = app.buttons["faultGuide-E-01"]
+        entry.tap()
+        XCTAssertTrue(app.staticTexts["faultAdvice-E-01"].waitForExistence(timeout: 5))
+        app.buttons["Закрыть справочник"].tap()
+        app.buttons["Показать без ошибки"].tap()
+        XCTAssertEqual(status.label, "Нет ошибок")
+        status.tap()
+        XCTAssertTrue(app.staticTexts["currentFaultTitle"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["currentFaultTitle"].label, "Нет ошибок")
+        XCTAssertFalse(app.staticTexts["faultAdvice-E-04"].exists)
+    }
+
+    func testV1RecordingDemoOnlyShowsExamples() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "25"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let status = app.buttons["heaterFaultButton"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        status.tap()
+        let recordings = app.buttons["openV1Recordings"]
+        XCTAssertTrue(recordings.waitForExistence(timeout: 5))
+        if !recordings.isHittable { app.swipeUp() }
+        recordings.tap()
+        let start = app.buttons["startV1Recording"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        for label in ["1 мин", "3 мин", "5 мин"] {
+            app.segmentedControls.buttons[label].tap()
+            XCTAssertFalse(start.isEnabled)
+        }
+        let first = app.buttons["v1Recording-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        if !first.isHittable { app.swipeUp() }
+        first.tap()
+        XCTAssertTrue(app.staticTexts["00:03.015"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Поделиться CSV"].exists)
+    }
+
+    func testDemoJournalShowsOnlyExampleData() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty", "-ui-demo-page", "25"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let status = app.buttons["heaterFaultButton"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        status.tap()
+        let journal = app.buttons["openFaultJournal"]
+        XCTAssertTrue(journal.waitForExistence(timeout: 5))
+        journal.tap()
+        let record = app.buttons["faultRecord-1"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        record.tap()
+        XCTAssertTrue(app.staticTexts["31 00 65 8E 0F"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Обновить журнал"].isEnabled)
+        XCTAssertFalse(app.buttons["Поделиться записью"].exists)
+        app.buttons["Назад к ошибкам"].tap()
+        XCTAssertTrue(app.staticTexts["faultAdvice-E-04"].waitForExistence(timeout: 5))
+    }
+
     func testUnavailableHeaterDoesNotLookRunning() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-mock-offline"]
@@ -80,7 +155,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(demo.waitForExistence(timeout: 15))
         demo.tap()
         let banner = app.buttons["demoBanner"]
-        for page in 1...24 {
+        for page in 1...25 {
             if page > 1 { banner.tap() }
             let shown = NSPredicate(format: "value == %@", String(page))
             expectation(for: shown, evaluatedWith: banner)

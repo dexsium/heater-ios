@@ -23,6 +23,7 @@ struct HeaterStatus: Decodable, Equatable {
     let pump: Double?
     let mode: String?
     let errorName: String?
+    let supplyNominal: Int?
     let addr: String?
     let version: String?
     let v1AgeMs: V1SampleAges?
@@ -37,6 +38,7 @@ struct HeaterStatus: Decodable, Equatable {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
         case sht31, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
+        case supplyNominal
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -50,6 +52,7 @@ struct HeaterStatus: Decodable, Equatable {
         pump = try c.decodeIfPresent(Double.self, forKey: .pump)
         mode = try c.decodeIfPresent(String.self, forKey: .mode)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
+        supplyNominal = try? c.decode(Int.self, forKey: .supplyNominal)
         addr = try c.decodeIfPresent(String.self, forKey: .addr)
         version = try c.decodeIfPresent(String.self, forKey: .version)
         v1AgeMs = try? c.decode(V1SampleAges.self, forKey: .v1AgeMs)
@@ -188,19 +191,93 @@ struct HeaterStatus: Decodable, Equatable {
         guard fresh, version == "V1" || version == "V2", let name = errorName else { return nil }
         switch name {
         case "NORMAL": return "Нет ошибок"
-        case "UNDERVOLTAGE": return "Низкое напряжение"
-        case "OVERVOLTAGE": return "Высокое напряжение"
-        case "SPARK PLUG": return "Ошибка свечи накала"
-        case "OIL PUMP": return "Ошибка топливного насоса"
-        case "OVERHEAT": return "Перегрев"
-        case "MOTOR": return "Ошибка двигателя"
-        case "DISCONNECT": return "Ошибка подключения"
-        case "EXTINGUISHED": return "Пламя погасло"
-        case "SENSOR": return "Ошибка датчика"
-        case "IGNITION": return "Ошибка розжига"
         case "STANDBY": return "Ожидание"
-        default: return nil
+        default: return HeaterFault.reported(name)?.title
         }
+    }
+}
+
+/// Raw values index the reference manuals. Firmware errorCode uses a different numbering.
+enum HeaterFault: Int, CaseIterable, Identifiable {
+    case lowVoltage = 1, highVoltage, glowPlug, pump, overheat, fan
+    case controllerLink, flameOut, sensor, ignition, ambientSensor, controllerHeat
+
+    var id: Int { rawValue }
+    var code: String { String(format: "E-%02d", rawValue) }
+    var title: String { descriptionFields.title }
+
+    private var descriptionFields: (wireName: String?, title: String) {
+        switch self {
+        case .lowVoltage: return ("UNDERVOLTAGE", "Низкое напряжение")
+        case .highVoltage: return ("OVERVOLTAGE", "Высокое напряжение")
+        case .glowPlug: return ("SPARK PLUG", "Ошибка свечи накала")
+        case .pump: return ("OIL PUMP", "Ошибка топливного насоса")
+        case .overheat: return ("OVERHEAT", "Перегрев")
+        case .fan: return ("MOTOR", "Ошибка двигателя")
+        case .controllerLink: return ("DISCONNECT", "Ошибка подключения")
+        case .flameOut: return ("EXTINGUISHED", "Пламя погасло")
+        case .sensor: return ("SENSOR", "Ошибка датчика")
+        case .ignition: return ("IGNITION", "Ошибка розжига")
+        case .ambientSensor: return (nil, "Датчик температуры воздуха")
+        case .controllerHeat: return (nil, "Перегрев платы управления")
+        }
+    }
+
+    static func reported(_ name: String) -> Self? {
+        allCases.first { $0.descriptionFields.wireName == name }
+    }
+}
+
+// Advisory thresholds only. A voltage sample cannot confirm an E-code.
+enum SupplyWarning: String {
+    case low = "Низкое напряжение"
+    case high = "Высокое напряжение"
+
+    static func check(_ volts: Double?, nominal: Int) -> Self? {
+        guard let volts, volts.isFinite, volts > 0, volts <= 60 else { return nil }
+        if volts < (nominal == 24 ? 18 : 11.5) { return .low }
+        if nominal == 12 && volts > 17 || nominal == 24 && volts > 32 { return .high }
+        return nil
+    }
+
+    static func key(_ id: UUID) -> String { "heater.voltage." + id.uuidString }
+    static func profile(_ id: UUID) -> Int { UserDefaults.standard.integer(forKey: key(id)) }
+    static func remember(_ nominal: Int, for id: UUID) {
+        if [0, 12, 24].contains(nominal), nominal != profile(id) {
+            UserDefaults.standard.set(nominal, forKey: key(id))
+        }
+    }
+}
+
+enum HeaterFaultState: Equatable {
+    case clear, fault(HeaterFault), unknown, unavailable
+
+    init(status: HeaterStatus?) {
+        guard let status, status.fresh, status.version == "V1" || status.version == "V2",
+              let name = status.errorName, !name.isEmpty else { self = .unavailable; return }
+        if let radio = status.radio, !radio.paired || radio.searching || radio.chip != "ready" {
+            self = .unavailable
+        } else if name == "NORMAL" || (name == "STANDBY" && status.state == "OFF") {
+            self = .clear
+        } else if let fault = HeaterFault.reported(name) {
+            self = .fault(fault)
+        } else {
+            self = .unknown
+        }
+    }
+
+    var buttonTitle: String {
+        switch self {
+        case .clear: return "Нет ошибок"
+        case .fault: return "Есть ошибка"
+        case .unknown: return "Код неизвестен"
+        case .unavailable: return "Нет данных"
+        }
+    }
+
+    var current: HeaterFault? {
+        if case .fault(let fault) = self { return fault }
+        return nil
     }
 }
 
@@ -425,6 +502,7 @@ struct CloudDeviceStatus: Codable {
     let v1Control: Bool?
     let radioSeq: UInt64?
     let errorName: String?
+    let supplyNominal: Int?
     let caseTemperature: Double?
     let sht31: ControllerClimate?
     let radio: RadioDiagnostics?
@@ -433,6 +511,7 @@ struct CloudDeviceStatus: Codable {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
         case sht31, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
+        case supplyNominal
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -452,6 +531,7 @@ struct CloudDeviceStatus: Codable {
         v1Control = try? c.decode(Bool.self, forKey: .v1Control)
         radioSeq = try? c.decode(UInt64.self, forKey: .radioSeq)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
+        supplyNominal = try? c.decode(Int.self, forKey: .supplyNominal)
         sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
         radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
