@@ -70,7 +70,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
       - name: Главная панель в симуляторе без связи с устройствами
         if: inputs.dashboard
-        timeout-minutes: 4
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           mkdir -p Preview
