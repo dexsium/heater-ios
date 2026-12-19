@@ -2,7 +2,7 @@ name: Swift telemetry
 on:
   push:
     branches: [main, work/secure-wifi-setup]
-    paths: ['Heater/DeviceConnection.swift', 'Heater/DeviceTelemetry.swift', 'Heater/RadioExchange.swift', 'Heater/ControllerClimate.swift', 'scripts/check-telemetry.swift', '.github/workflows/swift-telemetry.yml']
+    paths: ['Heater/DeviceConnection.swift', 'Heater/DeviceTelemetry.swift', 'Heater/RadioExchange.swift', 'Heater/ControllerClimate.swift', 'scripts/check-telemetry.swift', 'scripts/check-ios-models.py', 'Heater/FirmwareTracker.swift', 'Heater/FirmwareUpdateView.swift', 'Heater/NotificationInbox.swift', 'Heater/HeaterNotifications.swift', 'Heater/ActivityView.swift', 'Heater/RemoteMeterView.swift', 'HeaterTests/FirmwareTests.swift', 'HeaterTests/InboxTests.swift', '.github/workflows/swift-telemetry.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,3 +17,5 @@ jobs:
           swiftc -frontend -parse Heater/*.swift HeaterTests/*.swift
           swiftc -swift-version 5 Heater/RadioExchange.swift Heater/DeviceConnection.swift Heater/DeviceTelemetry.swift Heater/ControllerClimate.swift scripts/check-telemetry.swift -o "$RUNNER_TEMP/check-telemetry"
           "$RUNNER_TEMP/check-telemetry"
+      - name: Журнал обновления и центр уведомлений без симулятора
+        run: python3 scripts/check-ios-models.py
