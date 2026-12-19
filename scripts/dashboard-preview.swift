@@ -20,7 +20,7 @@ import SwiftUI
         let sensor = ControllerClimate(temperature: cold ? -18.5 : 18.5, humidity: cold ? 89.6 : 46, ageMs: 0)
         let climate = DashboardClimate(controller: missing ? nil : sensor, room: cold || missing ? -12 : 0)
         let controls = DashboardAdjustment(
-            layout: layout, automatic: running ? !manual : nil,
+            layout: layout, automatic: running ? !manual : nil, standby: !running,
             value: running ? (manual ? "H3" : "24 °C") : "—",
             enabled: running, decrease: running, increase: running, choose: { _ in }, change: { _ in }
         )

@@ -67,10 +67,10 @@ struct DashboardGlass: View {
                 shape.fill(inset ? Color(red: 0.14, green: 0.21, blue: 0.25) : DashboardLayout.slate)
             } else {
                 shape.fill(LinearGradient(stops: [
-                    .init(color: tint.opacity(0.128), location: 0),
+                    .init(color: tint.opacity(0.113), location: 0),
                     .init(color: tint.opacity(0.066), location: 0.32),
-                    .init(color: tint.opacity(0.064), location: 0.60),
-                    .init(color: tint.opacity(0.119), location: 1)
+                    .init(color: tint.opacity(0.071), location: 0.60),
+                    .init(color: tint.opacity(0.110), location: 1)
                 ], startPoint: .top, endPoint: .bottom))
                 shape.fill(LinearGradient(stops: [
                     .init(color: Color.white.opacity(0.054), location: 0),
@@ -95,7 +95,7 @@ struct DashboardHeader: View {
     var body: some View {
         let u = layout.x
         ZStack {
-            Text("Пульт отопителя").tracking(0.85 * u)
+            Text("Пульт отопителя").tracking(1.18 * u)
                 .font(.system(size: 43 * u, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.76).padding(.horizontal, (screens == nil ? 126 : 183) * u)
                 .accessibilityLabel("Пульт отопителя, \(deviceName)")
@@ -130,7 +130,7 @@ struct DashboardStatusLine: View {
     private var module: some View {
         HStack(spacing: 19 * layout.x) {
             Circle().frame(width: 23 * layout.x, height: 23 * layout.x)
-            Text(local ? "По Wi-Fi" : (online ? "Модуль в сети" : "Нет связи"))
+            Text(local ? "По Wi-Fi" : (online ? "Модуль в сети" : "Нет связи")).tracking(0.65 * layout.x)
                 .lineLimit(1).minimumScaleFactor(0.70)
         }.foregroundStyle(online ? DashboardLayout.mint : Color.red)
     }
@@ -138,7 +138,7 @@ struct DashboardStatusLine: View {
     var body: some View {
         let u = layout.x
         HStack(spacing: 0) {
-            Text(state).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
+            Text(state).tracking(0.72 * u).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
                 .lineLimit(1).minimumScaleFactor(0.64).padding(.trailing, 18 * u)
             Rectangle().fill(Color.white.opacity(0.92)).frame(width: max(0.5, u), height: 45 * layout.y)
             Group {
@@ -173,9 +173,9 @@ struct HeatExchangerCard: View {
             }.stroke(style: StrokeStyle(lineWidth: 7, lineCap: .round))
                 .frame(width: 79, height: 62).scaleEffect(u).frame(width: 79 * u, height: 62 * u)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6 * layout.y) {
-                Text("Температура теплообменника")
-                    .font(.system(size: 34 * u, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
+            VStack(alignment: .leading, spacing: 3 * layout.y) {
+                Text("Температура теплообменника").tracking(0.67 * u)
+                    .font(.system(size: 35 * u, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
                 Text(hasData ? value : "Нет данных")
                     .font(.system(size: 31 * u, weight: hasData ? .semibold : .regular))
                     .foregroundStyle(hasData ? Color.white : DashboardLayout.hint)
@@ -255,6 +255,7 @@ struct DashboardPowerStyle: ButtonStyle {
 struct DashboardAdjustment: View {
     let layout: DashboardLayout
     let automatic: Bool?
+    let standby: Bool
     let value: String
     let enabled: Bool
     let decrease: Bool
@@ -264,7 +265,7 @@ struct DashboardAdjustment: View {
 
     // Use the same neutral selection in standby as in the design. A missing
     // setting still has no numeric value and cannot trigger a command.
-    private var selection: Bool { automatic ?? true }
+    private var selection: Bool? { standby ? true : automatic }
     private var track: RoundedRectangle {
         RoundedRectangle(cornerRadius: 25 * layout.x, style: .continuous)
     }
@@ -306,7 +307,7 @@ struct DashboardAdjustment: View {
         return Button { if enabled && auto != automatic { choose(auto) } } label: {
             Text(title)
                 .font(.system(size: 32 * layout.x, weight: selected ? .bold : .medium))
-                .foregroundStyle(selected || enabled ? Color.white : DashboardLayout.hint)
+                .foregroundStyle(selected ? Color.white : DashboardLayout.hint)
                 .lineLimit(1).minimumScaleFactor(0.72)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {

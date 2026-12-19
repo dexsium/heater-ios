@@ -310,6 +310,7 @@ struct Dashboard: View {
         let mode = status?.adjustment == nil ? nil : status?.mode
         return DashboardAdjustment(
             layout: layout, automatic: mode.map { $0 == "AUTO" },
+            standby: status?.fresh == true && status?.state == "OFF",
             value: mode == nil ? "—" : adjustmentValue, enabled: canAdjust,
             decrease: status?.allowsStep(false) == true, increase: status?.allowsStep(true) == true,
             choose: { automatic in

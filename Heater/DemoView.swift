@@ -206,7 +206,7 @@ struct DemoView: View {
     private func settingsControls(_ layout: DashboardLayout) -> DashboardAdjustment {
         let manual = page == .power
         return DashboardAdjustment(
-            layout: layout, automatic: running ? !manual : nil,
+            layout: layout, automatic: running ? !manual : nil, standby: page == .off,
             value: running ? (manual ? "H\(level)" : "\(temperature) °C") : "—",
             enabled: running, decrease: manual ? level > 1 : temperature > 8,
             increase: manual ? level < 6 : temperature < 35,
