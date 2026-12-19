@@ -35,7 +35,10 @@ let package = Package(name: "Heater", targets: [
             read('RadioExchange'),
             read('DeviceTelemetry'),
             read('ControllerClimate'),
-            read('MeasurementStore'),
+            # Linux Foundation lacks the iOS convenience URL. Storage tests
+            # pass their own temporary root and never read the default path.
+            read('MeasurementStore').replace(
+                'URL.applicationSupportDirectory', 'FileManager.default.temporaryDirectory'),
             read('FirmwareUpdateView'),
             read('FirmwareTracker', '    private var polling:', close=True),
             read('RemoteMeterView', '\n}\n', close=True),
