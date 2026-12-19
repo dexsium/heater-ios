@@ -1,8 +1,10 @@
 #pragma once
+#include "v1_pages.h"
 // Included after the DieselPilot radio drivers. All SPI and NVS work is
 // serialized by the Arduino loop. There is never a second RF task.
 namespace heater_radio {
 using namespace radio_policy;
+static heater_v1::Pages v1Pages;
 static Chip chip = Chip::Unknown;
 static uint8_t revision = 0;
 static uint32_t lastProbe = 0, lastFifo = 0, lastPoll = 0, lastProfile = 0;
@@ -32,6 +34,7 @@ static void listen() {
     cc1101_strobe(0x34);
 }
 static void configure(bool v1, uint32_t frequency = 0) {
+    v1Pages.clear();
     activeV1 = v1;
     radioSpiTimeout = false;
     if (v1) cc1101_init_V1(); else cc1101_init();
@@ -175,8 +178,10 @@ static int readFrame(uint8_t (&data)[32], uint32_t now) {
 static void accept(uint8_t* data, int n) {
     const uint32_t id = address(data, activeV1);
     if (activeV1) {
+        if (!radioBusy && heaterPaired) v1Pages.observe(data, n, myAddrV1, millis());
         if (!stateV1(data, n)) {
-            if (!radioBusy && heaterPaired && data[5] == 0x31 && data[6] == 0xA0) decodePacket_V1(data);
+            const bool reading = (data[5] == 0x31 && data[6] == 0xA0) || (data[5] == 0x32 && data[6] == 0x20);
+            if (!radioBusy && heaterPaired && (n == 10 || n == 12) && reading) decodePacket_V1(data);
             else if (radioBusy) search.invalid = true;
             return;
         }
@@ -231,6 +236,7 @@ static void tick() {
         probe();
         if (chip != Chip::Ready) return;
     }
+    v1Pages.expire(now);
     if (!radioBusy && !heaterPaired) return;
     if (radioBusy && (otaLocked || heater_wifi::busy())) { finish("busy"); return; }
     if (radioBusy && (candidate.valid() ? elapsed(now, pendingSince, 18000) : search.expired(now))) {

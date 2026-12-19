@@ -34,11 +34,10 @@ inline bool validV2(const uint8_t* frame, size_t size, bool crcOK) {
            ((frame[1] == 0 && frame[6] <= 8) || frame[1] == 0xAA) &&
            validAddress(address(frame, false), false);
 }
-// A V1 temperature-only reply does not establish that the heater is on or off.
+// A V1 voltage-only or temperature-only reply does not establish that the heater is on or off.
 inline bool stateV1(const uint8_t* frame, size_t size) {
     return (size == 10 || size == 12) && validAddress(address(frame, true), true) &&
-           ((frame[5] == 0x32 && frame[6] == 0x20) ||
-            (frame[5] == 0x31 && (frame[6] == 0x00 || frame[6] == 0x20 || frame[6] == 0x60)));
+           frame[5] == 0x31 && (frame[6] == 0x00 || frame[6] == 0x20 || frame[6] == 0x60);
 }
 
 // Only use the two appended CC1101 status bytes, never a byte from the payload.

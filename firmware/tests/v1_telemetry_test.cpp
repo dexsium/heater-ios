@@ -1,4 +1,5 @@
 #include "../v1_telemetry.h"
+#include "../v1_pages.h"
 #include <cassert>
 #include <cstring>
 
@@ -9,6 +10,28 @@ struct Status {
 };
 
 int main() {
+    heater_v1::Pages pages;
+    uint8_t address[] = {7, 8, 9};
+    uint8_t frame[] = {0, 0, 7, 8, 9, 0x31, 0, 6, 0, 1, 0, 0};
+    pages.observe(frame, 11, address, 0);
+    frame[2] = 8; pages.observe(frame, 12, address, 0);
+    frame[2] = 7; frame[5] = 0x2B; pages.observe(frame, 12, address, 0);
+    assert(pages.used == 0);
+    frame[5] = 0x31;
+    pages.observe(frame, 12, address, 0xFFFFFF00);
+    pages.observe(frame, 10, address, 0);
+    assert(pages.used == 1 && pages.rows[0].count == 2);
+    char line[48];
+    pages.line(0, 3500, line);
+    assert(!strcmp(line, "31 00   06 00 01      2    3\n"));
+    for (unsigned i = 1; i < 80; ++i) {
+        frame[9] = i; pages.observe(frame, 10, address, i);
+    }
+    assert(pages.used == 12 && pages.rows[0].fields[4] == 79 && pages.rows[11].fields[4] == 68);
+    pages.expire(120078);
+    assert(pages.used == 1);
+    pages.expire(120079);
+    assert(pages.used == 0);
     heater_v1::Readings r;
     Status s{};
     char out[128];

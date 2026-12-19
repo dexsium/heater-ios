@@ -112,6 +112,10 @@ int main() {
     assert(probe(true,0,20,20,9,0x1A,true) == Chip::Timeout);
     uint8_t raw[26] = {};
     assert(!validV2(raw,26,true) && !stateV1(raw,12));
+    uint8_t page[12] = {0x2B,1,1,2,3,0x32,0x20,6,0,0,0,0};
+    assert(!stateV1(page,12)); // voltage alone never confirms a power command
+    page[5] = 0x31;
+    assert(stateV1(page,12));
     raw[0] = 0x17; raw[2] = 1; raw[6] = 9;
     assert(!validV2(raw,26,true));
     raw[6] = 5;
