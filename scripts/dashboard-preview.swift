@@ -6,6 +6,7 @@ import SwiftUI
     @MainActor static func main() throws {
         _ = NSApplication.shared
         try FileManager.default.createDirectory(atPath: "Preview", withIntermediateDirectories: true)
+        try sample("Portrait", CGSize(width: 443.5, height: 798))
         try sample("Standby", CGSize(width: 430, height: 839))
         try sample("Running", CGSize(width: 430, height: 839), running: true)
         try sample("Power", CGSize(width: 393, height: 759), running: true, manual: true)

@@ -31,16 +31,18 @@ struct DashboardPanel<Notice: View, Power: View>: View {
                         .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
                         .modifier(DashboardRefreshAction())
                     HeatExchangerCard(layout: layout, value: exchanger ?? "Нет данных", hasData: exchanger != nil)
-                        .padding(.top, 19 * layout.y)
+                        .padding(.top, 13 * layout.y)
                     controls
                     grid
                     DashboardFooter(layout: layout, voltage: voltage ?? "— В", error: error ?? "Нет данных")
-                        .padding(.top, 35 * layout.y)
+                        .padding(.top, 20 * layout.y)
                 }.padding(.horizontal, layout.inset)
             }
             power().padding(.horizontal, layout.inset)
-                .padding(.top, 30 * layout.y).padding(.bottom, layout.bottom)
-        }.foregroundStyle(.white).background(Color.black)
+                .padding(.top, 33 * layout.y).padding(.bottom, layout.bottom)
+        }
+        .foregroundStyle(.white)
+        .background { DashboardBackdrop().ignoresSafeArea() }
     }
 }
 

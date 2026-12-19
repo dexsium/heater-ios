@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The supplied portrait has a 887-point design grid. The system owns the
+// The supplied portrait has an 887-point design grid. The system owns the
 // status area and home indicator. Scale only the content between them.
 struct DashboardLayout {
     let x: CGFloat
@@ -9,21 +9,79 @@ struct DashboardLayout {
     let action: CGFloat
     let bottom: CGFloat
     let controls: CGFloat
-    static let graphite = Color(red: 0.149, green: 0.149, blue: 0.157)
-    static let orange = Color(red: 1, green: 0.438, blue: 0)
-    static let mint = Color(red: 0.39, green: 0.97, blue: 0.48)
-    static let hint = Color(white: 0.78)
-    var inset: CGFloat { 18 * x }
-    var radius: CGFloat { 25 * x }
+    static let slate = Color(red: 0.084, green: 0.143, blue: 0.178)
+    static let orange = Color(red: 1, green: 0.545, blue: 0.01)
+    static let mint = Color(red: 0.21, green: 0.90, blue: 0.45)
+    static let hint = Color(red: 0.72, green: 0.78, blue: 0.82)
+    var inset: CGFloat { 20 * x }
+    var radius: CGFloat { 32 * x }
     init(size: CGSize) {
         let scale = min(0.64, max(0.35, size.width / 887))
         x = scale
-        header = max(44, 98 * scale)
-        action = max(49, 113 * scale)
-        bottom = max(9, 32 * scale)
-        controls = max(116, 235 * scale)
+        header = max(44, 96 * scale)
+        action = max(49, 111 * scale)
+        bottom = max(9, 40 * scale)
+        controls = max(104, 222 * scale)
         let available = size.height - header - action - bottom - controls
-        y = max(max(0.30, scale * 0.707), min(scale * 1.14, (available - 2) / 1379))
+        // The status, cards, indicators, footer and gaps occupy 1127 units.
+        // The two control rows keep their touch targets on short screens.
+        y = max(max(0.36, scale * 0.84), min(scale * 1.14, (available - 2) / 1127))
+    }
+}
+
+/// The diagonal highlight is shared across the whole screen, including the
+/// safe areas. Nothing behind it depends on the status refresh or the animations.
+struct DashboardBackdrop: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.012, green: 0.040, blue: 0.066)
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: Color(red: 0.019, green: 0.067, blue: 0.105), location: 0.20),
+                .init(color: Color(red: 0.035, green: 0.105, blue: 0.154), location: 0.39),
+                .init(color: Color(red: 0.066, green: 0.162, blue: 0.226), location: 0.455),
+                .init(color: Color(red: 0.041, green: 0.113, blue: 0.163), location: 0.523),
+                .init(color: Color(red: 0.019, green: 0.063, blue: 0.100), location: 0.68),
+                .init(color: .clear, location: 1)
+            ], startPoint: .topLeading, endPoint: UnitPoint(x: 1.60, y: 0.40))
+            LinearGradient(stops: [
+                .init(color: Color.black.opacity(0.15), location: 0),
+                .init(color: .clear, location: 0.18),
+                .init(color: .clear, location: 0.62),
+                .init(color: Color(red: 0.007, green: 0.030, blue: 0.055).opacity(0.85), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct DashboardGlass: View {
+    let layout: DashboardLayout
+    var inset = false
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: inset ? 25 * layout.x : layout.radius, style: .continuous)
+        let tint = Color(red: 0.76, green: 0.90, blue: 0.96)
+        ZStack {
+            if opaque {
+                shape.fill(inset ? Color(red: 0.14, green: 0.21, blue: 0.25) : DashboardLayout.slate)
+            } else {
+                shape.fill(LinearGradient(stops: [
+                    .init(color: tint.opacity(0.128), location: 0),
+                    .init(color: tint.opacity(0.066), location: 0.32),
+                    .init(color: tint.opacity(0.064), location: 0.60),
+                    .init(color: tint.opacity(0.119), location: 1)
+                ], startPoint: .top, endPoint: .bottom))
+                shape.fill(LinearGradient(stops: [
+                    .init(color: Color.white.opacity(0.054), location: 0),
+                    .init(color: .clear, location: 0.07),
+                    .init(color: .clear, location: 0.92),
+                    .init(color: Color.white.opacity(0.032), location: 1)
+                ], startPoint: .leading, endPoint: .trailing))
+                .opacity(inset ? 0.5 : 1)
+            }
+        }.opacity(inset && !opaque ? 0.6 : 1)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -80,18 +138,18 @@ struct DashboardStatusLine: View {
     var body: some View {
         let u = layout.x
         HStack(spacing: 0) {
-            Text(state).tracking(0.75 * u).frame(maxWidth: .infinity, alignment: .leading)
+            Text(state).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
                 .lineLimit(1).minimumScaleFactor(0.64).padding(.trailing, 18 * u)
-            Rectangle().fill(Color.white.opacity(0.67)).frame(width: max(0.5, u), height: 48 * layout.y)
+            Rectangle().fill(Color.white.opacity(0.92)).frame(width: max(0.5, u), height: 45 * layout.y)
             Group {
                 if let attach {
                     Button(action: attach) { module }.buttonStyle(.plain).accessibilityIdentifier("attachTestSensor")
                 } else { module }
-            }.frame(width: 354 * u, alignment: .trailing)
+            }.frame(width: 350 * u, alignment: .trailing)
         }
-        .font(.system(size: 35 * u, weight: .regular))
-        .padding(.horizontal, 30 * u).padding(.bottom, 14 * layout.y)
-        .frame(height: 105 * layout.y)
+        .font(.system(size: 34 * u, weight: .medium))
+        .padding(.horizontal, 30 * u).padding(.bottom, 7 * layout.y)
+        .frame(height: 91 * layout.y)
     }
 }
 
@@ -117,15 +175,15 @@ struct HeatExchangerCard: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6 * layout.y) {
                 Text("Температура теплообменника")
-                    .font(.system(size: 35 * u, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
+                    .font(.system(size: 34 * u, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
                 Text(hasData ? value : "Нет данных")
                     .font(.system(size: 31 * u, weight: hasData ? .semibold : .regular))
                     .foregroundStyle(hasData ? Color.white : DashboardLayout.hint)
                     .accessibilityIdentifier("heatExchangerValue")
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.leading, 45 * u).padding(.trailing, 20 * u)
-            .frame(height: 130 * layout.y)
-            .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+            .frame(height: 107 * layout.y)
+            .background { DashboardGlass(layout: layout) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Температура теплообменника")
             .accessibilityValue(hasData ? value : "Нет данных")
@@ -146,16 +204,16 @@ struct DashboardFooter: View {
                 BatteryMark().frame(width: 63 * u, height: 41 * u)
                 Text(voltage).font(.system(size: 46 * u, weight: .bold))
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 52 * u)
-            Rectangle().fill(Color.white.opacity(0.75)).frame(width: max(0.5, u), height: 53 * layout.y)
+            Rectangle().fill(Color.white.opacity(0.75)).frame(width: max(0.5, u), height: 46 * layout.y)
             HStack(spacing: 26 * u) {
                 Image(systemName: normal ? "checkmark.circle" : unknown ? "questionmark.circle" : "exclamationmark.triangle")
                     .font(.system(size: 49 * u, weight: .regular))
                 Text(error).font(.system(size: 35 * u, weight: .regular)).lineLimit(2).minimumScaleFactor(0.64)
             }.foregroundStyle(normal ? .white : unknown ? DashboardLayout.hint : .red)
-                .frame(width: 435 * u)
+                .frame(width: 431 * u)
         }.lineLimit(1).minimumScaleFactor(0.7)
-            .frame(height: 109 * layout.y)
-            .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+            .frame(height: 92 * layout.y)
+            .background { DashboardGlass(layout: layout) }
     }
 }
 
@@ -184,7 +242,7 @@ struct DashboardPowerStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 45 * layout.x, weight: .bold)).lineLimit(1).minimumScaleFactor(0.72)
+            .font(.system(size: 46 * layout.x, weight: .bold)).lineLimit(1).minimumScaleFactor(0.72)
             .frame(maxWidth: .infinity, minHeight: layout.action)
             .foregroundStyle(.white)
             .background(stop ? Color(red: 0.85, green: 0.19, blue: 0.12) : DashboardLayout.orange,
@@ -204,50 +262,81 @@ struct DashboardAdjustment: View {
     let choose: (Bool) -> Void
     let change: (Int) -> Void
 
+    // Use the same neutral selection in standby as in the design. A missing
+    // setting still has no numeric value and cannot trigger a command.
+    private var selection: Bool { automatic ?? true }
+    private var track: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 25 * layout.x, style: .continuous)
+    }
+
     var body: some View {
+        let u = layout.x
+        let v = layout.y
+        let height = layout.controls - 13 * v
+        let rowHeight = max(44, (height - 18 * v) / 2)
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 option("По температуре", auto: true)
                 option("По мощности", auto: false)
-            }.frame(height: max(44, 93 * layout.x)).padding(4)
-            HStack(spacing: 4) {
+            }
+            .frame(height: rowHeight)
+            .background { DashboardGlass(layout: layout, inset: true).frame(height: min(rowHeight, 72 * v)) }
+            HStack(spacing: 0) {
                 step(-1)
-                Text(value).font(.system(size: 56 * layout.x, weight: .bold))
+                Text(value).font(.system(size: automatic == nil ? 49 * u : 52 * u, weight: .bold))
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                    .foregroundStyle(enabled ? Color.white : DashboardLayout.hint)
                     .frame(maxWidth: .infinity).accessibilityIdentifier("settingValue")
                 step(1)
-            }.padding(.horizontal, 6).padding(.bottom, 6)
-        }.frame(height: layout.controls - 19 * layout.y)
-            .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
-            .padding(.top, 19 * layout.y)
+            }.frame(height: rowHeight)
+        }.padding(.horizontal, 23 * u)
+            .frame(height: height)
+            .background { DashboardGlass(layout: layout) }
+            .padding(.top, 13 * v)
             .buttonStyle(SettingButtonStyle())
     }
 
     private struct SettingButtonStyle: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+            configuration.label.opacity(configuration.isPressed ? 0.66 : 1)
         }
     }
 
     private func option(_ title: String, auto: Bool) -> some View {
-        Button { if enabled && auto != automatic { choose(auto) } } label: {
-            Text(title).font(.system(size: 32 * layout.x, weight: .semibold)).lineLimit(1)
-                .minimumScaleFactor(0.72).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(automatic == auto ? (enabled ? DashboardLayout.orange : Color.white.opacity(0.09)) : .clear,
-                            in: RoundedRectangle(cornerRadius: 19 * layout.x)).contentShape(Rectangle())
-        }.disabled(!enabled).opacity(enabled ? 1 : 0.60)
-            .accessibilityAddTraits(automatic == auto ? .isSelected : [])
+        let selected = selection == auto
+        return Button { if enabled && auto != automatic { choose(auto) } } label: {
+            Text(title)
+                .font(.system(size: 32 * layout.x, weight: selected ? .bold : .medium))
+                .foregroundStyle(selected || enabled ? Color.white : DashboardLayout.hint)
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    if selected {
+                        track.fill(LinearGradient(colors: [
+                            Color.white.opacity(enabled ? 0.28 : 0.21),
+                            Color.white.opacity(enabled ? 0.19 : 0.14),
+                            Color.white.opacity(enabled ? 0.25 : 0.20)
+                        ], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(height: 72 * layout.y)
+                    }
+                }
+                .contentShape(Rectangle())
+        }.disabled(!enabled).accessibilityAddTraits(automatic == auto ? .isSelected : [])
     }
+
     private func step(_ direction: Int) -> some View {
         let available = enabled && (direction < 0 ? decrease : increase)
         return Button { if available { change(direction) } } label: {
             Image(systemName: direction < 0 ? "minus" : "plus")
-                .font(.system(size: 42 * layout.x, weight: .bold))
-                .frame(width: layout.x * 196).frame(maxHeight: .infinity)
-                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18 * layout.x))
+                .font(.system(size: 34 * layout.x, weight: .bold))
+                .frame(width: layout.x * 182).frame(maxHeight: .infinity)
+                .background {
+                    DashboardGlass(layout: layout, inset: true)
+                        .frame(height: 77 * layout.y)
+                }
                 .contentShape(Rectangle())
-        }.disabled(!available).opacity(available ? 1 : 0.62)
-            .accessibilityLabel(direction < 0 ? "Уменьшить" : "Увеличить")
+        }
+        .disabled(!available)
+        .opacity(available ? 1 : (enabled ? 0.36 : 0.88))
+        .accessibilityLabel(direction < 0 ? "Уменьшить" : "Увеличить")
     }
 }

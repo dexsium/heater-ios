@@ -335,7 +335,7 @@ struct Dashboard: View {
                 }
             }.font(.headline).foregroundStyle(amber)
                 .frame(maxWidth: .infinity, minHeight: layout.action)
-                .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+                .background { DashboardGlass(layout: layout) }
         } else if store.moduleOnline, let status = store.status, status.stablePower {
             let stop = status.state == "RUNNING"
             Button(stop ? "Остановить отопитель" : "Запустить отопитель") {
@@ -346,7 +346,7 @@ struct Dashboard: View {
                 .font(.headline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, minHeight: layout.action)
-                .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+                .background { DashboardGlass(layout: layout) }
                 .accessibilityIdentifier("unknownHeaterState")
         }
     }
