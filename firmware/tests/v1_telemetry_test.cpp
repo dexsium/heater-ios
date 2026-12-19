@@ -1,12 +1,14 @@
 #include "../v1_telemetry.h"
 #include "../v1_pages.h"
 #include <cassert>
+#include <initializer_list>
 #include <cstring>
 
 struct Status {
     bool autoMode;
     int8_t ambientTemp, setpoint;
     uint8_t power, pumpFreq;
+    uint16_t voltage;
 };
 
 int main() {
@@ -63,6 +65,30 @@ int main() {
     assert(heat == 0 && r.snapshot(0).heat == 16);
     r.expire(30000);
     assert(r.snapshot(0xfffffff1).heat == 30000);
+    // Real standby pages (31/00). The last seven bits varied with no
+    // change in the temperature reported by the original remote.
+    for (unsigned noise = 0; noise < 128; ++noise) {
+        r.idlePage(s, 6, 0x8e, noise, 41000);
+        assert(s.ambientTemp == -2 && s.voltage == 130);
+        r.idlePage(s, 6, 0x90, noise, 42000);
+        assert(s.ambientTemp == 3 && s.voltage == 130);
+        r.idlePage(s, 6, 0x90, noise | 0x80, 43000);
+        assert(s.ambientTemp == 4 && s.voltage == 130);
+    }
+    auto fresh = r.snapshot(43005);
+    assert(fresh.ambient == 5 && fresh.voltage == 5);
+    assert(fresh.control == 30000 && fresh.heat == 30000);
+    assert(r.snapshot(73000).ambient == 30000 && r.snapshot(73000).voltage == 30000);
+    for (uint8_t code : {0x61, 0x62, 0x63, 0x64, 0xff, 0x00}) {
+        r.idlePage(s, code, 0x90, 0x0f, 74000);
+        assert(r.snapshot(74001).ambient == 30000 && r.snapshot(74001).voltage == 30000);
+    }
+    r.idlePage(s, 6, 0xff, 0xff, 75000);
+    assert(r.snapshot(75000).ambient == 30000);
+    r.idlePage(s, 6, 0x8e, 0x0f, 76000);
+    assert(r.snapshot(76000).ambient == 0 && r.snapshot(76000).voltage == 0);
+    r.standby();
+    assert(r.snapshot(76001).ambient == 30000 && r.snapshot(76001).voltage == 30000);
     r.snapshot(0).json(out, false);
     assert(!*out);
 }
