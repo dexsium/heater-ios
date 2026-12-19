@@ -68,6 +68,14 @@ int main() {
     assert(!wrap.poll(UINT32_MAX-49999u, true, false, 1, 0));
     assert(wrap.poll(40000u, true, false, 1, 18));
 
+    heater_wifi::GatewayRecovery retry;
+    assert(!retry.poll(0, true, false, 3, 0));
+    assert(retry.poll(90000, true, false, 3, 18));
+    assert(!retry.poll(689999, true, false, 3, 138));
+    assert(!retry.poll(690000, true, false, 3, 138));
+    assert(!retry.poll(779999, true, false, 3, 156));
+    assert(retry.poll(780000, true, false, 3, 156));
+
     Recovery r;
     assert(r.poll(0, true, true, false, false, false) == Action::Wait);
     assert(r.poll(1, true, false, false, false, false) == Action::Wait);

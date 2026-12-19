@@ -20,11 +20,12 @@
   */
  
  #include <WiFi.h>
-@@ -34,9 +34,12 @@
+@@ -34,9 +34,13 @@
  #include <PubSubClient.h>
  #include <SPI.h>
  #include <Wire.h>
 +#include "sht31.h"
++#include "radio_snapshot.h"
 +static heater_climate::Sensor controllerSensor;
 +static bool controllerBusReady = false;
  #include <U8g2lib.h>
@@ -34,7 +35,7 @@
  
  // ═══════════════════════════════════════════════════════════════════════════
  // HARDWARE CONFIG
-@@ -54,7 +57,7 @@
+@@ -54,7 +58,7 @@
  #define PIN_SCL   22
  
  // OLED Configuration
@@ -43,17 +44,17 @@
  
  // Commands
  #define CMD_WAKEUP 0x23
-@@ -113,7 +116,8 @@
+@@ -113,7 +117,8 @@
  // GLOBAL VARIABLES
  // ═══════════════════════════════════════════════════════════════════════════
  
 -String version = "1.3";
-+#define HEATER_VERSION "1.6.2"
++#define HEATER_VERSION "1.7.0"
 +String version = HEATER_VERSION;
  
  // WiFi
  String apSSID = "Diesel-Pilot";
-@@ -155,6 +159,7 @@
+@@ -155,6 +160,7 @@
  // Age only a frame that actually reports heater state.
  unsigned long radioStateUpdate = 0;
  bool radioStateValid = false;
@@ -61,7 +62,7 @@
  
  // Error History
  struct ErrorHistoryEntry {
-@@ -180,9 +185,7 @@
+@@ -180,9 +186,24 @@
  // OTA VARIABLES
  // ═══════════════════════════════════════════════════════════════════════════
  
@@ -69,10 +70,103 @@
 -String otaPassword = "";                // Password required to flash (saved in NVS)
 -bool   otaRunning  = false;             // ArduinoOTA.begin() has been called
 +static bool otaLocked = false;
++static bool radioBusy = false, radioSpiTimeout = false;
++static radio_policy::Snapshot radioSnapshot();
++
++static bool radioSelect() {
++    if (radioSpiTimeout) return false;
++    digitalWrite(PIN_SS, LOW);
++    const uint32_t started = micros();
++    while (digitalRead(PIN_MISO)) {
++        if (uint32_t(micros() - started) >= 3000u) {
++            digitalWrite(PIN_SS, HIGH);
++            radioSpiTimeout = true;
++            radioStateValid = false;
++            return false;
++        }
++    }
++    return true;
++}
  
  // ═══════════════════════════════════════════════════════════════════════════
  // ERROR CODE DECODER
-@@ -381,6 +384,7 @@
+@@ -220,31 +241,27 @@
+ // ═══════════════════════════════════════════════════════════════════════════
+ 
+ void cc1101_writeReg(uint8_t addr, uint8_t val) {
+-    digitalWrite(PIN_SS, LOW);
+-    while(digitalRead(PIN_MISO));
++    if (!radioSelect()) return;
+     SPI.transfer(addr);
+     SPI.transfer(val);
+     digitalWrite(PIN_SS, HIGH);
+ }
+ 
+ void cc1101_writeBurst(uint8_t addr, uint8_t len, uint8_t* bytes) {
+-    digitalWrite(PIN_SS, LOW);
+-    while(digitalRead(PIN_MISO));
++    if (!radioSelect()) return;
+     SPI.transfer(addr);
+     for(int i = 0; i < len; i++) SPI.transfer(bytes[i]);
+     digitalWrite(PIN_SS, HIGH);
+ }
+ 
+ void cc1101_strobe(uint8_t addr) {
+-    digitalWrite(PIN_SS, LOW);
+-    while(digitalRead(PIN_MISO));
++    if (!radioSelect()) return;
+     SPI.transfer(addr);
+     digitalWrite(PIN_SS, HIGH);
+ }
+ 
+ uint8_t cc1101_readReg(uint8_t addr) {
+-    digitalWrite(PIN_SS, LOW);
+-    while(digitalRead(PIN_MISO));
++    if (!radioSelect()) return 0xFF;
+     SPI.transfer(addr);
+     uint8_t val = SPI.transfer(0xFF);
+     digitalWrite(PIN_SS, HIGH);
+@@ -304,13 +321,13 @@
+     const byte configRegsV1[] = {
+         0x0B, 0x06, 0x0D, 0x10, 0x0E, 0xB0, 0x0F, 0x71,
+         0x10, 0x86, 0x11, 0x83, 0x12, 0x12, 0x13, 0x22,
+-        0x04, 0x09, 0x05, 0x1A, 0x06, 0x0A, 0x08, 0x00,
++        0x04, 0x09, 0x05, 0x1A, 0x06, 0x0A, 0x07, 0x04, 0x08, 0x00,
+         0x15, 0x40, 0x18, 0x18, 0x23, 0xFF
+     };
+     for(int i = 0; i < sizeof(configRegsV1); i += 2)
+         cc1101_writeReg(configRegsV1[i], configRegsV1[i+1]);
+     cc1101_strobe(0x36); delay(5); cc1101_strobe(0x34);
+-    Serial.println("✅ CC1101 initialized @ 433.892 MHz (V1)");
++
+ }
+ 
+ void cc1101_setFrequency(uint32_t freqHz) {
+@@ -328,12 +345,21 @@
+ void rxFlushV1() { cc1101_strobe(0x36); cc1101_strobe(0x3A); delay(5); }
+ void rxEnableV1() { cc1101_strobe(0x36); delay(5); cc1101_strobe(0x34); }
+ 
+-void sendFrame_V1(byte cmd, byte sub, byte d1, byte d2) {
+-    byte frame[10] = {0x2B, 0x01, myAddrV1[0], myAddrV1[1], myAddrV1[2], cmd, sub, d1, d2, 0x00};
++void sendFrameToV1(const byte* destination, byte cmd, byte sub, byte d1, byte d2) {
++    byte frame[10] = {0x2B, 0x01, destination[0], destination[1], destination[2], cmd, sub, d1, d2, 0x00};
+     cc1101_strobe(0x36); cc1101_strobe(0x3B);
+     for(int i = 0; i < 10; i++) cc1101_writeReg(0x3F, frame[i]);
+     cc1101_strobe(0x35); delay(100);
+     rxFlushV1(); rxEnableV1();
++}
++
++void sendFrame_V1(byte cmd, byte sub, byte d1, byte d2) {
++    sendFrameToV1(myAddrV1, cmd, sub, d1, d2);
++}
++
++void sendV1Candidate(uint32_t id, byte cmd) {
++    const byte dest[] = {uint8_t(id >> 16), uint8_t(id >> 8), uint8_t(id)};
++    sendFrameToV1(dest, cmd, 0, 0, 0);
+ }
+ 
+ void decodePacket_V1(byte* data) {
+@@ -381,6 +407,7 @@
      heaterStatus.lastUpdate = millis();
      if ((cmd == 0x32 && sub == 0x20) || (cmd == 0x31 && (sub == 0x60 || sub == 0x00 || sub == 0x20))) {
          radioStateUpdate = millis();
@@ -80,25 +174,156 @@
          radioStateValid = true;
      }
  }
-@@ -425,7 +429,9 @@
+@@ -388,17 +415,6 @@
+ void updateHeaterStatus_V1() {
+     if(!heaterPaired) return;
+     unsigned long now = millis();
+-    static unsigned long lastPoll = 0;
+-    if(now - lastPoll > 100) {
+-        lastPoll = now;
+-        uint8_t rxBytes = cc1101_readReg(0xBB) & 0x7F;
+-        if(rxBytes >= 10) {
+-            byte buf[10];
+-            for(int i = 0; i < 10; i++) buf[i] = cc1101_readReg(0xBF);
+-            decodePacket_V1(buf);
+-            rxFlushV1(); rxEnableV1();
+-        }
+-    }
+     if(autoMenuV1 && heaterPaired) {
+         if(now - lastCommandTimeV1 > commandLockTimeV1) {
+             if(now - lastMenuChangeV1 >= menuIntervalV1) {
+@@ -409,7 +425,6 @@
+             }
+         }
+     }
+-    if(mqttEnabled && mqtt.connected()) publishMQTT();
  }
  
+ // ═══════════════════════════════════════════════════════════════════════════
+@@ -424,8 +439,31 @@
+     cc1101_strobe(0x35);
+ }
+ 
++void sendV2(uint32_t destination, uint8_t cmd) {
++    uint8_t buf[10];
++    buf[0] = 9; buf[1] = cmd;
++    buf[2] = (destination >> 24) & 0xFF;
++    buf[3] = (destination >> 16) & 0xFF;
++    buf[4] = (destination >> 8) & 0xFF;
++    buf[5] = destination & 0xFF;
++    buf[6] = packetSeq++; buf[9] = 0;
++    uint16_t crc = crc16_modbus(buf, 7);
++    buf[7] = (crc >> 8) & 0xFF; buf[8] = crc & 0xFF;
++    for(int i = 0; i < 10; i++) {
++        txBurst(10, buf);
++        unsigned long t = millis();
++        while(cc1101_readReg(0xF5) != 0x01) {
++            delay(1);
++            if(radioSpiTimeout || millis() - t > 100) return;
++        }
++    }
++}
++
  void sendCommand(uint8_t cmd) {
-+    if (otaLocked && cmd != CMD_WAKEUP) return;
++    if (radioBusy || radioSpiTimeout || (otaLocked && cmd != CMD_WAKEUP)) return;
++    if (cmd != CMD_WAKEUP && (!radioStateValid || uint32_t(millis()-radioStateUpdate) >= 30000u)) return;
      if(!heaterPaired) return;
 +    if (cmd == CMD_POWER) radioStateValid = false;
      if(heaterVersion == "V1") {
          lastCommandTimeV1 = millis();
          if(cmd == CMD_POWER) {
-@@ -504,6 +510,7 @@
-             heaterStatus.rssi = (buf[23] - (buf[23] >= 128 ? 256 : 0)) / 2 - 74;
-             heaterStatus.lastUpdate = millis();
-             radioStateUpdate = millis();
-+            ++radioStateSequence;
-             radioStateValid = true;
-             addErrorToHistory(heaterStatus.errorCode);
-             if(mqttEnabled && mqtt.connected()) publishMQTT();
-@@ -538,54 +545,6 @@
+@@ -438,88 +476,8 @@
+         else if(cmd == CMD_MODE)   sendFrame_V1(0x2B, 0xAA, 0x00, 0x00);
+         return;
+     }
+-    uint8_t buf[10];
+-    buf[0] = 9; buf[1] = cmd;
+-    buf[2] = (heaterAddress >> 24) & 0xFF;
+-    buf[3] = (heaterAddress >> 16) & 0xFF;
+-    buf[4] = (heaterAddress >> 8) & 0xFF;
+-    buf[5] = heaterAddress & 0xFF;
+-    buf[6] = packetSeq++; buf[9] = 0;
+-    uint16_t crc = crc16_modbus(buf, 7);
+-    buf[7] = (crc >> 8) & 0xFF; buf[8] = crc & 0xFF;
+-    for(int i = 0; i < 10; i++) {
+-        txBurst(10, buf);
+-        unsigned long t = millis();
+-        while(cc1101_readReg(0xF5) != 0x01) {
+-            delay(1);
+-            if(millis() - t > 100) return;
+-        }
+-    }
+-}
+-
+-void rxFlush() { cc1101_strobe(0x36); cc1101_readReg(0xBF); cc1101_strobe(0x3A); delay(16); }
+-void rxEnable() { cc1101_strobe(0x34); }
+-
+-bool receivePacket(uint8_t* bytes, uint16_t timeout) {
+-    unsigned long t = millis();
+-    uint8_t rxLen;
+-    rxFlush(); rxEnable();
+-    while(1) {
+-        yield();
+-        if(millis() - t > timeout) return false;
+-        while(!digitalRead(PIN_GDO2)) { yield(); if(millis() - t > timeout) return false; }
+-        delay(5);
+-        rxLen = cc1101_readReg(0xFB);
+-        if(rxLen >= 23 && rxLen <= 26) break;
+-        rxFlush(); rxEnable();
+-    }
+-    for(int i = 0; i < rxLen; i++) bytes[i] = cc1101_readReg(0xBF);
+-    rxFlush();
+-    uint16_t crc = crc16_modbus(bytes, 21);
+-    uint16_t rxCrc = (bytes[21] << 8) | bytes[22];
+-    return (crc == rxCrc);
+-}
+-
+-// ═══════════════════════════════════════════════════════════════════════════
+-// HEATER FUNCTIONS
+-// ═══════════════════════════════════════════════════════════════════════════
+-
+-void updateHeaterStatus() {
+-    if(!heaterPaired) return;
+-    sendCommand(CMD_WAKEUP);
+-    uint8_t buf[32];
+-    if(receivePacket(buf, 2000)) {
+-        uint32_t addr = ((uint32_t)buf[2] << 24) | ((uint32_t)buf[3] << 16) |
+-                        ((uint32_t)buf[4] << 8) | buf[5];
+-        if(addr == heaterAddress) {
+-            heaterStatus.state = buf[6];
+-            heaterStatus.power = buf[7];
+-            heaterStatus.errorCode = buf[7];
+-            heaterStatus.voltage = buf[9];
+-            heaterStatus.ambientTemp = (int8_t)buf[10];
+-            heaterStatus.caseTemp = buf[12];
+-            heaterStatus.setpoint = (int8_t)buf[13];
+-            heaterStatus.autoMode = (buf[14] == 0x32);
+-            heaterStatus.pumpFreq = buf[15];
+-            heaterStatus.rssi = (buf[23] - (buf[23] >= 128 ? 256 : 0)) / 2 - 74;
+-            heaterStatus.lastUpdate = millis();
+-            radioStateUpdate = millis();
+-            radioStateValid = true;
+-            addErrorToHistory(heaterStatus.errorCode);
+-            if(mqttEnabled && mqtt.connected()) publishMQTT();
+-        }
+-    }
+-}
+-
+-uint32_t findHeater(uint16_t timeout) {
+-    Serial.println("Searching for heater...");
+-    displayLine2 = "Pairing..."; updateDisplay();
+-    uint8_t buf[32];
+-    if(receivePacket(buf, timeout)) {
+-        return ((uint32_t)buf[2] << 24) | ((uint32_t)buf[3] << 16) |
+-               ((uint32_t)buf[4] << 8) | buf[5];
+-    }
+-    return 0;
++    sendV2(heaterAddress, cmd);
++    cc1101_strobe(0x34);
+ }
+ 
+ const char* getStateName(uint8_t state) {
+@@ -538,54 +496,6 @@
  }
  
  // ═══════════════════════════════════════════════════════════════════════════
@@ -153,7 +378,7 @@
  // MQTT FUNCTIONS
  // ═══════════════════════════════════════════════════════════════════════════
  
-@@ -647,7 +606,7 @@
+@@ -647,7 +557,7 @@
      if(heaterPaired && heaterStatus.lastUpdate > 0) {
          String footer = useAP ? "AP " : "WiFi ";
          if(mqttEnabled && mqtt.connected())   footer += "| MQTT ";
@@ -162,17 +387,20 @@
          display.drawStr(2, 63, footer.c_str());
      }
      display.sendBuffer();
-@@ -667,6 +626,9 @@
+@@ -667,6 +577,12 @@
  
  void handleAPI_Status() {
      String json = "{";
 +    char climate[96];
 +    controllerSensor.current(millis()).json(climate);
 +    json += climate;
++    char radio[288];
++    radioSnapshot().json(radio, radioStateValid);
++    json += radio;
      json += "\"radioValid\":" + String(radioStateValid ? "true" : "false") + ",";
      json += "\"radioAgeMs\":" + String(radioStateValid ? (uint32_t)(millis() - radioStateUpdate) : 0) + ",";
      json += "\"state\":\"" + String(getStateName(heaterStatus.state)) + "\",";
-@@ -686,31 +648,10 @@
+@@ -686,33 +602,15 @@
  }
  
  void handleAPI_OTAStatus() {
@@ -207,8 +435,86 @@
 +void handleAPI_OTAConfig() { server.send(410, "text/plain", "Use signed updates in Heater"); }
  
  void handleAPI_Command() {
++    if (radioBusy || !radioStateValid || uint32_t(millis()-radioStateUpdate) >= 30000u) {
++        server.send(409, "text/plain", "Fresh state required"); return;
++    }
      String cmd = server.arg("c");
-@@ -812,40 +753,26 @@
+     if(cmd == "power")      sendCommand(CMD_POWER);
+     else if(cmd == "up")    sendCommand(CMD_UP);
+@@ -721,70 +619,9 @@
+     server.send(200, "text/plain", "OK");
+ }
+ 
++// Legacy GET pairing could persist an unconfirmed address and block the loop.
+ void handleAPI_PairAuto() {
+-    radioStateValid = false;
+-    String ver = server.arg("version");
+-    String customFreqStr = server.arg("customFreq");
+-    if(ver.length() == 0) ver = "V2";
+-
+-    uint32_t newCustomFreq = customFreqStr.length() > 0 ? customFreqStr.toInt() : 0;
+-
+-    if(ver != heaterVersion || newCustomFreq != customFrequency) {
+-        heaterVersion = ver; customFrequency = newCustomFreq;
+-        prefs.putString("heaterVer", heaterVersion);
+-        prefs.putULong("customFreq", customFrequency);
+-        if(customFrequency > 0) { cc1101_init(); cc1101_setFrequency(customFrequency); }
+-        else if(heaterVersion == "V1") cc1101_init_V1();
+-        else cc1101_init();
+-    }
+-
+-    if(heaterVersion == "V1") {
+-        myAddrV1[0] = random(0x01, 0xFE); myAddrV1[1] = random(0x01, 0xFE); myAddrV1[2] = random(0x01, 0xFE);
+-        for(int i = 0; i < 20; i++) { sendFrame_V1(0x21, 0x00, 0x00, 0x00); delay(80); }
+-        prefs.putBytes("addrV1", myAddrV1, 3);
+-        heaterPaired = true; heaterAddress = 1; prefs.putUInt("heaterAddr", 1);
+-        char addrStr[16]; sprintf(addrStr, "%02X%02X%02X", myAddrV1[0], myAddrV1[1], myAddrV1[2]);
+-        server.send(200, "text/plain", "V1 Paired! ID: " + String(addrStr));
+-    } else {
+-        uint32_t addr = findHeater(60000);
+-        if(addr != 0) {
+-            heaterAddress = addr; heaterPaired = true; prefs.putUInt("heaterAddr", heaterAddress);
+-            server.send(200, "text/plain", "V2 Paired: 0x" + String(heaterAddress, HEX));
+-        } else {
+-            server.send(200, "text/plain", "V2 Pairing failed!");
+-        }
+-    }
+-}
+-
+-void handleAPI_PairManual() {
+-    radioStateValid = false;
+-    String addrStr = server.arg("addr");
+-    String ver = server.arg("version");
+-    String customFreqStr = server.arg("customFreq");
+-    if(ver.length() == 0) ver = "V2";
+-    uint32_t newCustomFreq = customFreqStr.length() > 0 ? customFreqStr.toInt() : 0;
+-
+-    if(ver != heaterVersion || newCustomFreq != customFrequency) {
+-        heaterVersion = ver; customFrequency = newCustomFreq;
+-        prefs.putString("heaterVer", heaterVersion);
+-        prefs.putULong("customFreq", customFrequency);
+-        if(customFrequency > 0) { cc1101_init(); cc1101_setFrequency(customFrequency); }
+-        else if(heaterVersion == "V1") cc1101_init_V1();
+-        else cc1101_init();
+-    }
+-
+-    if(heaterVersion == "V1") {
+-        unsigned long addr = strtoul(addrStr.c_str(), NULL, 0);
+-        myAddrV1[0] = (addr >> 16) & 0xFF; myAddrV1[1] = (addr >> 8) & 0xFF; myAddrV1[2] = addr & 0xFF;
+-        prefs.putBytes("addrV1", myAddrV1, 3);
+-        heaterPaired = true; heaterAddress = 1; prefs.putUInt("heaterAddr", 1);
+-        char addrOut[16]; sprintf(addrOut, "%02X%02X%02X", myAddrV1[0], myAddrV1[1], myAddrV1[2]);
+-        server.send(200, "text/plain", "V1 Paired! ID: " + String(addrOut));
+-    } else {
+-        heaterAddress = strtoul(addrStr.c_str(), NULL, 0);
+-        heaterPaired = true; prefs.putUInt("heaterAddr", heaterAddress);
+-        server.send(200, "text/plain", "V2 Paired: 0x" + String(heaterAddress, HEX));
+-    }
++    server.send(409, "text/plain", "Pairing failed: use Heater 0.9 or newer");
+ }
+ 
+ void handleAPI_WiFi() {
+@@ -812,40 +649,34 @@
      if(mqttEnabled) connectMQTT();
  }
  
@@ -249,6 +555,14 @@
  // ═══════════════════════════════════════════════════════════════════════════
 +
 +#include "cloud_runtime.h"
++#include "radio_service.h"
++
++static radio_policy::Snapshot radioSnapshot() {
++    return {heater_radio::chip, heater_radio::revision, heaterPaired, radioBusy,
++            heaterStatus.rssi, heater_wifi::connected() ? int(WiFi.RSSI()) : 0,
++            heater_wifi::drops.load(), heater_wifi::recoveredCount, heater_wifi::linkRepairs,
++            heater_wifi::cloudRestarts, heater_wifi::disconnectReason.load()};
++}
  
  void setup() {
      Serial.begin(115200);
@@ -256,7 +570,7 @@
      delay(1000);
      Serial.println("\n\n═══════════════════════════════════════");
      Serial.println("    DIESEL PILOT V" + (String)version + " FREE");
-@@ -857,8 +784,10 @@
+@@ -857,8 +688,10 @@
          Serial.println("✅ LittleFS mounted");
      }
  
@@ -268,7 +582,7 @@
      display.begin(); display.setContrast(255);
      displayLine1 = "Diesel Pilot";
      displayLine2 = "V" + version + " Starting";
-@@ -885,10 +814,6 @@
+@@ -885,10 +718,6 @@
      mqttUser        = prefs.getString("mqttUser", "");
      mqttPassword    = prefs.getString("mqttPass", "");
      mqttEnabled     = prefs.getBool("mqttEnabled", false);
@@ -279,10 +593,14 @@
      if(heaterVersion == "V1") {
          if(prefs.getBytes("addrV1", myAddrV1, 3) != 3) {
              myAddrV1[0] = 0x19; myAddrV1[1] = 0x52; myAddrV1[2] = 0x4B;
-@@ -904,51 +829,15 @@
-     else if(heaterVersion == "V1") cc1101_init_V1();
-     else cc1101_init();
+@@ -900,55 +729,16 @@
+     pinMode(PIN_MISO, INPUT); pinMode(PIN_SS, OUTPUT); pinMode(PIN_GDO2, INPUT);
+     SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_SS);
  
+-    if(customFrequency > 0) { cc1101_init(); cc1101_setFrequency(customFrequency); }
+-    else if(heaterVersion == "V1") cc1101_init_V1();
+-    else cc1101_init();
+-
 -    WiFi.setHostname(deviceName.c_str());
 -
 -    // WiFi connect
@@ -320,6 +638,7 @@
 -            MDNS.addServiceTxt("dieselpilot", "tcp", "api", "1");
 -        }
 -    }
++    heater_radio::boot();
 +    heater_resources::begin();
 +    heater_wifi::boot();
  
@@ -334,11 +653,14 @@
  
      // Register HTTP routes
      server.on("/", handleRoot);
-@@ -957,13 +846,14 @@
+@@ -956,14 +746,16 @@
+     server.on("/api/info",         handleAPI_Info);
      server.on("/api/cmd",          handleAPI_Command);
      server.on("/api/pair/auto",    handleAPI_PairAuto);
-     server.on("/api/pair/manual",  handleAPI_PairManual);
+-    server.on("/api/pair/manual",  handleAPI_PairManual);
 -    server.on("/api/wifi",         handleAPI_WiFi);
++    server.on("/api/pair/manual",  handleAPI_PairAuto);
++    heater_radio::routes();
 +    server.on("/api/wifi", HTTP_ANY, []() { server.send(410, "text/plain", "Secure setup required"); });
      server.on("/api/mqtt",         handleAPI_MQTT);
 -    server.on("/api/factory",      handleAPI_Factory);
@@ -351,11 +673,18 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -980,18 +870,21 @@
+@@ -974,31 +766,28 @@
+ // ═══════════════════════════════════════════════════════════════════════════
+ 
+ void loop() {
+-    static unsigned long lastHeaterUpdate = 0;
+     static unsigned long lastDisplayUpdate = 0;
+ 
      yield();
      // Expire before timer rollover can make an old state appear fresh again.
-     if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
+-    if (radioStateValid && (uint32_t)(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
 -    server.handleClient();
++    if (radioStateValid && uint32_t(millis() - radioStateUpdate) >= 30000UL) radioStateValid = false;
 +    linkHealth();
 +    heater_ota::tick();
 +    otaLocked = heater_ota::active();
@@ -375,7 +704,16 @@
 -
 -    // OTA
 -    loopOTA();
+-
+-    // Heater status update
+-    if(millis() - lastHeaterUpdate > 3000 && heaterPaired) {
+-        lastHeaterUpdate = millis();
+-        if(heaterVersion == "V1") updateHeaterStatus_V1();
+-        else updateHeaterStatus();
+-    }
 +    if(!otaLocked && mqttEnabled && mqtt.connected()) mqtt.loop();
++
++    heater_radio::tick();
  
-     // Heater status update
-     if(millis() - lastHeaterUpdate > 3000 && heaterPaired) {
+     // Display update
+     if(millis() - lastDisplayUpdate > 1000) {

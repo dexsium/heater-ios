@@ -74,7 +74,7 @@ static bool cloudValidWifiPassword(const char* value) {
 }
 
 static void cloudStartPairing(bool wifi) {
-    if (heater_wifi::busy()) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
+    if (radioBusy || heater_wifi::busy()) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
     Preferences existing;
     if (!existing.begin("heater-cloudcfg", false)) { server.send(503, "application/json", "{}"); return; }
     const bool configured = existing.isKey("config");
@@ -213,7 +213,7 @@ static void cloudSavePairing(bool wifi) {
 static void cloudProvisionRoutes() {
     server.on("/api/wifi/networks", HTTP_GET, []() {
         server.sendHeader("Cache-Control", "no-store");
-        if (heater_wifi::busy()) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
+        if (radioBusy || heater_wifi::busy()) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
         // Only serve the setup AP or peers on the directly connected LAN.
         const uint32_t mask = useAP ? uint32_t(IPAddress(255,255,255,0)) : uint32_t(WiFi.subnetMask());
         const uint32_t own = useAP ? uint32_t(WiFi.softAPIP()) : uint32_t(WiFi.localIP());

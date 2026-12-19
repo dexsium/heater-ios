@@ -66,11 +66,16 @@ static void recover() {
     }
 }
 
-static bool canReset() {
+static bool commandPending() {
     Preferences state;
-    if (!state.begin("heater-cloud", false)) return false;
+    if (!state.begin("heater-cloud", false)) return true;
     const String command = state.getString("command", "");
-    const bool blocked = state.isKey("command") && !command.startsWith("D:0:") && !command.startsWith("D:1:");
+    return state.isKey("command") && !command.startsWith("D:0:") && !command.startsWith("D:1:");
+}
+
+static bool canReset() {
+    if (radioBusy) return false;
+    const bool blocked = commandPending();
     return permitted(heaterPaired, radioStateValid, uint32_t(millis() - radioStateUpdate),
                      heaterStatus.state == STATE_OFF, blocked, heater_wifi::busy() || cloudPairingActive());
 }

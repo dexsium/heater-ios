@@ -239,7 +239,12 @@ static void cloudTick() {
     static heater_wifi::GatewayRecovery gateway;
     static bool stopping = false;
     const bool station = cloudConfigured && !useAP && heater_wifi::connected();
-    const bool canRepair = station && !heater_wifi::busy() && !heater_ota::active() &&
+    static uint32_t lastNTP = 0;
+    if (station && time(nullptr) < 1700000000 && uint32_t(millis() - lastNTP) >= 90000u) {
+        lastNTP = millis();
+        configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
+    }
+    const bool canRepair = station && !radioBusy && !heater_wifi::busy() && !heater_ota::active() &&
         !pairing &&
         heater_reset::challenge.isEmpty() && heater_link::previousGateway == uint32_t(WiFi.gatewayIP());
     if (gateway.poll(millis(), canRepair, cloudChannel.acknowledged(),
@@ -247,6 +252,10 @@ static void cloudTick() {
         ++heater_wifi::linkRepairs;
         stopping = cloudStarted;
         const bool accepted = WiFi.reconnect();
+        if (!accepted && staSSID.length()) {
+            WiFi.disconnect(false, false);
+            WiFi.begin(staSSID.c_str(), staPassword.c_str());
+        }
         Serial.printf("[WiFi] link_repair=%u accepted=%d\n", unsigned(heater_wifi::linkRepairs), int(accepted));
         if (stopping) cloudChannel.end();
         return;
@@ -282,7 +291,7 @@ static void cloudTick() {
             heaterStatus.pumpFreq / 10.0f, heaterStatus.autoMode ? "AUTO" : "MANUAL",
             heaterVersion.c_str(), getErrorName(heaterStatus.errorCode),
             HEATER_VERSION, HEATER_BUILD, heaterPaired, !heater_ota::active() && heater_ota::safe(), !heater_ota::trial,
-            controllerSensor.current(now)};
+            controllerSensor.current(now), radioSnapshot()};
         if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), fresh, age, radioStateSequence, telemetry)) {
             cloudExecutor.observed(fresh, age, cloudHeaterState(), radioStateSequence);
             cloudAdjustment.observed(fresh, age, radioStateSequence, heaterStatus.autoMode,

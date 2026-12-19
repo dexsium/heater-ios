@@ -162,7 +162,32 @@ class CloudService:
                 sensor = self.climate(report.get('sht31'), now - report['time'])
                 if sensor is not None:
                     result['sht31'] = sensor
+                if 0 <= now - report['time'] < 30:
+                    radio = self.radio_status(report.get('radio'), sample is not None)
+                    if radio is not None:
+                        result['radio'] = radio
             return web.json_response(result, headers={'Cache-Control': 'no-store'})
+
+    @staticmethod
+    def radio_status(value, fresh):
+        """Forward diagnostics separately from the last valid heater frame."""
+        if not isinstance(value, dict) or value.get('chip') not in ('ready', 'timeout', 'identity', 'config', 'unknown'):
+            return None
+        if any(type(value.get(key)) is not bool for key in ('paired', 'searching')):
+            return None
+        result = {key: value[key] for key in ('chip', 'paired', 'searching')}
+        for key in ('revision', 'reason', 'drops', 'recoveries', 'repairs', 'restarts', 'wifiRssi', 'rssi'):
+            item = value.get(key)
+            low, high = (0, 255 if key in ('revision', 'reason') else 2**32 - 1)
+            if key == 'rssi':
+                if not fresh or value['chip'] != 'ready' or not value['paired'] or value['searching']:
+                    continue
+                low, high = -138, -1
+            elif key == 'wifiRssi':
+                low, high = -127, -1
+            if type(item) is int and low <= item <= high:
+                result[key] = item
+        return result
 
     @staticmethod
     def climate(value, elapsed=0):
@@ -438,6 +463,7 @@ class CloudService:
                             self.radio_sequences[device_id] = (session, sequence)
                             self.radio_samples[device_id] = {'sequence': sequence, 'state': data['state'],
                                                               'age': age, 'time': now,
+                                                              'radio': self.radio_status(data.get('radio'), data['radio_valid'] and age < 30000),
                                                               'sht31': self.climate(data.get('sht31'))}
                             self.ota.report(device_id, session, data, age)
                             self.telemetry_fields[device_id] = fields

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <esp_transport_ws.h>
 #include "sht31.h"
+#include "radio_snapshot.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "cloud_frame_assembler.h"
@@ -36,6 +37,7 @@ struct CloudTelemetry {
     bool ready;
     bool confirmed;
     heater_climate::Sample climate;
+    radio_policy::Snapshot radio;
 };
 
 struct OtaStart {
@@ -84,7 +86,7 @@ private:
     struct Outbound {
         uint32_t session, ticket, created;
         int length;
-        char data[640];
+        char data[1024];
     };
     struct Receipt { uint32_t ticket; bool ok; };
     QueueHandle_t outbox_ = nullptr, receipts_ = nullptr;

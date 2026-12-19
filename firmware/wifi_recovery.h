@@ -28,7 +28,7 @@ private:
 
 // Reconnecting to an AP can take minutes when the channel is impaired.
 // Give the transport time to recover without tearing down the association.
-// Do not repeatedly force a rejoin while a single outage continues.
+// After a failed repair, require ten minutes of backoff and a whole new loss window.
 class GatewayRecovery {
     uint32_t since = 0, previousReplies = 0, baseline = 0;
     uint32_t healthySince = 0, lastRepair = 0;
@@ -37,6 +37,9 @@ public:
     bool poll(uint32_t now, bool eligible, bool cloudAvailable,
               uint32_t replies, uint32_t missed) {
         if (cooldown && uint32_t(now - lastRepair) >= 180000u) cooldown = false;
+        if (latched && uint32_t(now - lastRepair) >= 600000u) {
+            latched = healthy = observing = false;
+        }
         if (latched) {
             if (!eligible || !cloudAvailable) healthy = false;
             else if (!healthy) { healthy = true; healthySince = now; }

@@ -304,17 +304,18 @@ bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs,
         char c = telemetry.errorName[i];
         if (!((c >= 'A' && c <= 'Z') || c == ' ' || c == '_')) return false;
     }
-    char climate[96], buffer[640];
+    char climate[96], radio[288], buffer[1024];
+    telemetry.radio.json(radio, valid);
     telemetry.climate.json(climate);
     const int count = snprintf(buffer, sizeof(buffer),
         "{\"type\":\"status\",\"state\":\"%s\",\"radio_valid\":%s,\"radio_age_ms\":%lu,\"radio_seq\":%llu,"
         "\"voltage\":%.1f,\"ambient\":%.1f,\"case\":%.1f,\"setpoint\":%.1f,\"pump\":%.1f,"
         "\"mode\":\"%s\",\"version\":\"%s\",\"errorName\":\"%s\","
-        "%s\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true,\"status_ack\":true}}",
+        "%s%s\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true,\"status_ack\":true}}",
         state, valid ? "true" : "false", static_cast<unsigned long>(ageMs), static_cast<unsigned long long>(sequence),
         telemetry.voltage, telemetry.ambient, telemetry.caseTemperature, telemetry.setpoint, telemetry.pump,
         telemetry.mode, telemetry.version, telemetry.errorName,
-        climate, telemetry.firmware ? telemetry.firmware : "0.0.0", unsigned(telemetry.build),
+        climate, radio, telemetry.firmware ? telemetry.firmware : "0.0.0", unsigned(telemetry.build),
         telemetry.paired ? "true" : "false", telemetry.ready ? "true" : "false",
         telemetry.confirmed ? "true" : "false");
     return count > 0 && count < static_cast<int>(sizeof(buffer)) && send(buffer);

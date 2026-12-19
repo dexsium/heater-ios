@@ -34,6 +34,41 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         return await response.json()
 
 
+    async def test_radio_live_and_missing_signal(self):
+        config = await self.register()
+        device = config['device_id']
+        ws = await self.client.ws_connect('/v1/device-channel/' + device,
+            headers={'Authorization': 'Bearer ' + config['device_key']})
+        radio = dict(chip='ready', revision=20, paired=True, searching=False, rssi=-78,
+                     wifiRssi=-55, drops=3, reason=201, repairs=1, restarts=2, recoveries=1)
+        async def report(seq, valid, age=0, diag=radio):
+            await ws.send_json({'type': 'status', 'state': 'OFF', 'radio_valid': valid,
+                'radio_age_ms': age, 'radio_seq': seq, 'radio': diag,
+                'fw': {'version': '1.7.0', 'build': 20, 'paired': True, 'ready': True,
+                       'confirmed': True, 'status_ack': True}})
+            self.assertEqual((await ws.receive_json(timeout=2))['type'], 'status_ack')
+            return await (await self.client.get('/v1/devices/' + device + '/status', headers=self.headers)).json()
+        self.assertEqual((await report(1, True))['radio'], radio)
+        self.now += 31
+        stale = await report(1, True)
+        self.assertNotIn('rssi', stale['radio'])
+        self.assertEqual(stale['radio']['wifiRssi'], -55)
+        self.assertEqual((await report(2, True))['radio']['rssi'], -78)
+        broken = await report(2, False, diag={**radio, 'chip': 'timeout', 'ssid': 'private'})
+        self.assertNotIn('rssi', broken['radio'])
+        self.assertNotIn('ssid', broken['radio'])
+        self.assertEqual(broken['radio']['chip'], 'timeout')
+        self.assertNotIn('radio', await report(3, True, diag=None))
+        await ws.close()
+
+    def test_radio_diagnostics_whitelist(self):
+        raw = dict(chip='ready', paired=True, searching=False, rssi=-90, wifiRssi=True, revision=256, reason=-1)
+        for change in ({'paired': False}, {'searching': True}, {'chip': 'config'}, {'rssi': -139}, {'rssi': 0}):
+            safe = CloudService.radio_status({**raw, **change}, True)
+            self.assertFalse({'wifiRssi', 'revision', 'reason', 'rssi'} & safe.keys())
+        self.assertIsNone(CloudService.radio_status({**raw, 'paired': 1}, True))
+        self.assertIsNone(CloudService.radio_status({**raw, 'chip': 'unexpected'}, True))
+
     async def test_controller_without_heater_expires_and_recovers(self):
         config = await self.register()
         device = config['device_id']
