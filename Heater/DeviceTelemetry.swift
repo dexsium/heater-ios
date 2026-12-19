@@ -28,12 +28,14 @@ struct HeaterStatus: Decodable, Equatable {
     let v1AgeMs: V1SampleAges?
     let v1Page: UInt8?
     let powerLevel: Int?
+    let v1Control: Bool?
+    let radioSeq: UInt64?
     let radioAgeMs: UInt64?
     let radioValid: Bool?
     private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
-        case sht31, radio, v1AgeMs, v1Page, powerLevel
+        case sht31, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -53,6 +55,8 @@ struct HeaterStatus: Decodable, Equatable {
         v1AgeMs = try? c.decode(V1SampleAges.self, forKey: .v1AgeMs)
         v1Page = try? c.decode(UInt8.self, forKey: .v1Page)
         powerLevel = try? c.decode(Int.self, forKey: .powerLevel)
+        v1Control = try? c.decode(Bool.self, forKey: .v1Control)
+        radioSeq = try? c.decode(UInt64.self, forKey: .radioSeq)
         radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
         radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
     }
@@ -145,7 +149,39 @@ struct HeaterStatus: Decodable, Equatable {
         return dbm
     }
     var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
-    // V2 alone confirms mode and +/- commands. V1 pages are read-only.
+    // A V1 control page says nothing about pump frequency or other V2 sensors.
+    var adjustment: Double? {
+        guard stablePower else { return nil }
+        if version == "V1" {
+            guard state == "RUNNING", v1Control == true, recentV1(v1AgeMs?.control),
+                  errorName == "NORMAL" else { return nil }
+            if mode == "MANUAL", let powerLevel, (1...6).contains(powerLevel) { return Double(powerLevel) }
+            if mode == "AUTO", let setpoint, (8...35).contains(setpoint), setpoint.rounded() == setpoint { return setpoint }
+            return nil
+        }
+        guard completeTelemetry else { return nil }
+        return mode == "AUTO" ? setpoint : (mode == "MANUAL" ? pump : nil)
+    }
+    func allowsStep(_ up: Bool) -> Bool {
+        guard let adjustment else { return false }
+        if version != "V1" { return true }
+        return up ? adjustment < (mode == "AUTO" ? 35 : 6) : adjustment > (mode == "AUTO" ? 8 : 1)
+    }
+    func confirms(_ action: String, from old: HeaterStatus, desiredMode: String?) -> Bool {
+        guard fresh, version == old.version else { return false }
+        if let before = old.radioSeq {
+            guard let seq = radioSeq, seq > before else { return false }
+        }
+        if action == "power" {
+            return old.state == "OFF" ? ["STARTUP","WARMING","WARM WAIT","PRE-RUN","RUNNING"].contains(state)
+                : ["SHUTDOWN","SHUTTING","COOLING","OFF"].contains(state)
+        }
+        guard let before = old.adjustment, let after = adjustment else { return false }
+        if action == "mode" { return mode == desiredMode && mode != old.mode }
+        guard mode == old.mode else { return false }
+        if version == "V1" { return after == before + (action == "up" ? 1 : -1) }
+        return action == "up" ? after > before : after < before
+    }
     var completeTelemetry: Bool { fresh && version == "V2" }
     var russianError: String? {
         guard fresh, version == "V1" || version == "V2", let name = errorName else { return nil }
@@ -346,6 +382,8 @@ struct CloudDeviceStatus: Codable {
     let v1AgeMs: V1SampleAges?
     let v1Page: UInt8?
     let powerLevel: Int?
+    let v1Control: Bool?
+    let radioSeq: UInt64?
     let errorName: String?
     let caseTemperature: Double?
     let sht31: ControllerClimate?
@@ -353,7 +391,7 @@ struct CloudDeviceStatus: Codable {
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
-        case sht31, radio, v1AgeMs, v1Page, powerLevel
+        case sht31, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -371,6 +409,8 @@ struct CloudDeviceStatus: Codable {
         v1AgeMs = try? c.decode(V1SampleAges.self, forKey: .v1AgeMs)
         v1Page = try? c.decode(UInt8.self, forKey: .v1Page)
         powerLevel = try? c.decode(Int.self, forKey: .powerLevel)
+        v1Control = try? c.decode(Bool.self, forKey: .v1Control)
+        radioSeq = try? c.decode(UInt64.self, forKey: .radioSeq)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
         sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
         radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)

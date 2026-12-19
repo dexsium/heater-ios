@@ -2,6 +2,8 @@ import SwiftUI
 import Combine
 
 @main struct HeaterApp: App {
+    @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var appDelegate
+    @ObservedObject private var pushes = PushDelivery.shared
     @StateObject private var store: HeaterStore
     init() {
         #if DEBUG
@@ -13,7 +15,11 @@ import Combine
         _store = StateObject(wrappedValue: HeaterStore())
     }
     var body: some Scene {
-        WindowGroup { FirmwareHost().environmentObject(store).preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
+        WindowGroup { FirmwareHost().environmentObject(store)
+            .task(id: pushes.token) { await pushes.syncAll(store) }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await pushes.syncAll(store) }
+            }.preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
     }
 }
 
@@ -241,7 +247,7 @@ struct Dashboard: View {
                                 Task { await store.refreshManually(device) }
                             }
                         HeatExchangerCard(value: store.status?.caseTemperatureText ?? "— °C", hasData: store.status?.validCaseTemperature != nil)
-                        if let status = store.status, status.version == "V1" {
+                        if let status = store.status, status.version == "V1", status.adjustment == nil {
                             HStack(spacing: 12) {
                                 Text("V1").font(.headline).foregroundStyle(amber)
                                 Text(status.v1Detail)
@@ -254,11 +260,11 @@ struct Dashboard: View {
                                 .accessibilityIdentifier("v1Readings")
                         } else {
                             HStack {
-                                    Text(store.status?.mode == "MANUAL" ? "Частота насоса" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                                    Text(store.status?.mode == "MANUAL" ? (store.status?.version == "V1" ? "Мощность" : "Частота насоса") : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                                     Spacer()
-                                    Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust)
+                                    Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust || store.status?.allowsStep(false) != true)
                                     Text(adjustmentValue).font(.title2.bold()).foregroundStyle(amber)
-                                    Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust)
+                                    Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust || store.status?.allowsStep(true) != true)
                             }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
                                 .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
                             HStack(spacing: 0) {
@@ -267,6 +273,12 @@ struct Dashboard: View {
                             }.padding(4).background(panel, in: Capsule())
                         }
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
+                        if store.localRoute {
+                            Label("Управление по Wi-Fi", systemImage: "wifi").font(.subheadline).foregroundStyle(amber)
+                        }
+                        if let progress = store.commandProgress {
+                            ProgressView(progress).font(.subheadline).accessibilityIdentifier("commandProgress")
+                        }
                         LiveIndicatorGrid(status: store.moduleOnline ? store.status : nil)
                         if updates.pending(deviceID) && !canStopWhileUpdating {
                             Text(updates.states[deviceID]?.phase == "rebooting" ? "Восстанавливаем связь с пультом" : "Обновляется прошивка пульта")
@@ -298,9 +310,11 @@ struct Dashboard: View {
                     .safeAreaInset(edge: .top, spacing: 0) { DashboardHeader(title: device.name, back: { dismiss() }, settings: { showSettings = true }).background(Color.black) }
                     .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
+                .onAppear { store.activate(deviceID) }
+                .onDisappear { store.deselect(deviceID) }
                 .task(id: scenePhase) {
-                    guard scenePhase == .active else { return }
-                    store.status = nil
+                    guard scenePhase == .active else { store.deselect(deviceID); return }
+                    store.select(deviceID)
                     store.connectionIssue = nil
                     store.moduleOnline = false
                     while !Task.isCancelled {
@@ -328,17 +342,18 @@ struct Dashboard: View {
         return status.russianState
     }
     var canAdjust: Bool {
-        guard !updates.pending(deviceID), let status = store.status, status.completeTelemetry, !store.busy else { return false }
-        return status.mode == "AUTO" ? status.setpoint != nil : status.mode == "MANUAL" && status.pump != nil
+        guard !updates.pending(deviceID), let status = store.status, status.adjustment != nil, !store.busy else { return false }
+        return true
     }
     var adjustmentValue: String {
-        guard let status = store.status, status.completeTelemetry else { return "—" }
+        guard let status = store.status, status.adjustment != nil else { return "—" }
+        if status.version == "V1", status.mode == "MANUAL", let level = status.powerLevel { return "H\(level)" }
         if status.mode == "AUTO", let value = status.setpoint { return "\(Int(value)) °C" }
         if status.mode == "MANUAL", let value = status.pump { return String(format: "%.1f Гц", value) }
         return "—"
     }
     func modeButton(_ label: String, value: String, device: SavedDevice) -> some View {
-        let current = store.status?.completeTelemetry == true ? store.status?.mode : nil
+        let current = canAdjust ? store.status?.mode : nil
         let known = current == "AUTO" || current == "MANUAL"
         return Button {
             if known && current != value { Task { await store.command("mode", device: device, desiredMode: value) } }

@@ -103,8 +103,30 @@ final class CloudClient {
         return response.devices
     }
 
+    func localAccess(deviceID: String) async throws -> String {
+        struct Access: Decodable { let key: String }
+        let access: Access = try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/local", method: "POST", body: Data("{}".utf8))
+        return access.key
+    }
+
     func status(deviceID: String) async throws -> CloudDeviceStatus {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
+    }
+
+    func activity(deviceID: String) async throws -> HeaterActivity {
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/activity", method: "GET", body: nil)
+    }
+
+    func schedule(deviceID: String, kind: String, at: Date?, revision: Int) async throws -> HeaterActivity {
+        let body = try JSONSerialization.data(withJSONObject: ["kind": kind, "at": Int(at?.timeIntervalSince1970 ?? 0),
+                                                               "revision": revision, "confirmed": true] as [String: Any])
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/schedule", method: "POST", body: body)
+    }
+
+    func notices(deviceID: String, installation: String, token: String, kinds: [String], name: String) async throws -> CloudPowerResponse {
+        let body = try JSONSerialization.data(withJSONObject: ["installation": installation, "token": token,
+                            "kinds": kinds, "name": String(name.prefix(48))] as [String: Any])
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/notices", method: "POST", body: body)
     }
 
     func firmware(deviceID: String, install build: Int? = nil, attempt: String? = nil, live: Bool = false) async throws -> FirmwareInfo {
@@ -119,12 +141,17 @@ final class CloudClient {
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/power", method: "POST", body: body)
     }
 
-    func requestAdjustment(deviceID: String, commandID: UUID, action: String, targetMode: String? = nil) async throws -> CloudPowerResponse {
+    func requestAdjustment(deviceID: String, commandID: UUID, action: String, targetMode: String? = nil, expected: HeaterStatus? = nil) async throws -> CloudPowerResponse {
         guard ["up", "down", "mode"].contains(action), action != "mode" || ["AUTO", "MANUAL"].contains(targetMode ?? "") else {
             throw Failure.response
         }
         var object: [String: Any] = ["command_id": commandID.uuidString, "action": action]
         if let targetMode { object["target_mode"] = targetMode }
+        if let expected, let mode = expected.mode, let number = expected.adjustment {
+            object["expected_mode"] = mode
+            object["expected_value"] = number
+            object["expected_version"] = expected.version
+        }
         let body = try JSONSerialization.data(withJSONObject: object)
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/adjustment", method: "POST", body: body)
     }
@@ -169,6 +196,7 @@ final class CloudClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
         request.httpMethod = method
         request.httpBody = body
+        if path.hasSuffix("/status") { request.timeoutInterval = 3 }
         request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await session.data(for: request, delegate: CloudNoRedirect())

@@ -22,6 +22,10 @@ struct SettingsHomeView: View {
                     NavigationLink { ConnectionDetailsView(deviceID: deviceID) } label: { Label("Подключение", systemImage: "wifi") }
                     NavigationLink { RadioDetailsView(deviceID: deviceID) } label: { Label("Радиосвязь", systemImage: "link") }
                     NavigationLink { DiagnosticsView(deviceID: deviceID) } label: { Label("Диагностика", systemImage: "waveform.path.ecg") }
+                    if device.cloudDeviceID != nil {
+                        NavigationLink { ActivityView(device: device, scheduling: false) } label: { Label("История и графики", systemImage: "chart.xyaxis.line") }
+                        NavigationLink { ActivityView(device: device, scheduling: true) } label: { Label("Таймер и расписание", systemImage: "clock") }
+                    }
                     NavigationLink { NotificationSettingsView(deviceID: deviceID) } label: { Label("Уведомления", systemImage: "bell") }
                     NavigationLink { ServiceView(deviceID: deviceID) } label: { Label("Обслуживание", systemImage: "wrench") }
                 }
@@ -202,6 +206,8 @@ private struct DiagnosticsView: View {
 }
 
 private struct NotificationSettingsView: View {
+    @EnvironmentObject private var store: HeaterStore
+    @ObservedObject private var pushes = PushDelivery.shared
     let deviceID: UUID
     @State private var choices: [String: Bool] = [:]
     @State private var warning: String?
@@ -218,10 +224,20 @@ private struct NotificationSettingsView: View {
                 }
             }
             Section {
-                Text("Уведомления формируются только по событиям, полученным при открытом приложении. После закрытия приложения фоновая доставка не настроена.").font(.footnote).foregroundStyle(.secondary)
+                Text("Предупреждение о питании срабатывает ниже 11,5 В для системы 12 В.").font(.footnote)
+                if let device = store.devices.first(where: { $0.id == deviceID }), device.cloudDeviceID != nil {
+                    Text(pushes.failed ? "Apple не зарегистрировала приложение. Проверьте подпись и разрешения." :
+                         (pushes.details[deviceID] ?? "Выберите события для доставки через Apple.")).font(.footnote)
+                    Button("Синхронизировать") { Task { await pushes.sync(device, store: store) } }
+                } else { Text("Локальные уведомления работают при открытом приложении.").font(.footnote) }
                 if let warning { Text(warning).foregroundStyle(.orange) }
             }
-        }.navigationTitle("Уведомления").onAppear {
+        }.navigationTitle("Уведомления")
+        .onChange(of: choices) { _, _ in
+            if let device = store.devices.first(where: { $0.id == deviceID }), device.cloudDeviceID != nil {
+                Task { await pushes.sync(device, store: store) }
+            }
+        }.onAppear {
             for kind in NoticeKind.allCases { choices[kind.rawValue] = UserDefaults.standard.bool(forKey: kind.key(for: deviceID)) }
         }
     }

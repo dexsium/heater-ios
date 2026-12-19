@@ -2,9 +2,18 @@ import Foundation
 import UserNotifications
 
 enum NoticeKind: String, CaseIterable {
-    case started, error, lost
+    case started, stopping, stopped, error, lost, restored, lowVoltage, schedule
     var title: String {
-        switch self { case .started: return "Запуск подтверждён"; case .error: return "Ошибка отопителя"; case .lost: return "Потеря связи" }
+        switch self {
+        case .started: return "Запуск подтверждён"
+        case .stopping: return "Остановка и продувка"
+        case .stopped: return "Отопитель выключен"
+        case .error: return "Ошибка отопителя"
+        case .lost: return "Потеря связи"
+        case .restored: return "Связь восстановлена"
+        case .lowVoltage: return "Низкое напряжение"
+        case .schedule: return "Таймер и расписание"
+        }
     }
     func key(for id: UUID) -> String { "notice.\(id.uuidString).\(rawValue)" }
 }
@@ -15,6 +24,7 @@ enum NoticeKind: String, CaseIterable {
         let state: String?
         let error: String?
     }
+    private var low: Set<UUID> = []
     private var previous: [UUID: Observation] = [:]
 
     override init() {
@@ -29,6 +39,20 @@ enum NoticeKind: String, CaseIterable {
         let current = Observation(connected: connected, state: state, error: error)
         defer { previous[device.id] = current }
         guard let old = previous[device.id] else { return }
+        if connected && !old.connected { send(.restored, device: device, body: "Отопитель снова отвечает.") }
+        if let voltage = status?.displayVoltage {
+            if voltage >= 12 { low.remove(device.id) }
+            if voltage < 11.5 && low.insert(device.id).inserted {
+                send(.lowVoltage, device: device, body: "Напряжение ниже 11,5 В.")
+            }
+        }
+        let ending = ["SHUTDOWN", "SHUTTING", "COOLING"]
+        if let prior = old.state, let state, ending.contains(state), !ending.contains(prior) {
+            send(.stopping, device: device, body: "Идёт остановка и охлаждение.")
+        }
+        if let prior = old.state, prior != "OFF", state == "OFF" {
+            send(.stopped, device: device, body: ending.contains(prior) ? "Продувка завершена. Отопитель выключен." : "Отопитель выключен.")
+        }
         if old.connected && !connected { send(.lost, device: device, body: "Нет актуального ответа отопителя или модуля.") }
         if old.state == "OFF", let state, ["STARTUP", "WARMING", "WARM WAIT", "PRE-RUN", "RUNNING"].contains(state) {
             send(.started, device: device, body: "Отопитель подтвердил начало работы.")
@@ -40,7 +64,8 @@ enum NoticeKind: String, CaseIterable {
     }
 
     private func send(_ kind: NoticeKind, device: SavedDevice, body: String) {
-        guard UserDefaults.standard.bool(forKey: kind.key(for: device.id)) else { return }
+        guard !PushDelivery.shared.registered.contains(device.id),
+              UserDefaults.standard.bool(forKey: kind.key(for: device.id)) else { return }
         let content = UNMutableNotificationContent()
         content.title = device.name
         content.body = body

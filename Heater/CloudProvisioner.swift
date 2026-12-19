@@ -113,6 +113,7 @@ enum CloudProvisioner {
         components.path = path
         guard let url = components.url else { throw Failure.invalidModule }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+        if path.hasPrefix("/api/lan/") { request.timeoutInterval = 3 }
         request.httpMethod = method
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }

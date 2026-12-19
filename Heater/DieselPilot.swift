@@ -163,6 +163,36 @@ struct DieselPilotAPI: HeaterAPI {
         return (try CloudClient(baseURL: url, ownerToken: token), id)
     }
     func readStatus(for device: SavedDevice) async throws -> HeaterStatus {
+        let route = try await commandRoute(device)
+        if screenID == device.id { localRoute = route.lan != nil }
+        return route.status
+    }
+    func commandRoute(_ device: SavedDevice) async throws -> CommandRoute {
+        if device.cloudDeviceID == nil {
+            let reading = try await readStatus(host: device.host)
+            if reading.radioSeq != nil {
+                let lan = try await LANSession.open(device)
+                return CommandRoute(status: lan.status, lan: lan)
+            }
+            return CommandRoute(status: reading)
+        }
+        do {
+            let reading = try await cloudReading(for: device)
+            guard let (client, id) = try cloudClient(for: device) else { throw DeviceConnectionIssue.enrollment }
+            if reading.radioSeq != nil { LANSession.prepare(client, id: id) }
+            return CommandRoute(status: reading, cloud: (client, id))
+        } catch let issue as DeviceConnectionIssue {
+            switch issue {
+            case .offline, .server:
+                if !Task.isCancelled, let lan = try? await LANSession.open(device) {
+                    return CommandRoute(status: lan.status, lan: lan)
+                }
+            default: break
+            }
+            throw issue
+        }
+    }
+    private func cloudReading(for device: SavedDevice) async throws -> HeaterStatus {
         guard device.cloudDeviceID != nil else { return try await readStatus(host: device.host) }
         do {
             guard let (client, id) = try cloudClient(for: device) else { throw DeviceConnectionIssue.enrollment }
@@ -201,115 +231,113 @@ struct DieselPilotAPI: HeaterAPI {
             guard !Task.isCancelled else { return }
             connectionIssue = nil
             status = current; moduleOnline = true
-            notifications.observe(device: device, status: current)
+            observe(device: device, status: current)
         } catch {
             guard !Task.isCancelled else { return }
             connectionIssue = error as? DeviceConnectionIssue
             status = nil; moduleOnline = false
-            notifications.observe(device: device, status: nil)
+            observe(device: device, status: nil)
         }
+    }
+    @Published var commandProgress: String?
+    @Published var localRoute = false
+    var confirmationDelay: UInt64 = 1_500_000_000
+    private var screenID: UUID?
+    func deselect(_ id: UUID) {
+        if screenID == id { screenID = UUID() }
+    }
+    func activate(_ id: UUID) { screenID = id }
+    func select(_ id: UUID) {
+        screenID = id
+        localRoute = false
+        status = nil
     }
     func command(_ value: String, device: SavedDevice, desiredMode: String? = nil, desiredPower: Bool? = nil) async {
-        guard !busy, !polling else { return }
-        if device.cloudDeviceID != nil {
-            await cloudCommand(value, device: device, desiredMode: desiredMode, desiredPower: desiredPower)
+        guard !busy, ["power", "up", "down", "mode"].contains(value) else { return }
+        busy = true
+        message = nil
+        commandProgress = "Проверяем состояние"
+        defer { busy = false; commandProgress = nil }
+        let shown = status
+        let liveDevice = devices.contains { $0.id == device.id }
+        let start = ProcessInfo.processInfo.systemUptime
+        func stillSelected() -> Bool {
+            (screenID == nil || screenID == device.id) && (!liveDevice || devices.contains {
+                $0.id == device.id && $0.host == device.host && $0.cloudDeviceID == device.cloudDeviceID
+            })
+        }
+        while polling && ProcessInfo.processInfo.systemUptime - start < 4 {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
+        guard !Task.isCancelled, stillSelected() else { return }
+        guard !polling else { message = "Проверка связи затянулась. Команда не отправлена."; return }
+        let route: CommandRoute
+        do { route = try await commandRoute(device) }
+        catch {
+            guard stillSelected() else { return }
+            status = nil; moduleOnline = false
+            message = "Не удалось прочитать состояние. Команда не отправлена."
             return
         }
-        busy = true
-        defer { busy = false }
-        var sent = false
-        do {
-            let current = try await readStatus(host: device.host)
-            status = current
-            moduleOnline = true
-            if value == "power", let desiredPower, current.fresh, current.stablePower, desiredPower == (current.state == "RUNNING") { return }
-            guard current.fresh, value != "power" || current.stablePower else {
-                message = "Нет актуального подтверждения состояния отопителя."
-                return
-            }
-            guard ["power", "up", "down", "mode"].contains(value), value == "power" || current.completeTelemetry else {
-                message = "Нет подтверждённых данных для изменения настройки."
-                return
-            }
-            if value == "mode", let desiredMode, current.mode == desiredMode { return }
-            sent = true
-            _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 10)
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            status = try await readStatus(host: device.host)
-            let confirmed: Bool
-            if let next = status, next.fresh {
-                switch value {
-                case "power": confirmed = current.state == "OFF" ? ["STARTUP", "WARMING", "WARM WAIT", "PRE-RUN", "RUNNING"].contains(next.state) : ["SHUTDOWN", "SHUTTING", "COOLING", "OFF"].contains(next.state)
-                case "mode": confirmed = current.mode != nil && next.mode != nil && current.mode != next.mode
-                case "up", "down":
-                    if current.mode == "AUTO" { confirmed = current.setpoint != nil && next.setpoint != nil && current.setpoint != next.setpoint }
-                    else { confirmed = current.mode == "MANUAL" && current.pump != nil && next.pump != nil && current.pump != next.pump }
-                default: confirmed = false
-                }
-            } else { confirmed = false }
-            if !confirmed { message = "Команда не подтверждена. Проверьте состояние отопителя." }
-        } catch {
-            guard sent else {
-                status = nil; moduleOnline = false
-                message = "Не удалось прочитать состояние. Команда не отправлена."
-                return
-            }
-            do { status = try await readStatus(host: device.host); moduleOnline = true }
-            catch { status = nil; moduleOnline = false }
-            message = "Команда не подтверждена. Проверьте состояние отопителя."
+        guard !Task.isCancelled, stillSelected() else { return }
+        let current = route.status
+        status = current; moduleOnline = true; connectionIssue = nil
+        localRoute = route.lan != nil
+        observe(device: device, status: current)
+        guard current.stablePower, ProcessInfo.processInfo.systemUptime - start < 9 else {
+            message = "Нет актуального подтверждения состояния. Команда не отправлена."; return
         }
-    }
-    private func cloudCommand(_ value: String, device: SavedDevice, desiredMode: String?, desiredPower: Bool?) async {
-        busy = true
-        defer { busy = false }
-        guard ["power", "up", "down", "mode"].contains(value) else { return }
-        var sent = false
+        let target = desiredPower ?? (current.state == "OFF")
+        if value == "power" {
+            guard target != (current.state == "RUNNING") else { return }
+        } else {
+            guard current.adjustment != nil, shown == nil || (shown?.mode == current.mode &&
+                shown?.version == current.version && shown?.adjustment == current.adjustment) else {
+                message = "Настройки изменились или устарели. Проверьте показания."; return
+            }
+            if value == "mode" {
+                guard ["AUTO","MANUAL"].contains(desiredMode ?? ""), desiredMode != current.mode else { return }
+            } else if !current.allowsStep(value == "up") { message = "Достигнут предел настройки."; return }
+        }
+        commandProgress = "Отправляем команду"
         do {
-            guard let (client, id) = try cloudClient(for: device) else { throw URLError(.userAuthenticationRequired) }
-            let current = try await readStatus(for: device)
-            status = current
-            moduleOnline = true
-            guard current.stablePower, value == "power" || current.completeTelemetry else {
-                message = "Нет актуального подтверждения состояния отопителя."; return
-            }
-            if value == "mode", !["AUTO", "MANUAL"].contains(desiredMode ?? "") { return }
-            if value == "mode", let desiredMode, current.mode == desiredMode { return }
-            sent = true
-            let result: CloudPowerResponse
-            if value == "power" {
-                let target = desiredPower ?? (current.state == "OFF")
-                if target == (current.state == "RUNNING") { return }
-                result = try await client.requestPower(deviceID: id, commandID: UUID(), desiredOn: target)
+            let id = UUID()
+            if let lan = route.lan {
+                try await lan.send(value, target: target, mode: desiredMode, id: id)
+            } else if let (client, cloudID) = route.cloud {
+                let result: CloudPowerResponse
+                if value == "power" {
+                    result = try await client.requestPower(deviceID: cloudID, commandID: id, desiredOn: target)
+                } else {
+                    result = try await client.requestAdjustment(deviceID: cloudID, commandID: id, action: value,
+                        targetMode: desiredMode, expected: current)
+                }
+                if result.result == "already_set" { return }
+                if result.result == "reject" {
+                    message = "Команда отклонена. Проверьте состояние и ожидающие команды в разделе «Обслуживание»."
+                    return
+                }
             } else {
-                result = try await client.requestAdjustment(deviceID: id, commandID: UUID(), action: value, targetMode: desiredMode)
+                _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 5)
             }
-            if result.result == "already_set" { return }
-            guard result.result == "sent_unconfirmed" else {
-                message = "Команда не отправлена или её результат неизвестен. При необходимости откройте «Настройки → Обслуживание → Восстановить управление»."
-                return
-            }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            let next = try await readStatus(for: device)
-            status = next
-            let confirmed: Bool
-            if !next.fresh { confirmed = false }
-            else if value == "power" {
-                // Receipt of a start phase is useful even though the relay
-                // still reserves the command until stable RUNNING.
-                confirmed = current.state == "OFF"
-                    ? ["STARTUP", "WARMING", "WARM WAIT", "PRE-RUN", "RUNNING"].contains(next.state)
-                    : ["SHUTDOWN", "SHUTTING", "COOLING", "OFF"].contains(next.state)
-            }
-            else if value == "mode" { confirmed = desiredMode != nil && next.mode == desiredMode }
-            else if current.mode == next.mode, current.mode == "AUTO", let before = current.setpoint, let after = next.setpoint {
-                confirmed = value == "up" ? after > before : after < before
-            } else if current.mode == next.mode, current.mode == "MANUAL", let before = current.pump, let after = next.pump {
-                confirmed = value == "up" ? after > before : after < before
-            } else { confirmed = false }
-            if !confirmed { message = "Команда отправлена, но новое состояние ещё не подтверждено." }
         } catch {
-            if !sent { status = nil; moduleOnline = false }
-            message = sent ? "Команда не подтверждена. Проверьте состояние отопителя." : "Не удалось прочитать состояние. Команда не отправлена."
+            // Delivery may have succeeded. Do not retry or change the write route.
+        }
+        commandProgress = "Ждём подтверждения отопителя"
+        let deadline = ProcessInfo.processInfo.systemUptime + 16
+        for _ in 0..<10 {
+            do { try await Task.sleep(nanoseconds: confirmationDelay) } catch { return }
+            guard stillSelected(), !Task.isCancelled else { return }
+            if let next = try? await readStatus(for: device) {
+                guard stillSelected(), !Task.isCancelled else { return }
+                status = next; moduleOnline = true
+                observe(device: device, status: next)
+                if next.confirms(value, from: current, desiredMode: desiredMode) { return }
+            }
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+        }
+        if stillSelected() {
+            message = "Нет подтверждения от отопителя. Проверьте состояние перед следующей командой. Автоматического повтора не будет."
         }
     }
     func recoverCloudCommand(device: SavedDevice) async -> String {

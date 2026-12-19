@@ -141,6 +141,10 @@ extension HeaterStore {
     }
 
     func removeFromPhone(_ id: UUID) {
+        if let device = devices.first(where: { $0.id == id }), let cloudID = device.cloudDeviceID {
+            try? CloudTokenStore.remove(account: LANSession.account(cloudID))
+            Task { await PushDelivery.shared.sync(device, store: self) }
+        }
         devices.removeAll { $0.id == id }
         for kind in NoticeKind.allCases { UserDefaults.standard.removeObject(forKey: kind.key(for: id)) }
         status = nil
