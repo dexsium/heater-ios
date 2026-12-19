@@ -1,69 +1,63 @@
 import SwiftUI
 
-/// Room and controller readings share a card, but never substitute for each other.
 struct DashboardClimateView: View {
+    let layout: DashboardLayout
     let climate: DashboardClimate
-    @ScaledMetric(relativeTo: .largeTitle) private var temperatureSize: CGFloat = 44
-    private let amber = Color(red: 1, green: 0.70, blue: 0.41)
-    private let water = Color(red: 0.50, green: 0.81, blue: 1.0)
 
-    var body: some View {
-        Grid(horizontalSpacing: 0, verticalSpacing: 4) {
-            GridRow {
-                Text("Пульт")
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                Text("Отопитель")
-                    .frame(minWidth: 0, maxWidth: .infinity)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-
-            GridRow {
-                temperature(climate.controllerTemperature, available: climate.controller != nil,
-                            label: "Температура у пульта", id: "controllerTemperature")
-                temperature(climate.roomTemperature, available: climate.room != nil,
-                            label: "Температура в помещении от отопителя", id: "heaterAmbientTemperature")
-            }
-
-            GridRow {
-                HStack(spacing: 5) {
-                    Image(systemName: "drop.fill").font(.subheadline)
-                    Text(verbatim: climate.controllerHumidity)
-                        .font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                }
-                .foregroundStyle(climate.controller == nil ? Color.secondary : water)
-                .frame(minWidth: 0, maxWidth: .infinity)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Влажность у пульта")
-                .accessibilityValue(climate.controller == nil ? "Нет данных" : climate.controllerHumidity)
-                .accessibilityIdentifier("controllerHumidity")
-
-                Text("В помещении")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-                    .frame(minWidth: 0, maxWidth: .infinity)
-            }
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .overlay {
-            Rectangle().fill(Color.white.opacity(0.15))
-                .frame(width: 1).padding(.vertical, 2)
-                .accessibilityHidden(true)
-        }
-        .padding(.top, 4)
+    private var humidity: String {
+        climate.controllerHumidity.replacingOccurrences(of: ",0 %", with: "%")
+            .replacingOccurrences(of: " %", with: "%")
     }
 
-    private func temperature(_ value: String, available: Bool, label: String, id: String) -> some View {
-        Text(verbatim: value)
-            .font(.system(size: temperatureSize, weight: .bold))
-            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
-            .foregroundStyle(available ? amber : Color.secondary)
-            .padding(.horizontal, 6)
-            .frame(minWidth: 0, maxWidth: .infinity)
-            .accessibilityLabel(Text(verbatim: label))
-            .accessibilityValue(available ? value : "Нет данных")
-            .accessibilityIdentifier(id)
+    var body: some View {
+        let u = layout.x
+        let v = layout.y
+        VStack(spacing: 19 * v) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Наш пульт").font(.system(size: 38 * u, weight: .bold))
+                    .padding(.leading, 36 * u).frame(height: 78 * v)
+                HStack(spacing: 0) {
+                    Text(verbatim: climate.controllerTemperature)
+                        .font(.system(size: 132 * u, weight: .bold)).tracking(-3 * u)
+                        .lineLimit(1).minimumScaleFactor(0.48)
+                        .padding(.leading, 35 * u).padding(.trailing, 16 * u)
+                        .frame(width: 516 * u, alignment: .leading)
+                        .accessibilityLabel("Температура у пульта")
+                        .accessibilityValue(climate.controller == nil ? "Нет данных" : climate.controllerTemperature)
+                        .accessibilityIdentifier("controllerTemperature")
+                    Rectangle().fill(Color.white.opacity(0.76)).frame(width: max(0.5, u), height: 149 * v)
+                    VStack(spacing: 6 * v) {
+                        HStack(spacing: 23 * u) {
+                            Image(systemName: "drop").font(.system(size: 61 * u))
+                            Text(verbatim: humidity).font(.system(size: 63 * u, weight: .bold))
+                                .lineLimit(1).minimumScaleFactor(0.55)
+                        }
+                        Text("Влажность").font(.system(size: 35 * u)).foregroundStyle(DashboardLayout.hint)
+                    }.padding(.horizontal, 18 * u).frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Влажность у пульта")
+                        .accessibilityValue(climate.controller == nil ? "Нет данных" : climate.controllerHumidity)
+                        .accessibilityIdentifier("controllerHumidity")
+                }.frame(height: 149 * v)
+            }.frame(height: 262 * v, alignment: .top)
+                .background(Color(white: 0.098), in: RoundedRectangle(cornerRadius: layout.radius))
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4 * v) {
+                    Text("Штатный пульт").font(.system(size: 37 * u, weight: .bold))
+                    Text("Датчик отопителя").font(.system(size: 31 * u))
+                        .foregroundStyle(DashboardLayout.hint)
+                }
+                Spacer(minLength: 0)
+                Text(verbatim: climate.roomTemperature)
+                    .font(.system(size: 66 * u, weight: .bold))
+                    .accessibilityLabel("Температура в помещении от отопителя")
+                    .accessibilityValue(climate.room == nil ? "Нет данных" : climate.roomTemperature)
+                    .accessibilityIdentifier("heaterAmbientTemperature")
+            }.lineLimit(1).minimumScaleFactor(0.6).padding(.leading, 45 * u).padding(.trailing, 38 * u)
+                .frame(height: 135 * v)
+                .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+        }
     }
 }
 

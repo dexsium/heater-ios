@@ -34,7 +34,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(demo.waitForExistence(timeout: 5))
         demo.tap()
         XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Работает"].exists)
+        XCTAssertTrue(app.staticTexts["В режиме ожидания"].exists)
         app.buttons["Все экраны демо"].tap()
         let target = app.buttons["Уведомления"]
         for _ in 0..<6 where !target.exists { app.swipeUp() }
@@ -60,7 +60,7 @@ final class DemoTests: XCTestCase {
         add(devices)
         demo.tap()
         XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "52,6 %")
+        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "46,0 %")
         let sample = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         sample.name = "demo-with-sensor"
         sample.lifetime = .keepAlways
@@ -91,6 +91,44 @@ final class DemoTests: XCTestCase {
             add(screenshot)
         }
     }
+    func testAdjustmentsOnlyAfterStart() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-empty"]
+        app.launch()
+        app.buttons["openDemo"].tap()
+        let plus = app.buttons["Увеличить"]
+        let minus = app.buttons["Уменьшить"]
+        let manual = app.buttons["По мощности"]
+        let automatic = app.buttons["По температуре"]
+        func assertLocked() {
+            for button in [minus, plus, automatic, manual] {
+                XCTAssertTrue(button.waitForExistence(timeout: 5))
+                XCTAssertFalse(button.isEnabled)
+            }
+        }
+        assertLocked()
+        app.buttons["Запустить отопитель"].tap()
+        assertLocked()
+        app.buttons["Показать работу"].tap()
+        XCTAssertTrue(automatic.isSelected)
+        XCTAssertTrue(minus.isEnabled)
+        XCTAssertFalse(plus.isEnabled) // 35 °C
+        minus.tap()
+        XCTAssertEqual(app.staticTexts["settingValue"].label, "34 °C")
+        plus.tap()
+        XCTAssertEqual(app.staticTexts["settingValue"].label, "35 °C")
+        manual.tap()
+        XCTAssertTrue(manual.isSelected)
+        plus.tap()
+        XCTAssertEqual(app.staticTexts["settingValue"].label, "H4")
+        minus.tap()
+        XCTAssertEqual(app.staticTexts["settingValue"].label, "H3")
+        app.buttons["Остановить отопитель"].tap()
+        assertLocked()
+        app.buttons["Показать режим ожидания"].tap()
+        assertLocked()
+    }
+
     func testDemoPrimingToggle() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-empty"]
@@ -121,9 +159,9 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-ui-test-empty"]
         app.launch()
         app.buttons["openDemo"].tap()
-        let marker = app.staticTexts["В помещении"]
+        let marker = app.staticTexts["Штатный пульт"]
         XCTAssertTrue(marker.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Остановить отопитель"].isHittable)
+        XCTAssertTrue(app.buttons["Запустить отопитель"].isHittable)
         if app.scrollViews["adaptiveOverflowScroll"].exists {
             throw XCTSkip("Экран на этом устройстве не помещается и корректно использует прокрутку.")
         }
@@ -156,7 +194,7 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(humidity.value as? String, "Нет данных")
         XCTAssertEqual(right.value as? String, "9 °C")
         XCTAssertLessThan(left.frame.midX, ambient.frame.midX)
-        XCTAssertLessThan(humidity.frame.midX, ambient.frame.midX)
+        XCTAssertGreaterThan(humidity.frame.midX, ambient.frame.midX)
         XCTAssertGreaterThan(right.frame.midX, ambient.frame.midX)
         let before = ambient.frame
         let empty = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

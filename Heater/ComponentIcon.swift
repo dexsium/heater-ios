@@ -5,35 +5,43 @@ struct ComponentIcon: View {
     enum Kind { case pump, fan, glowPlug, priming, purge }
     let kind: Kind
     var active = false
+    var side: CGFloat = 40
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TimelineView(.animation(paused: !active || reduceMotion || scenePhase != .active)) { context in
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-            let animated = active && !reduceMotion
-            GeometryReader { geo in
-                let size = min(geo.size.width, geo.size.height)
-                ZStack {
-                    switch kind {
-                    case .pump:
-                        pump(size: size)
-                            .offset(x: animated ? CGFloat(sin(phase * .pi * 2)) * size * 0.045 : 0)
-                    case .fan:
-                        fan(size: size)
-                            .rotationEffect(.degrees(animated ? phase * 360 : 0))
-                    case .glowPlug:
-                        glowPlug(size: size)
-                            .opacity(animated ? 0.65 + 0.35 * (0.5 + 0.5 * sin(phase * .pi * 2)) : 1)
-                    case .priming:
-                        priming(size: size, phase: animated ? phase : 0, animated: animated)
-                    case .purge:
-                        purge(size: size)
-                            .rotationEffect(.degrees(animated ? phase * 360 : 0))
-                    }
-                }.frame(width: geo.size.width, height: geo.size.height)
-            }.frame(width: 40, height: 40).accessibilityHidden(true)
+        if active && !reduceMotion && scenePhase == .active {
+            TimelineView(.animation) { context in
+                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+                drawing(phase: phase, animated: true)
+            }
+        } else {
+            drawing(phase: 0, animated: false)
         }
+    }
+
+    private func drawing(phase: Double, animated: Bool) -> some View {
+        GeometryReader { geo in
+            let size = min(geo.size.width, geo.size.height)
+            ZStack {
+                switch kind {
+                case .pump:
+                    pump(size: size)
+                        .offset(x: animated ? CGFloat(sin(phase * .pi * 2)) * size * 0.045 : 0)
+                case .fan:
+                    fan(size: size)
+                        .rotationEffect(.degrees(animated ? phase * 360 : 0))
+                case .glowPlug:
+                    glowPlug(size: size)
+                        .opacity(animated ? 0.65 + 0.35 * (0.5 + 0.5 * sin(phase * .pi * 2)) : 1)
+                case .priming:
+                    priming(size: size, phase: animated ? phase : 0, animated: animated)
+                case .purge:
+                    purge(size: size)
+                        .rotationEffect(.degrees(animated ? phase * 360 : 0))
+                }
+            }.frame(width: geo.size.width, height: geo.size.height)
+        }.frame(width: side, height: side).accessibilityHidden(true)
     }
 
     private func stroke(_ path: Path, size: CGFloat) -> some View {
@@ -41,11 +49,12 @@ struct ComponentIcon: View {
     }
     private func pump(size: CGFloat) -> some View {
         var p = Path()
-        p.addRect(CGRect(x: size * 0.30, y: size * 0.34, width: size * 0.40, height: size * 0.32))
-        p.move(to: CGPoint(x: size * 0.30, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.23, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.23, y: size * 0.60)); p.addLine(to: CGPoint(x: size * 0.30, y: size * 0.60))
-        p.move(to: CGPoint(x: size * 0.70, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.77, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.77, y: size * 0.60)); p.addLine(to: CGPoint(x: size * 0.70, y: size * 0.60))
-        p.move(to: CGPoint(x: size * 0.04, y: size * 0.50)); p.addLine(to: CGPoint(x: size * 0.23, y: size * 0.50))
-        p.move(to: CGPoint(x: size * 0.77, y: size * 0.50)); p.addLine(to: CGPoint(x: size * 0.96, y: size * 0.50))
+        p.addRoundedRect(in: CGRect(x: size * 0.28, y: size * 0.34, width: size * 0.44, height: size * 0.32),
+                         cornerSize: CGSize(width: size * 0.03, height: size * 0.03))
+        p.move(to: CGPoint(x: size * 0.28, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.20, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.20, y: size * 0.60)); p.addLine(to: CGPoint(x: size * 0.28, y: size * 0.60))
+        p.move(to: CGPoint(x: size * 0.72, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.80, y: size * 0.40)); p.addLine(to: CGPoint(x: size * 0.80, y: size * 0.60)); p.addLine(to: CGPoint(x: size * 0.72, y: size * 0.60))
+        p.move(to: CGPoint(x: size * 0.04, y: size * 0.50)); p.addLine(to: CGPoint(x: size * 0.20, y: size * 0.50))
+        p.move(to: CGPoint(x: size * 0.80, y: size * 0.50)); p.addLine(to: CGPoint(x: size * 0.96, y: size * 0.50))
         return stroke(p, size: size)
     }
     private func fan(size: CGFloat) -> some View {

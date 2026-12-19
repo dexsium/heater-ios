@@ -68,14 +68,3 @@ private struct StationaryRefresh: ViewModifier {
         }
     }
 }
-
-struct AdjustmentButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 26, weight: .regular))
-            .foregroundStyle(Color.white.opacity(isEnabled ? 1 : 0.35))
-            .frame(width: 44, height: 44)
-            .background(Color.white.opacity(configuration.isPressed ? 0.20 : 0.10), in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-    }
-}

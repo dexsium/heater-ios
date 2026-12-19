@@ -190,12 +190,6 @@ struct ActionStyle: ButtonStyle {
         configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).contentShape(Rectangle()).foregroundStyle(.black).background(amber.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
     }
 }
-struct StopStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).contentShape(Rectangle()).foregroundStyle(.white).background(Color(red: 0.53, green: 0.20, blue: 0.17).opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 14))
-    }
-}
-
 struct Dashboard: View {
     @EnvironmentObject var store: HeaterStore
     @EnvironmentObject private var updates: FirmwareTracker
@@ -208,104 +202,37 @@ struct Dashboard: View {
     var body: some View {
         Group {
             if let device {
-                AdaptiveVerticalScroll {
-                    VStack(spacing: 8) {
-                        FirmwareBadge(deviceID: deviceID)
-                        VStack(spacing: 6) {
-                            HStack(spacing: 8) {
-                                Circle().fill(store.status?.fresh == true && store.status?.state != "OFF" ? Color.green : Color.gray).frame(width: 11, height: 11)
-                                Text(title).font(.title2.bold())
-                            }
-                            if store.moduleOnline {
-                                HStack(spacing: 8) {
-                                    #if DEBUG
-                                    if ProcessInfo.processInfo.arguments.contains("-ui-mock-attach-climate") {
-                                        Button("Модуль в сети") {
-                                            Task { await (store.api as? FixtureHeaterAPI)?.attachSensor() }
-                                        }.accessibilityIdentifier("attachTestSensor")
-                                    } else { Text("Модуль в сети") }
-                                    #else
-                                    Text("Модуль в сети")
-                                    #endif
-                                    if let dbm = store.status?.radioSignal {
-                                        Label("\(dbm) дБм", systemImage: "antenna.radiowaves.left.and.right")
-                                            .accessibilityLabel("Сигнал отопителя \(dbm) дБм")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }.foregroundStyle(.green).font(.subheadline)
-                            } else {
+                GeometryReader { proxy in
+                    let _ = heartbeat
+                    let layout = DashboardLayout(size: proxy.size)
+                    let status = store.moduleOnline ? store.status : nil
+                    let indicators = HeaterIndicators(status)
+                    DashboardPanel(
+                        layout: layout, deviceName: device.name, state: title,
+                        online: store.moduleOnline, local: store.moduleOnline && store.localRoute,
+                        climate: DashboardClimate(status: status),
+                        exchanger: status?.validCaseTemperature == nil ? nil : status?.caseTemperatureText,
+                        controls: controls(layout, device),
+                        grid: DashboardGrid(layout: layout, pump: indicators.pump, fan: indicators.fan,
+                                            glowPlug: indicators.glowPlug, purge: indicators.purge),
+                        voltage: status?.voltageText, error: status?.russianError,
+                        back: { dismiss() }, settings: { showSettings = true }, attach: attachTestSensor,
+                        notice: {
+                            FirmwareBadge(deviceID: deviceID)
+                            if !store.moduleOnline {
                                 Text(store.connectionIssue?.explanation ?? "Проверьте подключение к сети.")
                                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            } else if let status, status.version == "V1", status.state == "RUNNING",
+                                      status.fresh, status.adjustment == nil {
+                                Text(status.v1Setting ?? (status.v1Control == true
+                                     ? "Ждём свежую настройку отопителя" : "Регулировка V1 недоступна"))
+                                    .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("v1Readings")
                             }
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                DashboardClimateView(climate: DashboardClimate(
-                                    status: store.moduleOnline ? store.status : nil
-                                ))
+                            if let progress = store.commandProgress {
+                                ProgressView(progress).font(.subheadline).accessibilityIdentifier("commandProgress")
                             }
-                        }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: panel, accent: amber) }
-                            .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
-                            .accessibilityAction(named: "Обновить состояние") {
-                                Task { await store.refreshManually(device) }
-                            }
-                        HeatExchangerCard(value: store.status?.caseTemperatureText ?? "— °C", hasData: store.status?.validCaseTemperature != nil)
-                        if let status = store.status, status.version == "V1", status.adjustment == nil {
-                            HStack(spacing: 12) {
-                                Text("V1").font(.headline).foregroundStyle(amber)
-                                Text(status.v1Detail)
-                                    .font(status.v1Setting == nil ? .subheadline : .headline)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
-                                .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityIdentifier("v1Readings")
-                        } else {
-                            HStack {
-                                    Text(store.status?.mode == "MANUAL" ? (store.status?.version == "V1" ? "Мощность" : "Частота насоса") : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                                    Spacer()
-                                    Button("−") { Task { await store.command("down", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить").disabled(!canAdjust || store.status?.allowsStep(false) != true)
-                                    Text(adjustmentValue).font(.title2.bold()).foregroundStyle(amber)
-                                    Button("+") { Task { await store.command("up", device: device) } }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить").disabled(!canAdjust || store.status?.allowsStep(true) != true)
-                            }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
-                                .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
-                            HStack(spacing: 0) {
-                                modeButton("По температуре", value: "AUTO", device: device)
-                                modeButton("По мощности", value: "MANUAL", device: device)
-                            }.padding(4).background(panel, in: Capsule())
-                        }
-                        Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
-                        if store.localRoute {
-                            Label("Управление по Wi-Fi", systemImage: "wifi").font(.subheadline).foregroundStyle(amber)
-                        }
-                        if let progress = store.commandProgress {
-                            ProgressView(progress).font(.subheadline).accessibilityIdentifier("commandProgress")
-                        }
-                        LiveIndicatorGrid(status: store.moduleOnline ? store.status : nil)
-                        if updates.pending(deviceID) && !canStopWhileUpdating {
-                            Group {
-                                if updates.errors[deviceID] != nil {
-                                    Text("Проверяем связь с сервером")
-                                } else if let restart = updates.restart(deviceID) {
-                                    FirmwareRestartLabel(restart: restart)
-                                } else {
-                                    Text("Обновляется прошивка пульта")
-                                }
-                            }.font(.headline).foregroundStyle(amber)
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(panel, in: RoundedRectangle(cornerRadius: 14))
-                        } else if store.status?.fresh == true && store.status?.state == "OFF" {
-                            Button("Запустить отопитель") { Task { await store.command("power", device: device, desiredPower: true) } }.buttonStyle(ActionStyle()).disabled(store.status?.stablePower != true || store.busy)
-                        } else if store.status?.fresh == true && store.status?.state == "RUNNING" {
-                            Button { Task { await store.command("power", device: device, desiredPower: false) } } label: { Label("Остановить отопитель", systemImage: "stop") }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
-                        } else {
-                            Text(transitionMessage)
-                                .font(.headline).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(panel, in: RoundedRectangle(cornerRadius: 14))
-                                .accessibilityIdentifier("unknownHeaterState")
-                        }
-                        DashboardFooter(voltage: store.status?.voltageText ?? "Нет данных о напряжении", error: store.status?.russianError ?? "Нет данных об ошибках")
-                    }.padding(.horizontal, 12).padding(.vertical, 6)
+                        }, power: { power(device, layout) }
+                    )
                 }
                 .refreshable {
                     let clock = ContinuousClock()
@@ -315,7 +242,6 @@ struct Dashboard: View {
                 }
                 .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
                     .toolbar(.hidden, for: .navigationBar)
-                    .safeAreaInset(edge: .top, spacing: 0) { DashboardHeader(title: device.name, back: { dismiss() }, settings: { showSettings = true }).background(Color.black) }
                     .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
                 .onAppear { store.activate(deviceID) }
@@ -337,7 +263,7 @@ struct Dashboard: View {
         }.background(Color.black).alert("Внимание", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("Понятно") { store.message = nil } } message: { Text(store.message ?? "") }
     }
     private var transitionMessage: String {
-        guard let status = store.status, status.fresh else { return "Нет подтверждённых данных о состоянии" }
+        guard store.moduleOnline, let status = store.status, status.fresh else { return "Нет подтверждённых данных о состоянии" }
         switch status.state {
         case "STARTUP", "WARMING", "WARM WAIT", "PRE-RUN": return "Идёт запуск. Для остановки используйте штатную панель."
         case "SHUTDOWN", "SHUTTING", "COOLING": return "Дождитесь окончания продувки"
@@ -347,69 +273,78 @@ struct Dashboard: View {
     var title: String {
         guard store.moduleOnline else { return store.connectionIssue?.label ?? "Модуль недоступен" }
         guard let status = store.status, status.fresh else { return "Нет ответа отопителя" }
-        return status.russianState
+        return status.state == "OFF" ? "В режиме ожидания" : status.russianState
     }
     var canAdjust: Bool {
-        guard !updates.pending(deviceID), let status = store.status, status.adjustment != nil, !store.busy else { return false }
+        guard store.moduleOnline, !updates.pending(deviceID), let status = store.status, status.adjustment != nil, !store.busy else { return false }
         return true
     }
     var adjustmentValue: String {
         guard let status = store.status, status.adjustment != nil else { return "—" }
         if status.version == "V1", status.mode == "MANUAL", let level = status.powerLevel { return "H\(level)" }
         if status.mode == "AUTO", let value = status.setpoint { return "\(Int(value)) °C" }
-        if status.mode == "MANUAL", let value = status.pump { return String(format: "%.1f Гц", value) }
+        if status.mode == "MANUAL", let value = status.pumpFrequencyText { return value }
         return "—"
     }
-    func modeButton(_ label: String, value: String, device: SavedDevice) -> some View {
-        let current = canAdjust ? store.status?.mode : nil
-        let known = current == "AUTO" || current == "MANUAL"
-        return Button {
-            if known && current != value { Task { await store.command("mode", device: device, desiredMode: value) } }
-        } label: {
-            Text(label).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
-                .foregroundStyle(current == value ? Color.black : Color.white)
-                .background(current == value ? amber : Color.clear, in: Capsule())
-        }.disabled(!known || store.busy)
+    private var attachTestSensor: (() -> Void)? {
+        #if DEBUG
+        if store.moduleOnline && ProcessInfo.processInfo.arguments.contains("-ui-mock-attach-climate") {
+            return { Task { await (store.api as? FixtureHeaterAPI)?.attachSensor() } }
+        }
+        #endif
+        return nil
     }
+
+    private func controls(_ layout: DashboardLayout, _ device: SavedDevice) -> DashboardAdjustment {
+        let status = store.moduleOnline ? store.status : nil
+        let mode = status?.adjustment == nil ? nil : status?.mode
+        return DashboardAdjustment(
+            layout: layout, automatic: mode.map { $0 == "AUTO" },
+            value: mode == nil ? "—" : adjustmentValue, enabled: canAdjust,
+            decrease: status?.allowsStep(false) == true, increase: status?.allowsStep(true) == true,
+            choose: { automatic in
+                guard canAdjust else { return }
+                Task { await store.command("mode", device: device, desiredMode: automatic ? "AUTO" : "MANUAL") }
+            },
+            change: { step in
+                guard canAdjust, store.status?.allowsStep(step > 0) == true else { return }
+                Task { await store.command(step > 0 ? "up" : "down", device: device) }
+            }
+        )
+    }
+
+    @ViewBuilder private func power(_ device: SavedDevice, _ layout: DashboardLayout) -> some View {
+        if updates.pending(deviceID) && !canStopWhileUpdating {
+            Group {
+                if updates.errors[deviceID] != nil {
+                    Text("Проверяем связь с сервером")
+                } else if let restart = updates.restart(deviceID) {
+                    FirmwareRestartLabel(restart: restart)
+                } else {
+                    Text("Обновляется прошивка пульта")
+                }
+            }.font(.headline).foregroundStyle(amber)
+                .frame(maxWidth: .infinity, minHeight: layout.action)
+                .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+        } else if store.moduleOnline, let status = store.status, status.stablePower {
+            let stop = status.state == "RUNNING"
+            Button(stop ? "Остановить отопитель" : "Запустить отопитель") {
+                Task { await store.command("power", device: device, desiredPower: !stop) }
+            }.buttonStyle(DashboardPowerStyle(layout: layout, stop: stop)).disabled(store.busy)
+        } else {
+            Text(transitionMessage)
+                .font(.headline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: layout.action)
+                .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+                .accessibilityIdentifier("unknownHeaterState")
+        }
+    }
+
     private var canStopWhileUpdating: Bool {
         guard let info = updates.states[deviceID], info.runningTransfer == true,
               info.phase == "sending", info.progress < 99 else { return false }
         return store.status?.fresh == true && store.status?.state == "RUNNING"
     }
 
-}
-
-private struct LiveIndicatorGrid: View {
-    let status: HeaterStatus?
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let indicators = HeaterIndicators(status)
-            VStack(spacing: 8) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) {
-                    tile("Насос", indicators.pump, "fuelpump")
-                    tile("Вентилятор", indicators.fan, "fan")
-                    tile("Свеча накала", indicators.glowPlug, "bolt")
-                }
-                HStack {
-                    tile("Прокачка топлива", .notReported, "priming", horizontal: true)
-                    tile("Продувка", indicators.purge, "wind", horizontal: true)
-                }
-                if let note = indicators.explanation {
-                    Text(note).font(.footnote).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    private func tile(_ title: String, _ reading: HeaterIndicators.Reading, _ icon: String,
-                      horizontal: Bool = false) -> some View {
-        IndicatorTile(title: title, detail: reading.label, symbol: icon,
-                      accent: amber, background: panel, active: reading.active,
-                      spinning: reading.active, horizontal: horizontal)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("component-" + icon)
-    }
 }

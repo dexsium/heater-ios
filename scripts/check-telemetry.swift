@@ -106,6 +106,20 @@ struct CheckDeviceTelemetry {
         }
         print("V1 standby dashboard and temperature comparison passed")
         try checkComponentPages()
+        // Retain the same fresh settings while changing only the heater phase.
+        for proto in ["V1", "V2"] {
+            for mode in ["AUTO", "MANUAL"] {
+                for state in ["OFF","STARTUP","WARMING","WARM WAIT","PRE-RUN","RUNNING","SHUTDOWN","SHUTTING","COOLING","UNKNOWN"] {
+                    let json = #"{"online":true,"version":"\#(proto)","state":"\#(state)","radioValid":true,"radioAgeMs":2,"mode":"\#(mode)","v1Control":true,"v1AgeMs":{"control":2},"errorName":"NORMAL","setpoint":24,"powerLevel":3,"pump":2.4}"#
+                    for status in [try cloud(json), try decoder.decode(HeaterStatus.self, from: Data(json.utf8))] {
+                        let running = state == "RUNNING"
+                        precondition((status.adjustment != nil) == running)
+                        precondition(status.allowsStep(false) == running && status.allowsStep(true) == running)
+                    }
+                }
+            }
+        }
+        print("V1 and V2 adjustments require RUNNING for LAN and cloud")
         let v1Packet = #"{"online":true,"state":"RUNNING","radioValid":true,"radioAgeMs":10,"version":"V1","ambient":19,"case":0,"voltage":12,"pump":3,"powerLevel":3,"mode":"MANUAL","errorName":"NORMAL","v1AgeMs":{"ambient":0,"voltage":100,"heat":0,"control":14}}"#
         let localV1 = try decoder.decode(HeaterStatus.self, from: Data(v1Packet.utf8))
         for v1 in [localV1, try cloud(v1Packet)] {

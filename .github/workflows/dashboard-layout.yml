@@ -1,0 +1,36 @@
+name: Dashboard layout
+on:
+  workflow_dispatch:
+  push:
+    branches: [work/secure-wifi-setup]
+    paths:
+      - 'Heater/Dashboard*.swift'
+      - 'Heater/ControllerClimateView.swift'
+      - 'Heater/ComponentIcon.swift'
+      - 'Heater/IndicatorTile.swift'
+      - 'Heater/AdaptiveVerticalScroll.swift'
+      - 'scripts/dashboard-preview.swift'
+      - '.github/workflows/dashboard-layout.yml'
+permissions:
+  contents: read
+jobs:
+  samples:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Render SwiftUI dashboard with synthetic data
+        run: |
+          xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
+            Heater/DashboardChrome.swift Heater/DashboardPanel.swift Heater/ControllerClimateView.swift \
+            Heater/ControllerClimate.swift Heater/ComponentIcon.swift Heater/IndicatorTile.swift \
+            Heater/DeviceConnection.swift Heater/DeviceTelemetry.swift Heater/AdaptiveVerticalScroll.swift \
+            scripts/dashboard-preview.swift -o "$RUNNER_TEMP/dashboard"
+          "$RUNNER_TEMP/dashboard"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dashboard-samples
+          path: Preview/*.png
+          if-no-files-found: error

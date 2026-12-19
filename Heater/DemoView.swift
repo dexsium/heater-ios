@@ -40,6 +40,7 @@ private enum DemoPage: Int, CaseIterable, Identifiable {
 struct DemoView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var page: DemoPage
+    @State private var lastDashboard = DemoPage.off
     @State private var showPages = false
     @State private var temperature = 35
     @State private var level = 3
@@ -57,7 +58,7 @@ struct DemoView: View {
     private let card = Color(white: 0.12)
 
     init() {
-        var initial = DemoPage.running
+        var initial = DemoPage.off
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let position = arguments.firstIndex(of: "-ui-demo-page"), arguments.indices.contains(position + 1),
@@ -90,12 +91,6 @@ struct DemoView: View {
             .navigationTitle(page.dashboard ? name : page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(page.dashboard ? .hidden : .visible, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if page.dashboard {
-                    DashboardHeader(title: name, back: { if page == .running { dismiss() } else { page = previous(page) } }, settings: { page = .settings }, screens: { showPages = true })
-                        .background(Color.black)
-                }
-            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -158,76 +153,83 @@ struct DemoView: View {
         #endif
     }
 
-    private var demoContent: some View {
-        AdaptiveVerticalScroll {
-            VStack(spacing: 10) {
-                demoBanner
-                if page.dashboard { dashboard } else { pageContent }
-            }.padding(.horizontal, 12).padding(.vertical, 6)
+    @ViewBuilder private var demoContent: some View {
+        if page.dashboard {
+            GeometryReader { proxy in
+                let layout = DashboardLayout(size: proxy.size)
+                dashboard(layout)
+                    .overlay(alignment: .top) { demoBanner.padding(.top, layout.header - 6) }
+            }
+        } else {
+            AdaptiveVerticalScroll {
+                VStack(spacing: 10) {
+                    demoBanner
+                    pageContent
+                }.padding(.horizontal, 12).padding(.vertical, 6)
+            }
         }
     }
 
-    private var dashboard: some View {
-        VStack(spacing: 8) {
-            VStack(spacing: 6) {
-                HStack { Circle().fill(page == .noResponse || page == .off ? Color.gray : Color.green).frame(width: 11, height: 11); Text(dashboardStatus).font(.title2.bold()) }
-                Text(page == .noResponse ? "Последние данные устарели" : "В сети").foregroundStyle(.secondary)
-                DashboardClimateView(climate: DashboardClimate(
-                    controller: page == .noResponse ? nil : ControllerClimate(temperature: 9.4, humidity: 52.6, ageMs: 0),
-                    room: page == .noResponse ? nil : 9
-                ))
-            }.frame(maxWidth: .infinity).padding(12).background { DashboardCardBackground(color: card, accent: accent) }
-                .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
-            HeatExchangerCard(value: page == .noResponse ? "— °C" : "126 °C", hasData: page != .noResponse)
-            if page != .noResponse {
-                    HStack {
-                        Text(page == .power ? "Уровень мощности" : "Заданная температура").frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("−") { change(-1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Уменьшить")
-                        Text(page == .power ? "\(level) из 6" : "\(temperature) °C").font(.title2.bold()).foregroundStyle(accent)
-                        Button("+") { change(1) }.buttonStyle(AdjustmentButtonStyle()).accessibilityLabel("Увеличить")
-                }.padding(12).background(card, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.13), lineWidth: 1) }
-            }
-            if page == .noResponse {
-                action("Проверить связь") { page = .running }
-                Text("Управление недоступно · Нет данных об ошибках").foregroundStyle(.secondary)
-            } else {
-                HStack(spacing: 0) {
-                    modeButton("По температуре", selected: page != .power) { page = .running }
-                    modeButton("По мощности", selected: page == .power) { page = .power }
-                }.padding(4).background(card, in: Capsule())
-                Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    tile("Насос", page == .running || page == .power ? "Подача топлива" : "Остановлен", "fuelpump", active: page == .running || page == .power)
-                    tile("Вентилятор", page == .off ? "Остановлен" : "Работает", "fan", active: page != .off, spinning: page != .off)
-                    tile("Свеча накала", page == .starting ? "Работает" : "Выключена", "bolt", active: page == .starting)
-                }
-                HStack {
-                    Button { demoPriming.toggle() } label: {
-                        tile("Прокачка топлива", demoPriming ? "Демо · работает" : "Демо · выключена", "priming", active: demoPriming, spinning: demoPriming, horizontal: true)
-                    }.buttonStyle(.plain).frame(maxWidth: .infinity).accessibilityLabel("Прокачка топлива").accessibilityValue(demoPriming ? "Демо · работает" : "Демо · выключена").accessibilityIdentifier("demoPriming").accessibilityHint("Переключить анимацию прокачки в демо")
-                    tile("Продувка", page == .stopping ? "Охлаждение" : "Выключена", "wind", active: page == .stopping, horizontal: true)
-                }
-                action(page == .off ? "Запустить отопитель" : "Остановить отопитель", destructive: page != .off) {
-                    page = page == .off ? .starting : .stopping
-                }
-                if page == .starting { action("Показать работу") { page = .running } }
-                if page == .stopping { action("Показать выключенное состояние") { page = .off } }
-                DashboardFooter(voltage: "12,6 В", error: "Нет ошибок")
-            }
+    private var running: Bool { page == .running || page == .power }
+
+    private var dashboardStatus: String {
+        switch page {
+        case .off: return "В режиме ожидания"
+        case .starting: return "Запуск"
+        case .stopping: return "Охлаждение"
+        case .noResponse: return "Нет ответа отопителя"
+        default: return "Работает"
         }
     }
-    private var dashboardStatus: String {
-        switch page { case .off: return "Выключен"; case .starting: return "Запуск"; case .stopping: return "Остановка"; case .noResponse: return "Нет ответа отопителя"; default: return "Работает" }
+
+    private func dashboard(_ layout: DashboardLayout) -> some View {
+        let idle = page == .off
+        let fresh = page != .noResponse
+        let quiet: HeaterIndicators.Reading = fresh ? .standby : .noData
+        let sensor = ControllerClimate(temperature: idle ? 18.5 : 9.4, humidity: idle ? 46 : 52.6, ageMs: 0)
+        let grid = DashboardGrid(layout: layout, pump: running ? .fuel : quiet,
+                                 fan: running || page == .starting || page == .stopping ? .running : quiet,
+                                 glowPlug: page == .starting ? .running : quiet,
+                                 purge: page == .stopping ? .cooling : quiet,
+                                 priming: demoPriming, togglePriming: { demoPriming.toggle() })
+        return DashboardPanel(
+            layout: layout, deviceName: name, state: dashboardStatus, online: true, local: false,
+            climate: DashboardClimate(controller: fresh ? sensor : nil, room: fresh ? (idle ? 0 : 9) : nil),
+            exchanger: fresh && !idle ? "126 °C" : nil,
+            controls: settingsControls(layout), grid: grid,
+            voltage: fresh ? (idle ? "13,0 В" : "12,6 В") : nil, error: fresh ? "Нет ошибок" : nil,
+            back: { dismiss() }, settings: { lastDashboard = page; page = .settings },
+            screens: { showPages = true }, notice: { EmptyView() }, power: { demoPower(layout) }
+        )
     }
-    private func change(_ by: Int) { if page == .power { level = min(6, max(1, level + by)) } else { temperature = min(35, max(5, temperature + by)) } }
-    private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()).foregroundStyle(selected ? .black : .white).background(selected ? accent : .clear, in: Capsule()) }
+
+    private func settingsControls(_ layout: DashboardLayout) -> DashboardAdjustment {
+        let manual = page == .power
+        return DashboardAdjustment(
+            layout: layout, automatic: running ? !manual : nil,
+            value: running ? (manual ? "H\(level)" : "\(temperature) °C") : "—",
+            enabled: running, decrease: manual ? level > 1 : temperature > 8,
+            increase: manual ? level < 6 : temperature < 35,
+            choose: { automatic in page = automatic ? .running : .power },
+            change: { step in
+                if manual { level = min(6, max(1, level + step)) }
+                else { temperature = min(35, max(8, temperature + step)) }
+            }
+        )
     }
-    private func tile(_ title: String, _ detail: String, _ symbol: String, active: Bool = false, spinning: Bool = false, horizontal: Bool = false) -> some View {
-        IndicatorTile(title: title, detail: detail, symbol: symbol, accent: accent, background: card, active: active, spinning: spinning, horizontal: horizontal)
+
+    private func demoPower(_ layout: DashboardLayout) -> some View {
+        Group {
+            switch page {
+            case .off: Button("Запустить отопитель") { page = .starting }
+            case .starting: Button("Показать работу") { page = .running }
+            case .stopping: Button("Показать режим ожидания") { page = .off }
+            case .noResponse: Button("Проверить связь") { page = .running }
+            default: Button("Остановить отопитель") { page = .stopping }
+            }
+        }.buttonStyle(DashboardPowerStyle(layout: layout, stop: running))
     }
+
     private func action(_ title: String, destructive: Bool = false, perform: @escaping () -> Void) -> some View {
         Button(action: perform) { HStack { if title == "Остановить отопитель" { Image(systemName: "stop") }; Text(title) }.font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(destructive ? .white : .black).background(destructive ? Color(red: 0.54, green: 0.22, blue: 0.18) : accent, in: RoundedRectangle(cornerRadius: 14)) }
     }
@@ -388,7 +390,8 @@ struct DemoView: View {
     private func previous(_ page: DemoPage) -> DemoPage {
         switch page {
         case .device, .connection, .radio, .diagnostics, .notifications, .service: return .settings
-        case .settings, .starting, .stopping, .noResponse, .off, .power: return .running
+        case .settings: return lastDashboard
+        case .starting, .stopping, .noResponse, .off, .power: return .running
         case .search, .notFound: return .welcome
         case .found: return .search
         case .wifi, .wifiError: return .found

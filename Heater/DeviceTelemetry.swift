@@ -151,9 +151,10 @@ struct HeaterStatus: Decodable, Equatable {
     var stablePower: Bool { fresh && (state == "OFF" || state == "RUNNING") }
     // A V1 control page says nothing about pump frequency or other V2 sensors.
     var adjustment: Double? {
-        guard stablePower else { return nil }
+        // Both the displayed setting and the re-read immediately before sending must be live.
+        guard fresh, state == "RUNNING" else { return nil }
         if version == "V1" {
-            guard state == "RUNNING", v1Control == true, recentV1(v1AgeMs?.control),
+            guard v1Control == true, recentV1(v1AgeMs?.control),
                   errorName == "NORMAL" else { return nil }
             if mode == "MANUAL", let powerLevel, (1...6).contains(powerLevel) { return Double(powerLevel) }
             if mode == "AUTO", let setpoint, (8...35).contains(setpoint), setpoint.rounded() == setpoint { return setpoint }

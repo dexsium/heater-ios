@@ -1,50 +1,59 @@
 import SwiftUI
 
-// Shared between the real dashboard and the isolated demo.
-struct IndicatorTile: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    let accent: Color
-    let background: Color
-    var active = false
-    var spinning = false
-    var horizontal = false
+struct DashboardGrid: View {
+    typealias Reading = HeaterIndicators.Reading
+    let layout: DashboardLayout
+    let pump: Reading
+    let fan: Reading
+    let glowPlug: Reading
+    let purge: Reading
+    var priming: Bool = false
+    var togglePriming: (() -> Void)? = nil
 
-    @ViewBuilder private var icon: some View {
-        switch symbol {
-        case "fan": ComponentIcon(kind: .fan, active: spinning)
-        case "fuelpump": ComponentIcon(kind: .pump, active: active)
-        case "priming": ComponentIcon(kind: .priming, active: active)
-        case "bolt": ComponentIcon(kind: .glowPlug, active: active)
-        case "wind": ComponentIcon(kind: .purge, active: active)
-        default: Image(systemName: symbol).font(.title2).frame(width: 40, height: 40)
-        }
-    }
-    private var caption: some View {
-        VStack(alignment: horizontal ? .leading : .center, spacing: 4) {
-            Text(title).font(.subheadline.bold()).multilineTextAlignment(horizontal ? .leading : .center)
-                .foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
-            Text(detail).font(.caption).foregroundStyle(active ? accent : Color.secondary)
-                .multilineTextAlignment(horizontal ? .leading : .center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
     var body: some View {
-        Group {
-            if horizontal {
-                HStack(spacing: 10) {
-                    icon.foregroundStyle(active ? accent : Color.gray)
-                    caption
-                    Spacer(minLength: 0)
-                }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-            } else {
-                VStack(spacing: 6) {
-                    icon.foregroundStyle(active ? accent : Color.gray)
-                    caption
-                }.padding(.horizontal, 4).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity)
-            }
-        }.background(background, in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.06), lineWidth: 1) }
+        let u = layout.x
+        let v = layout.y
+        VStack(spacing: 0) {
+            Text("Работа отопителя")
+                .font(.system(size: 42 * u, weight: .bold))
+                .padding(.leading, 16 * u).padding(.top, 7 * v)
+                .frame(maxWidth: .infinity, minHeight: 110 * v, alignment: .leading)
+            HStack(spacing: 16 * u) {
+                tile("Насос", .pump, pump, "fuelpump", 132)
+                tile("Вентилятор", .fan, fan, "fan", 103)
+                tile("Свеча накала", .glowPlug, glowPlug, "bolt", 108)
+            }.frame(height: 206 * v)
+            HStack(spacing: 14 * u) {
+                if let togglePriming {
+                    Button(action: togglePriming) {
+                        tile("Прокачка топлива", .priming, priming ? .running : .standby, "priming", 100)
+                    }.buttonStyle(.plain).frame(maxWidth: .infinity)
+                        .accessibilityLabel("Прокачка топлива")
+                        .accessibilityValue(priming ? "Демо · работает" : "Демо · выключена")
+                        .accessibilityIdentifier("demoPriming")
+                        .accessibilityHint("Переключить анимацию прокачки в демо")
+                } else {
+                    tile("Прокачка топлива", .priming, .notReported, "priming", 100)
+                }
+                tile("Продувка", .purge, purge, "wind", 108)
+            }.frame(height: 201 * v).padding(.top, 18 * v)
+        }
+    }
+
+    private func tile(_ title: String, _ kind: ComponentIcon.Kind, _ reading: Reading,
+                      _ id: String, _ side: CGFloat) -> some View {
+        let tint = reading == .fault ? Color.red : (reading.active ? DashboardLayout.orange : Color.white)
+        return VStack(spacing: 7 * layout.y) {
+            ComponentIcon(kind: kind, active: reading.active, side: side * min(layout.x, 1.13 * layout.y))
+                .foregroundStyle(tint)
+                .frame(height: 98 * layout.y)
+            Text(title).font(.system(size: 32 * layout.x))
+                .lineLimit(1).minimumScaleFactor(0.65)
+        }.padding(.horizontal, 5 * layout.x).padding(.bottom, 7 * layout.y)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            .background(DashboardLayout.graphite, in: RoundedRectangle(cornerRadius: layout.radius))
+            .opacity(reading == .noData ? 0.61 : 1)
+            .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: title))
+            .accessibilityValue(reading.label).accessibilityIdentifier("component-" + id)
     }
 }
