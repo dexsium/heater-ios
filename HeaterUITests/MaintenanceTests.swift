@@ -10,6 +10,20 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(app.frame.contains(version.frame))
     }
 
+    func testNoticeBellOpensAndDismisses() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api"]
+        app.launch()
+        let button = app.buttons["inboxBell"]
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        button.tap()
+        let done = app.buttons["Готово"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        capture("10-inbox")
+        done.tap()
+        XCTAssertTrue(button.waitForExistence(timeout: 8))
+    }
+
     func testBlockedUpdateCanRecoverWithoutStartingInstallation() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-ota-fixture", "-ui-ota-reset", "-ui-ota-blocked"]

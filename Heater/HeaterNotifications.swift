@@ -1,7 +1,7 @@
 import Foundation
 import UserNotifications
 
-enum NoticeKind: String, CaseIterable {
+enum NoticeKind: String, CaseIterable, Codable {
     case started, stopping, stopped, error, lost, restored, lowVoltage, schedule
     var title: String {
         switch self {
@@ -38,7 +38,7 @@ enum NoticeKind: String, CaseIterable {
         let error = status?.russianError != nil ? status?.errorName : nil
         let current = Observation(connected: connected, state: state, error: error)
         defer { previous[device.id] = current }
-        guard let old = previous[device.id] else { return }
+        let old = previous[device.id] ?? Observation(connected: connected, state: state, error: nil)
         if connected && !old.connected { send(.restored, device: device, body: "Отопитель снова отвечает.") }
         if let voltage = status?.displayVoltage {
             if voltage >= 12 { low.remove(device.id) }
@@ -64,6 +64,8 @@ enum NoticeKind: String, CaseIterable {
     }
 
     private func send(_ kind: NoticeKind, device: SavedDevice, body: String) {
+        let system = UserDefaults.standard.bool(forKey: kind.key(for: device.id))
+        NotificationInbox.shared.record(kind, device: device, text: body, announce: !system)
         guard !PushDelivery.shared.registered.contains(device.id),
               UserDefaults.standard.bool(forKey: kind.key(for: device.id)) else { return }
         let content = UNMutableNotificationContent()

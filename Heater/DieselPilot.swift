@@ -246,7 +246,10 @@ struct DieselPilotAPI: HeaterAPI {
     func deselect(_ id: UUID) {
         if screenID == id { screenID = UUID() }
     }
-    func activate(_ id: UUID) { screenID = id }
+    func activate(_ id: UUID) {
+        if screenID != id { status = nil; moduleOnline = false }
+        screenID = id
+    }
     func select(_ id: UUID) {
         screenID = id
         localRoute = false
@@ -333,6 +336,10 @@ struct DieselPilotAPI: HeaterAPI {
                 status = next; moduleOnline = true
                 observe(device: device, status: next)
                 if next.confirms(value, from: current, desiredMode: desiredMode) { return }
+            }
+            else if stillSelected() && !Task.isCancelled {
+                status = nil
+                moduleOnline = false
             }
             if ProcessInfo.processInfo.systemUptime >= deadline { break }
         }

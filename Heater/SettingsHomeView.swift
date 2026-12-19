@@ -210,10 +210,21 @@ private struct NotificationSettingsView: View {
     @ObservedObject private var pushes = PushDelivery.shared
     let deviceID: UUID
     @State private var choices: [String: Bool] = [:]
+    @State private var inbox: [String: Bool] = [:]
     @State private var warning: String?
     var body: some View {
         Form {
-            Section {
+            Section("В приложении") {
+                ForEach(NoticeKind.allCases, id: \.rawValue) { kind in
+                    Toggle(kind.title, isOn: Binding(get: { inbox[kind.rawValue] ?? kind.enabled(deviceID) }, set: { enabled in
+                        inbox[kind.rawValue] = enabled
+                        UserDefaults.standard.set(enabled, forKey: kind.inboxKey(deviceID))
+                    }))
+                }
+                Text("Колокольчик на экране «Мои устройства» открывает список уведомлений. События с сервера появятся и после перезапуска приложения.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Уведомления iPhone") {
                 ForEach(NoticeKind.allCases, id: \.rawValue) { kind in
                     Toggle(kind.title, isOn: Binding(get: { choices[kind.rawValue] ?? false }, set: { enabled in
                         if !enabled {

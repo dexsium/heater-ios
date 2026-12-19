@@ -204,7 +204,7 @@ final class CloudClient {
         if response.statusCode == 404 { throw Failure.notFound }
         if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
         if path.hasSuffix("/firmware"), response.statusCode == 409 { throw Failure.conflict }
-        guard (200..<300).contains(response.statusCode), data.count <= 16_384 else {
+        guard (200..<300).contains(response.statusCode), data.count <= (["/activity", "/schedule"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384) else {
             throw Failure.response
         }
         return try JSONDecoder().decode(T.self, from: data)

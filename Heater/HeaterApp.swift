@@ -15,7 +15,7 @@ import Combine
         _store = StateObject(wrappedValue: HeaterStore())
     }
     var body: some Scene {
-        WindowGroup { FirmwareHost().environmentObject(store)
+        WindowGroup { FirmwareHost().modifier(InboxOverlay()).environmentObject(store)
             .task(id: pushes.token) { await pushes.syncAll(store) }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 Task { await pushes.syncAll(store) }
@@ -57,6 +57,7 @@ struct DeviceList: View {
                 }.padding()
             }.background(Color.black).navigationTitle("Мои устройства")
                 .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { InboxBell() }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showingDemo = true } label: {
                             Text("Демо")

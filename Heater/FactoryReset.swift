@@ -145,6 +145,7 @@ extension HeaterStore {
             try? CloudTokenStore.remove(account: LANSession.account(cloudID))
             Task { await PushDelivery.shared.sync(device, store: self) }
         }
+        NotificationInbox.shared.remove(id)
         devices.removeAll { $0.id == id }
         for kind in NoticeKind.allCases { UserDefaults.standard.removeObject(forKey: kind.key(for: id)) }
         status = nil
