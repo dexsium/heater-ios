@@ -65,6 +65,21 @@ final class MeasurementHistoryTests: XCTestCase {
         XCTAssertNil(status.sht31?.humidity)
     }
 
+    func testDayAtThreeSecondCadencePreservesPeaksAndSelection() {
+        let midnight = Date(timeIntervalSince1970: 0)
+        var rows = [SensorReading]()
+        for i in 0..<28800 {
+            let t = i == 1081 ? -12.3 : (i == 1084 ? 29.7 : 17.0)
+            rows.append(SensorReading(time: midnight.addingTimeInterval(Double(i) * 3),
+                                      temperature: t, humidity: 45))
+        }
+        let day = MeasurementDay(rows, day: DateInterval(start: midnight, duration: 86400))
+        XCTAssertLessThanOrEqual(day.temperature.points.count, 410 * 4)
+        XCTAssertEqual(day.temperature.points.map(\.y).min(), -12.3)
+        XCTAssertEqual(day.temperature.points.map(\.y).max(), 29.7)
+        XCTAssertEqual(day.nearest(midnight.addingTimeInterval(3 * 1337 + 0.4)), 1337)
+    }
+
     func testBothFractionalExtremesStayInBounds() {
         let start = Date()
         let data = MeasurementDay([
