@@ -15,7 +15,6 @@ struct DashboardClimateView: View {
             Button { openHistory?() } label: {
                 sensor(scale).contentShape(Circle())
             }.buttonStyle(.plain).disabled(openHistory == nil)
-                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Наш пульт. История измерений")
                 .accessibilityValue(Text(climate.controller == nil ? "Нет данных" :
                     climate.controllerTemperature + ", " + climate.controllerHumidity))

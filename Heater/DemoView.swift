@@ -44,15 +44,24 @@ struct DemoView: View {
     @State private var lastDashboard = DemoPage.off
     @State private var showPages = false
     @State private var showHistory = false
+    #if DEBUG
+    @State private var sampleIndex = 0
+    private let sampleValues: [Double] = [10, 22, 30, -5]
+    #endif
     private var previewTemperature: Double {
         #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-ui-preview-dashboard") && page == .off { return -5 }
-        if previewCapture, let index = args.firstIndex(of: "-ui-history-screenshot"), args.indices.contains(index + 1) {
-            return Double(args[index + 1]) ?? 10
-        }
+        if ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard") && page == .off { return -5 }
+        if previewCapture { return sampleValues[sampleIndex] }
         #endif
         return 10
+    }
+    private var nextTestSample: (() -> Void)? {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-history-screenshot") {
+            return { sampleIndex = (sampleIndex + 1) % sampleValues.count }
+        }
+        #endif
+        return nil
     }
     private var previewCapture: Bool {
         #if DEBUG
@@ -244,7 +253,7 @@ struct DemoView: View {
             voltage: fresh ? (idle ? "13,0 В" : "12,6 В") : nil,
             fault: demoFaultState, openFaultGuide: { showFaultGuide = true },
             back: { dismiss() }, settings: { lastDashboard = page; page = .settings },
-            screens: previewCapture ? nil : { showPages = true },
+            screens: previewCapture ? nil : { showPages = true }, attach: nextTestSample,
             openHistory: { showHistory = true }, notice: { EmptyView() }, power: { demoPower(layout) }
         )
     }

@@ -205,20 +205,17 @@ final class MaintenanceTests: XCTestCase {
 
     func testControllerHistory() {
         let app = XCUIApplication()
-        func screen(_ temperature: String) {
-            app.launchArguments = ["-ui-test-empty", "-ui-history-screenshot", temperature]
-            app.launch()
-            let demo = app.buttons["openDemo"]
-            XCTAssertTrue(demo.waitForExistence(timeout: 15))
-            demo.tap()
-            let dial = app.buttons["openMeasurementHistory"]
-            XCTAssertTrue(dial.waitForExistence(timeout: 10))
-            XCTAssertEqual(dial.label, "Наш пульт. История измерений")
-            XCTAssertFalse(app.buttons["Увеличить"].isEnabled)
-            capture("dial-" + temperature)
-        }
-        screen("10")
-        app.buttons["openMeasurementHistory"].tap()
+        app.launchArguments = ["-ui-test-empty", "-ui-history-screenshot"]
+        app.launch()
+        let demo = app.buttons["openDemo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let dial = app.buttons["openMeasurementHistory"]
+        XCTAssertTrue(dial.waitForExistence(timeout: 12))
+        XCTAssertEqual(dial.label, "Наш пульт. История измерений")
+        XCTAssertFalse(app.buttons["Увеличить"].isEnabled)
+        capture("dial-10")
+        dial.tap()
         let reading = app.descendants(matching: .any)["historyReading"]
         let temperature = app.descendants(matching: .any)["temperatureChart"]
         let humidity = app.descendants(matching: .any)["humidityChart"]
@@ -249,12 +246,12 @@ final class MaintenanceTests: XCTestCase {
         capture("history-empty")
         app.buttons["historyBack"].tap()
         XCTAssertTrue(app.buttons["openMeasurementHistory"].waitForExistence(timeout: 6))
-        app.terminate()
-        screen("22")
-        app.terminate()
-        screen("30")
-        app.terminate()
-        screen("-5")
+        for number in ["22", "30", "-5"] {
+            app.buttons["attachTestSensor"].tap()
+            expectation(for: NSPredicate(format: "value BEGINSWITH %@", number), evaluatedWith: dial)
+            waitForExpectations(timeout: 8)
+            capture("dial-" + number)
+        }
         app.buttons["Запустить отопитель"].tap()
         XCTAssertTrue(app.buttons["Показать работу"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Увеличить"].isEnabled)
