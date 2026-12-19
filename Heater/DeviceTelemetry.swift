@@ -342,6 +342,45 @@ struct V1TemperatureCheck {
     }
 }
 
+/// Freeze the server's signed number and the exact dashboard string from the same reply.
+/// A stale value or a missing sensor must not be reported as zero.
+struct RemoteRoomSample {
+    let time: Date
+    let mode: String
+    let server: Int?
+    let dashboard: String
+    let age: Int?
+    let sequence: UInt64?
+
+    init(_ response: CloudDeviceStatus, time: Date = .now) {
+        self.time = time
+        guard let status = try? response.onlineReading(), status.version == "V1", status.fresh else {
+            mode = !response.online ? "Пульт не в сети" : "Нет свежего ответа V1"
+            server = nil
+            dashboard = "—"
+            age = nil
+            sequence = nil
+            return
+        }
+        mode = status.russianState
+        age = status.v1RoomAgeMs
+        sequence = status.radioSeq
+        server = age == nil ? nil : response.ambient.flatMap { Int(exactly: $0) }
+        dashboard = DashboardClimate(status: status).roomTemperature
+    }
+
+    var serverText: String { server.map { "\($0) °C" } ?? "—" }
+    var timestamp: String { time.formatted(date: .omitted, time: .standard) }
+    var details: String {
+        let duration = age.map { String(format: "%.1f с", locale: Locale(identifier: "ru_RU"), Double($0) / 1000) }
+        let frame = sequence.map { " · кадр \($0)" } ?? ""
+        return (duration.map { "Давность " + $0 } ?? "Нет свежего замера") + frame
+    }
+    var report: String {
+        "\(timestamp) · \(mode)\nСервер \(serverText) · Карточка \(dashboard)\n\(details)"
+    }
+}
+
 struct RadioDiagnostics: Codable, Equatable {
     let chip: String
     let paired, searching: Bool

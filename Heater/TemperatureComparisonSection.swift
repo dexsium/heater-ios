@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Explicit, read-only comparison. Never feed an HTTP sample into cloud controls.
 struct TemperatureComparisonSection: View {
@@ -11,7 +12,7 @@ struct TemperatureComparisonSection: View {
     private let count = 3
 
     var body: some View {
-        Section("Сверка температуры в помещении") {
+        Section("Сверка по домашнему Wi‑Fi") {
             if runID != nil {
                 HStack {
                     ProgressView()
@@ -113,6 +114,112 @@ struct TemperatureComparisonSection: View {
             let (local, cloud) = await (direct, remote)
             guard !Task.isCancelled, runID == id else { return }
             results.append(V1TemperatureCheck(local: local, cloud: cloud))
+        }
+    }
+}
+
+/// Read-only mobile diagnostics. Never query a LAN address or send a heater command.
+struct InternetTemperatureSection: View {
+    @EnvironmentObject private var store: HeaterStore
+    @Environment(\.scenePhase) private var phase
+    let device: SavedDevice
+    @State private var run: UUID?
+    @State private var samples: [RemoteRoomSample] = []
+    @State private var minimum: String?
+    @State private var issue: String?
+    @State private var copied = false
+
+    var body: some View {
+        Section("Температура через интернет") {
+            if run == nil {
+                Button {
+                    samples = []
+                    minimum = nil
+                    issue = nil
+                    copied = false
+                    run = UUID()
+                } label: {
+                    Label(samples.isEmpty ? "Проверить через интернет" : "Проверить ещё раз",
+                          systemImage: "antenna.radiowaves.left.and.right")
+                }.accessibilityIdentifier("checkRoomOverInternet")
+            } else {
+                HStack {
+                    ProgressView()
+                    Text("Получено \(samples.count) из 3").monospacedDigit()
+                    Spacer()
+                    Button("Отменить") { run = nil }.buttonStyle(.borderless)
+                }
+            }
+            if let issue { Text(issue).foregroundStyle(.secondary).font(.footnote) }
+            if let minimum {
+                LabeledContent("Минимум за сутки", value: minimum).monospacedDigit()
+            }
+            ForEach(samples.indices, id: \.self) { index in
+                let row = samples[index]
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(row.timestamp) · \(row.mode)").font(.subheadline.weight(.semibold))
+                    LabeledContent("Сервер", value: row.serverText)
+                    LabeledContent("На карточке", value: row.dashboard)
+                    Text(row.details).font(.caption).foregroundStyle(.secondary)
+                }.monospacedDigit()
+            }
+            if run == nil, !samples.isEmpty {
+                Button {
+                    let lines = ["Температура V1", minimum.map { "Минимум за сутки " + $0 }].compactMap { $0 }
+                    UIPasteboard.general.string = (lines + samples.map(\.report)).joined(separator: "\n")
+                    copied = true
+                } label: {
+                    Label(copied ? "Скопировано" : "Скопировать замеры",
+                          systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+            }
+            Text(samples.isEmpty
+                 ? "Получим три ответа сервера. Подключаться к Wi‑Fi пульта не нужно."
+                 : "Сравниваем ответ сервера и текст карточки для одного замера. Показания штатного брелока через интернет недоступны.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .task(id: run) {
+            guard let id = run else { return }
+            await measure(id)
+        }
+        .onChange(of: phase) { _, phase in if phase != .active { run = nil } }
+        .onDisappear { run = nil }
+    }
+
+    @MainActor private func measure(_ id: UUID) async {
+        defer { if run == id { run = nil } }
+        guard let (client, cloudID) = try? store.cloudClient(for: device) else {
+            issue = "Не удалось подключиться к серверу. Проверьте привязку."
+            return
+        }
+        func current() -> Bool {
+            !Task.isCancelled && run == id &&
+                store.devices.contains { $0.id == device.id && $0.cloudDeviceID == cloudID }
+        }
+        async let history = try? client.activity(deviceID: cloudID)
+        for index in 0..<3 {
+            if index > 0 {
+                do { try await Task.sleep(for: .milliseconds(3500)) } catch { return }
+            }
+            guard current() else { return }
+            let reply = try? await client.status(deviceID: cloudID)
+            guard current() else { return }
+            if let reply {
+                samples.append(RemoteRoomSample(reply))
+            } else {
+                issue = "Не все ответы получены. Проверьте доступ к серверу."
+            }
+        }
+        let data = await history
+        guard current() else { return }
+        if let lowest = data?.points.compactMap({ point -> (Int, Int)? in
+            guard let value = point.ambient, let degrees = Int8(exactly: value) else { return nil }
+            return (Int(degrees), point.at)
+        }).min(by: { $0.0 < $1.0 }) {
+            let time = Date(timeIntervalSince1970: Double(lowest.1)).formatted(date: .omitted, time: .shortened)
+            minimum = "\(lowest.0) °C · \(time)"
+        } else {
+            minimum = "Нет данных"
         }
     }
 }

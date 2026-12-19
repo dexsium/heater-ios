@@ -62,6 +62,10 @@ struct CheckDeviceTelemetry {
                 let input = idlePacket.replacingOccurrences(of: "OFF", with: mode)
                     .replacingOccurrences(of: #""ambient":-2"#, with: #""ambient":\#(degrees).0"#)
                 let local = try decoder.decode(HeaterStatus.self, from: Data(input.utf8))
+                let reply = try decoder.decode(CloudDeviceStatus.self, from: Data(input.utf8))
+                let probe = RemoteRoomSample(reply)
+                precondition(probe.server == degrees && probe.dashboard == probe.serverText)
+                precondition(probe.report.contains("\(degrees) °C"))
                 for value in [local, try cloud(input)] {
                     let dashboard = DashboardClimate(status: value)
                     precondition(dashboard.roomTemperature == "\(degrees) °C")
@@ -69,6 +73,9 @@ struct CheckDeviceTelemetry {
                 }
                 let stale = try cloud(input.replacingOccurrences(of: #""ambient":20,"voltage""#, with: #""ambient":30000,"voltage""#))
                 precondition(DashboardClimate(status: stale).roomTemperature == "—")
+                let offline = input.replacingOccurrences(of: #""online":true"#, with: #""online":false"#)
+                let noReading = RemoteRoomSample(try decoder.decode(CloudDeviceStatus.self, from: Data(offline.utf8)))
+                precondition(noReading.dashboard == "—" && noReading.server == nil)
             }
         }
         print("V1 signed room readings, zero and stale readings passed locally and through relay JSON")
