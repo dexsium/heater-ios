@@ -51,6 +51,11 @@ struct FirmwareInfo: Decodable, Equatable {
         }
     }
 
+    var confirmedInstallation: Bool {
+        guard phase == "installed", failure == nil, let installed else { return false }
+        return installed == (target ?? latest)
+    }
+    var transferPercent: Int { min(99, max(0, progress)) }
     var installing: Bool { phase == "sending" || phase == "rebooting" }
     var needsRecovery: Bool {
         newer != nil && !installing && reason == "busy" && commandPending == true
@@ -81,7 +86,7 @@ struct FirmwareInfo: Decodable, Equatable {
         case "unsafe": return "Нужны свежие данные и устойчивое состояние без ошибок. До сборки 21 обновление возможно только после остановки отопителя."
         case "busy": return "Пульт занят выполнением команды или настройкой. Приложение повторит проверку автоматически."
         case "empty": return "На сервере пока нет опубликованной прошивки."
-        case "current": return phase == "installed" ? "Обновление установлено" : "Установлена актуальная версия"
+        case "current": return confirmedInstallation ? "Обновление завершено" : "Установлена актуальная версия"
         default:
             return offer == nil ? "Проверьте состояние пульта." : "Доступно обновление"
         }

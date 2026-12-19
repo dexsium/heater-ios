@@ -88,12 +88,22 @@ final class MaintenanceTests: XCTestCase {
             XCTAssertTrue(badge.waitForExistence(timeout: 8))
             XCTAssertTrue(badge.label.contains("82"))
             app.terminate()
+            app.launchArguments = arguments + ["-ui-ota-reboot"]
+            app.launch()
+            XCTAssertTrue(app.staticTexts["restartElapsed"].waitForExistence(timeout: 15))
+            XCTAssertTrue(ring.waitForExistence(timeout: 5))
+            XCTAssertTrue(ring.label.contains("Перезапуск"))
+            XCTAssertFalse(ring.label.contains("100"))
+            XCTAssertFalse(app.staticTexts["firmwareResultTitle"].exists)
+            capture("13-device-restarting")
+            app.terminate()
         }
         app.launchArguments = arguments + [failed ? "-ui-ota-failed" : "-ui-ota-complete"]
         app.launch()
         let title = app.staticTexts["firmwareResultTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 15))
-        XCTAssertEqual(title.label, failed ? "Не удалось обновить пульт" : "Обновление установлено")
+        XCTAssertEqual(title.label, failed ? "Не удалось обновить пульт" : "Обновление завершено")
+        XCTAssertEqual(app.descendants(matching: .any)["firmwareDial"].label.contains("100"), !failed)
         XCTAssertTrue(app.staticTexts["Тестовый отопитель"].exists)
         if failed {
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "потерял связь")).firstMatch.exists)
@@ -131,7 +141,7 @@ final class MaintenanceTests: XCTestCase {
         let confirm = app.alerts.buttons["Установить"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
-        XCTAssertTrue(app.staticTexts["Обновление установлено"].waitForExistence(timeout: 18))
+        XCTAssertTrue(app.staticTexts["Обновление завершено"].waitForExistence(timeout: 22))
         XCTAssertFalse(install.exists)
         capture("06-ota-installed")
     }

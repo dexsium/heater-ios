@@ -282,8 +282,15 @@ struct Dashboard: View {
                         }
                         LiveIndicatorGrid(status: store.moduleOnline ? store.status : nil)
                         if updates.pending(deviceID) && !canStopWhileUpdating {
-                            Text(updates.states[deviceID]?.phase == "rebooting" ? "Восстанавливаем связь с пультом" : "Обновляется прошивка пульта")
-                                .font(.headline).foregroundStyle(amber)
+                            Group {
+                                if updates.errors[deviceID] != nil {
+                                    Text("Проверяем связь с сервером")
+                                } else if let restart = updates.restart(deviceID) {
+                                    FirmwareRestartLabel(restart: restart)
+                                } else {
+                                    Text("Обновляется прошивка пульта")
+                                }
+                            }.font(.headline).foregroundStyle(amber)
                                 .frame(maxWidth: .infinity, minHeight: 50)
                                 .background(panel, in: RoundedRectangle(cornerRadius: 14))
                         } else if store.status?.fresh == true && store.status?.state == "OFF" {

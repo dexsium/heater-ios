@@ -333,7 +333,7 @@ struct DemoView: View {
     private var demoFirmware: FirmwareInfo { demoStatus(at: Date()) }
     private func demoStatus(at time: Date) -> FirmwareInfo {
         let elapsed = demoUpdateStarted.map { max(0, time.timeIntervalSince($0)) } ?? 0
-        let done = elapsed >= 5
+        let done = elapsed >= 9
         let latest = FirmwareInfo.Release(version: "1.5.0", build: 5)
         let phase = done ? "installed" : (demoUpdateStarted == nil ? "idle" : (elapsed >= 3 ? "rebooting" : "sending"))
         return FirmwareInfo(installed: done ? latest : .init(version: "1.5.0", build: 4),
@@ -345,8 +345,13 @@ struct DemoView: View {
         NavigationLink {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
                 let info = demoStatus(at: context.date)
+                let restart = demoUpdateStarted.flatMap { start -> FirmwareRestart? in
+                    guard info.phase == "rebooting" else { return nil }
+                    return FirmwareRestart(began: start.addingTimeInterval(3),
+                        online: context.date.timeIntervalSince(start) >= 5 ? start.addingTimeInterval(5) : nil)
+                }
                 FirmwareScreen(name: name, demo: true, info: info, error: nil, pending: info.installing,
-                               sending: false, refresh: {}, install: { _, _ in demoUpdateStarted = Date() })
+                               restart: restart, sending: false, refresh: {}, install: { _, _ in demoUpdateStarted = Date() })
             }
         } label: {
             Label("Обновление прошивки", systemImage: "arrow.down.circle")

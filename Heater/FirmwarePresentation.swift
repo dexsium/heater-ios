@@ -38,21 +38,26 @@ private struct FirmwareOverlay: View {
                 Spacer()
                 ScrollView {
                     VStack(spacing: 20) {
-                        FirmwareDial(phase: info.phase, percent: info.progress)
+                        FirmwareProgressPanel(info: info, pending: true, restart: updates.restart(id),
+                                              disconnected: updates.errors[id] != nil)
                         Text("Идёт обновление").font(.title.bold()).accessibilityIdentifier("resumedFirmwareTitle")
                         Text(store.devices.first { $0.id == id }?.name ?? "Отопитель")
                             .font(.title2.weight(.semibold))
                         if let target = info.target ?? info.latest {
                             Text(target.label).foregroundStyle(glow).font(.headline)
                         }
-                        Text(updates.errors[id] ?? info.message).foregroundStyle(.secondary)
+                        if let error = updates.errors[id] {
+                            Text(error).foregroundStyle(.secondary)
+                        } else if info.phase != "rebooting" || info.runningTransfer == true {
+                            Text(info.message).foregroundStyle(.secondary)
+                        }
                         Text("Можно закрыть приложение. Не отключайте питание пульта.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 24)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
-                .frame(maxHeight: 490)
+                .frame(maxHeight: 565)
                 Spacer()
                 Button("Свернуть") { updates.resumedID = nil }.buttonStyle(ActionStyle()).padding()
             }
@@ -77,7 +82,13 @@ struct FirmwareBadge: View {
                     } else {
                         Image(systemName: "arrow.down.circle.fill")
                     }
-                    Text(title(info, ongoing: ongoing)).font(.subheadline.weight(.semibold))
+                    Group {
+                        if ongoing, updates.errors[deviceID] == nil, let restart = updates.restart(deviceID) {
+                            FirmwareRestartLabel(restart: restart)
+                        } else {
+                            Text(title(info, ongoing: ongoing))
+                        }
+                    }.font(.subheadline.weight(.semibold))
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").font(.caption.bold())
                 }
@@ -95,7 +106,7 @@ struct FirmwareBadge: View {
         if ongoing {
             if updates.errors[deviceID] != nil { return "Уточняем ход обновления" }
             if info?.phase == "rebooting" { return "Пульт перезапускается" }
-            if let info, info.phase == "sending" { return "Обновление · \(info.progress) %" }
+            if let info, info.phase == "sending" { return "Обновление · \(info.transferPercent) %" }
             return "Проверяем установку"
         }
         if info?.reason == "usb" { return "Обновление по USB" }
@@ -115,7 +126,7 @@ struct FirmwareDevicePage: View {
                 updates.errors[deviceID] == nil && updates.states[deviceID]?.waitingForReadiness == true
             FirmwareScreen(name: device.name, demo: false, info: updates.states[deviceID],
                            error: updates.errors[deviceID], pending: updates.pending(deviceID),
-                           sending: updates.submittingCommand(deviceID),
+                           restart: updates.restart(deviceID), sending: updates.submittingCommand(deviceID),
                            refresh: { await updates.refresh(device, store: store) },
                            install: { release, live in await updates.install(release, on: device, store: store, live: live) },
                            restore: { await updates.restoreForUpdate(device, store: store) })
@@ -160,6 +171,7 @@ struct FirmwareScreen: View {
     let info: FirmwareInfo?
     let error: String?
     let pending: Bool
+    var restart: FirmwareRestart? = nil
     let sending: Bool
     let refresh: @MainActor () async -> Void
     let install: @MainActor (FirmwareInfo.Release, Bool) async -> Void
@@ -174,9 +186,8 @@ struct FirmwareScreen: View {
     var body: some View {
         List {
             if demo { Text("ДЕМО · Обновление имитируется").foregroundStyle(glow) }
-            if pending || (info?.phase == "installed" && info?.newer == nil) || info?.phase == "failed" {
-                FirmwareDial(phase: pending ? (info?.installing == true ? (info?.phase ?? "pending") : "pending") : info?.phase ?? "idle",
-                             percent: info?.progress ?? 0)
+            if pending || (info?.confirmedInstallation == true && info?.newer == nil) || info?.phase == "failed" {
+                FirmwareProgressPanel(info: info, pending: pending, restart: restart, disconnected: error != nil)
                     .frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
             Section(name) {
@@ -190,7 +201,12 @@ struct FirmwareScreen: View {
                 } else if pending && info?.installing != true {
                     ProgressView("Проверяем состояние установки")
                 } else if let info {
-                    Text(info.message)
+                    if info.phase != "rebooting" || info.runningTransfer == true {
+                        Text(info.message)
+                    } else {
+                        Label("Передача прошивки завершена", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green).font(.subheadline)
+                    }
                 } else { ProgressView("Проверяем версию") }
                 if !pending, error == nil, !demo, let restore, info?.needsRecovery == true || restoring {
                     if restoring {
@@ -253,12 +269,69 @@ struct FirmwareScreen: View {
     }
 }
 
+struct FirmwareRestartLabel: View {
+    let restart: FirmwareRestart
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text("Перезапуск · ≈\(restart.estimate(at: context.date)) %").monospacedDigit()
+        }
+    }
+}
+
+private struct FirmwareProgressPanel: View {
+    let info: FirmwareInfo?
+    let pending: Bool
+    let restart: FirmwareRestart?
+    let disconnected: Bool
+
+    var body: some View {
+        if pending, let restart {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let seconds = restart.seconds(at: context.date)
+                let value = restart.estimate(at: context.date)
+                VStack(spacing: 7) {
+                    Text("Этап 2 из 2 · Перезапуск пульта")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(glow)
+                    FirmwareDial(phase: "rebooting", percent: value)
+                    Label(disconnected ? "Ждём связи с сервером" :
+                          (restart.online == nil ? "Ждём ответа пульта" : "Версия получена. Ждём подтверждения"),
+                          systemImage: disconnected ? "wifi.slash" : (restart.online == nil ? "antenna.radiowaves.left.and.right" : "checkmark.circle"))
+                        .font(.headline).multilineTextAlignment(.center)
+                    Text(String(format: "Время ожидания  %02d:%02d", seconds / 60, seconds % 60))
+                        .monospacedDigit().foregroundStyle(.secondary).font(.subheadline)
+                        .accessibilityIdentifier("restartElapsed")
+                    if seconds >= 30 {
+                        Text("Ожидание затянулось. Проверка продолжается автоматически.")
+                            .foregroundStyle(glow).font(.footnote).multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        } else if pending, let info, info.phase == "sending" {
+            VStack(spacing: 7) {
+                Text("Этап 1 из 2 · Передача").foregroundStyle(glow).font(.subheadline.weight(.semibold))
+                FirmwareDial(phase: "sending", percent: info.transferPercent)
+            }
+        } else {
+            FirmwareDial(phase: pending ? "pending" : (info?.confirmedInstallation == true ? "installed" : "failed"),
+                         percent: 0)
+        }
+    }
+}
+
 struct FirmwareDial: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let phase: String
     let percent: Int
     @State private var spin = false
-    private var value: Int { min(max(0, percent), 100) }
+    private var value: Int { phase == "installed" ? 100 : min(max(0, percent), 99) }
+    private var quantified: Bool { phase == "sending" || phase == "rebooting" || phase == "installed" }
+    private var spoken: String {
+        if phase == "rebooting" { return "Перезапуск, оценка \(value) процентов" }
+        if phase == "sending" { return "Передано \(value) процентов" }
+        if phase == "installed" { return "Обновление завершено, 100 процентов" }
+        return active ? "Проверка" : "Ошибка"
+    }
     private var active: Bool { phase != "failed" && phase != "installed" }
     private var color: Color { active ? glow : phase == "installed" ? .green : .red }
 
@@ -266,7 +339,7 @@ struct FirmwareDial: View {
         ZStack {
             Circle().fill(RadialGradient(colors: [color.opacity(0.17), .clear], center: .center, startRadius: 0, endRadius: 82))
             Circle().stroke(color.opacity(0.15), lineWidth: 8)
-            Circle().trim(from: 0, to: phase == "sending" ? CGFloat(value) / 100 : active ? 0.27 : 1)
+            Circle().trim(from: 0, to: quantified ? CGFloat(value) / 100 : active ? 0.27 : 1)
                 .stroke(color, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.6), value: value)
@@ -277,19 +350,27 @@ struct FirmwareDial: View {
                     .padding(-8).rotationEffect(.degrees(spin ? 360 : 0))
                     .onAppear { withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { spin = true } }
             }
-            if phase == "sending" {
-                Text("\(value) %").font(.title.bold().monospacedDigit()).foregroundStyle(glow)
-                    .contentTransition(.numericText()).animation(reduceMotion ? nil : .easeOut, value: value)
-                    .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 10)
+            if quantified {
+                VStack(spacing: 4) {
+                    if phase == "installed" {
+                        Image(systemName: "checkmark").font(.title2.bold())
+                    }
+                    Text("\(value) %").font(.title.bold().monospacedDigit())
+                        .contentTransition(.numericText()).animation(reduceMotion ? nil : .easeOut, value: value)
+                        .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 10)
+                    if phase == "rebooting" {
+                        Text("оценка").font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                }.foregroundStyle(color)
             } else {
-                Image(systemName: active ? "arrow.triangle.2.circlepath" : phase == "installed" ? "checkmark" : "exclamationmark")
+                Image(systemName: active ? "arrow.triangle.2.circlepath" : "exclamationmark")
                     .font(.system(size: 48, weight: .semibold)).foregroundStyle(color)
                     .transition(.scale.combined(with: .opacity))
             }
         }
         .frame(width: 144, height: 144).padding(.vertical, 14)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(phase == "sending" ? "Передано \(value) процентов" : active ? "Проверка" : phase == "installed" ? "Готово" : "Ошибка")
+        .accessibilityLabel(spoken)
         .accessibilityIdentifier("firmwareDial")
     }
 }
@@ -306,9 +387,9 @@ private struct FirmwareResult: View {
             Spacer()
             ScrollView {
                 VStack(spacing: 18) {
-                    FirmwareDial(phase: notice.failure == nil ? "installed" : "failed", percent: 100)
+                    FirmwareDial(phase: notice.failure == nil ? "installed" : "failed", percent: 0)
                         .scaleEffect(presented || reduceMotion ? 1 : 0.75)
-                    Text(notice.failure == nil ? "Обновление установлено" : "Не удалось обновить пульт")
+                    Text(notice.failure == nil ? "Обновление завершено" : "Не удалось обновить пульт")
                         .font(.title.bold()).accessibilityIdentifier("firmwareResultTitle")
                     Text(name).font(.title2.weight(.semibold))
                     Text(notice.target.label).foregroundStyle(glow).font(.headline)

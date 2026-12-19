@@ -99,6 +99,64 @@ final class FirmwareTests: XCTestCase {
         XCTAssertTrue(failed.message.contains("потерял связь"))
     }
 
+    @MainActor func testRestartSurvivesRelaunchAndRequiresConfirmedBuild() throws {
+        let suite = "restart-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = UUID(), start = Date(timeIntervalSince1970: 12345)
+        let old = FirmwareInfo.Release(version: "1.8.6", build: 27)
+        let next = FirmwareInfo.Release(version: "1.9.0", build: 28)
+        func sample(_ phase: String, _ current: FirmwareInfo.Release, _ attempt: String = "test") -> FirmwareInfo {
+            FirmwareInfo(installed: current, latest: next, phase: phase, reason: nil,
+                         canInstall: false, progress: 100, attempt: attempt, target: next)
+        }
+        let tracker = FirmwareTracker(defaults: defaults)
+        XCTAssertLessThan(sample("sending", old).transferPercent, 100)
+        tracker.receive(sample("rebooting", old), for: id, now: start)
+        let waiting = try XCTUnwrap(tracker.restart(id))
+        XCTAssertNil(waiting.online)
+        XCTAssertGreaterThan(waiting.estimate(at: start.addingTimeInterval(6)), waiting.estimate(at: start))
+        XCTAssertLessThan(waiting.estimate(at: start.addingTimeInterval(155)), 60)
+        let reopened = FirmwareTracker(defaults: defaults)
+        XCTAssertEqual(reopened.restart(id), waiting)
+        let connected = start.addingTimeInterval(7)
+        reopened.receive(sample("rebooting", next), for: id, now: connected)
+        reopened.receive(sample("rebooting", next), for: id, now: start.addingTimeInterval(10))
+        let resumed = FirmwareTracker(defaults: defaults)
+        let checking = try XCTUnwrap(resumed.restart(id))
+        XCTAssertEqual(checking.began, start)
+        XCTAssertEqual(checking.online, connected)
+        XCTAssertEqual(checking.seconds(at: start.addingTimeInterval(10)), 10)
+        XCTAssertEqual(checking.seconds(at: start.addingTimeInterval(-10)), 0)
+        XCTAssertEqual(checking.estimate(at: connected), 60)
+        XCTAssertGreaterThan(checking.estimate(at: connected.addingTimeInterval(8)), 60)
+        XCTAssertLessThan(checking.estimate(at: connected.addingTimeInterval(3600)), 100)
+        XCTAssertNil(resumed.notice)
+        resumed.receive(sample("installed", next, "previous"), for: id, now: connected)
+        resumed.receive(sample("installed", old), for: id, now: connected)
+        XCTAssertNil(resumed.notice)
+        XCTAssertTrue(resumed.pending(id))
+        resumed.receive(sample("installed", next), for: id, now: start.addingTimeInterval(22))
+        XCTAssertEqual(resumed.notice?.target, next)
+        XCTAssertNil(resumed.notice?.failure)
+        XCTAssertNil(resumed.restart(id))
+        XCTAssertFalse(resumed.pending(id))
+    }
+
+    @MainActor func testFailureWinsEvenIfTrialBuildReportedItsNumber() throws {
+        let suite = "restart-failed-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tracker = FirmwareTracker(defaults: defaults)
+        let id = UUID(), next = FirmwareInfo.Release(version: "1.9.0", build: 28)
+        tracker.receive(FirmwareInfo(installed: next, latest: next, phase: "rebooting", reason: nil,
+                        canInstall: false, progress: 100, attempt: "test", target: next), for: id)
+        tracker.receive(FirmwareInfo(installed: next, latest: next, phase: "failed", reason: nil,
+                        canInstall: false, progress: 100, attempt: "test", target: next, failure: "rollback"), for: id)
+        XCTAssertEqual(tracker.notice?.failure, "rollback")
+        XCTAssertNil(tracker.restart(id))
+    }
+
     func testLegacyDeviceNeedsBootstrap() throws {
         let info = try JSONDecoder().decode(FirmwareInfo.self, from: Data(
             #"{"installed":null,"latest":null,"phase":"idle","reason":"usb","canInstall":false,"progress":0}"#.utf8))

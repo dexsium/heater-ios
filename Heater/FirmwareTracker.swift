@@ -1,11 +1,34 @@
 import SwiftUI
 import Combine
 
+// The relay reports bytes only during transfer. During restart there are two
+// milestones: the target image first reports in, then the relay confirms boot.
+// Elapsed time gives a labelled estimate between them, never a success signal.
+struct FirmwareRestart: Codable, Equatable {
+    let began: Date
+    var online: Date? = nil
+
+    func seconds(at time: Date) -> Int {
+        Int(min(359999, max(0, time.timeIntervalSince(began))))
+    }
+
+    func estimate(at time: Date) -> Int {
+        if let online {
+            let t = max(0, time.timeIntervalSince(online))
+            // The ESP32 requires at least 12 continuous seconds online.
+            return 60 + Int(39 * t / (t + 3))
+        }
+        let t = max(0, time.timeIntervalSince(began))
+        return 1 + Int(59 * t / (t + 6))
+    }
+}
+
 struct FirmwareWatch: Codable {
     let attempt: String
     let target: FirmwareInfo.Release
     let started: Date
     var accepted: Bool
+    var restart: FirmwareRestart? = nil
 }
 
 struct FirmwareNotice: Codable, Identifiable {
@@ -44,6 +67,7 @@ struct FirmwareNotice: Codable, Identifiable {
 
     var notice: FirmwareNotice? { journal.notices.first }
     func pending(_ id: UUID) -> Bool { journal.watches[id] != nil || states[id]?.installing == true }
+    func restart(_ id: UUID) -> FirmwareRestart? { journal.watches[id]?.restart }
     func submittingCommand(_ id: UUID) -> Bool { submitting.contains(id) }
 
     private func save() {
@@ -77,17 +101,24 @@ struct FirmwareNotice: Codable, Identifiable {
             }
             guard let target = state.target ?? watch?.target ?? state.latest else { return }
             let attempt = state.attempt ?? watch?.attempt ?? "legacy-\(target.build)"
-            if watch?.attempt != attempt || watch?.accepted != true {
-                journal.watches[id] = FirmwareWatch(attempt: attempt, target: target, started: now, accepted: true)
+            let same = watch?.attempt == attempt && watch?.target == target && watch?.accepted == true
+            var restart = same ? watch?.restart : nil
+            if state.phase == "rebooting" {
+                if restart == nil { restart = FirmwareRestart(began: now) }
+                if restart?.online == nil, state.installed == target, state.reason != "offline" {
+                    restart?.online = now
+                }
+            } else {
+                restart = nil
+            }
+            if !same || restart != watch?.restart {
+                journal.watches[id] = FirmwareWatch(attempt: attempt, target: target,
+                    started: same ? (watch?.started ?? now) : now, accepted: true, restart: restart)
                 save()
             }
             return
         }
         defer { if resumedID == id { resumedID = nil } }
-        if let watch, state.installed == watch.target, state.reason != "offline" {
-            finish(id, attempt: watch.attempt, target: watch.target, failure: nil)
-            return
-        }
         if let watch, let attempt = state.attempt, attempt != watch.attempt {
             // A stale GET may describe the preceding attempt while POST is in transit.
             if now.timeIntervalSince(watch.started) > 30 {
@@ -96,7 +127,7 @@ struct FirmwareNotice: Codable, Identifiable {
             return
         }
         if let target = state.target ?? watch?.target, let attempt = state.attempt ?? watch?.attempt {
-            if state.phase == "installed" {
+            if state.confirmedInstallation, (watch == nil || watch?.target == target), state.installed == target {
                 finish(id, attempt: attempt, target: target, failure: nil)
                 return
             }
@@ -249,6 +280,10 @@ struct FirmwareNotice: Codable, Identifiable {
             let failed = args.contains("-ui-ota-failed")
             let finished = args.contains("-ui-ota-complete")
             let active = (attempt ?? recorded) != nil
+            if args.contains("-ui-ota-reboot"), active {
+                return FirmwareInfo(installed: target, latest: target, phase: "rebooting", reason: nil,
+                                    canInstall: false, progress: 100, attempt: recorded, target: target)
+            }
             let advanced = args.contains("-ui-ota-advanced")
             if advanced && advancedStarted == nil { advancedStarted = Date() }
             let advancedValue = Date().timeIntervalSince(advancedStarted ?? Date()) >= 12 ? 82 : 73
