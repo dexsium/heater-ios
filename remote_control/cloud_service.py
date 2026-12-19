@@ -243,15 +243,19 @@ class CloudService:
                 attempt = body.get('attempt')
                 if attempt is not None and (not isinstance(attempt, str) or not re.fullmatch('[a-f0-9]{32}', attempt)):
                     raise web.HTTPBadRequest()
-                if set(body) - {'build', 'attempt'} or type(body.get('build')) is not int:
+                live = body.get('live', False)
+                if type(live) is not bool or (live and not attempt):
+                    raise web.HTTPBadRequest()
+                if set(body) - {'build', 'attempt', 'live'} or type(body.get('build')) is not int:
                     raise web.HTTPBadRequest()
                 if attempt and info['attempt'] == attempt:
                     if body['build'] != info['target']['build']:
                         raise web.HTTPConflict()
                     return web.json_response(info, headers={'Cache-Control': 'no-store'})
-                if not info['canInstall'] or body['build'] != info['latest']['build']:
+                permitted = info['canInstallRunning'] if live else info['canInstall']
+                if not permitted or body['build'] != info['latest']['build']:
                     raise web.HTTPConflict()
-                message = self.ota.begin(device, connection[0], self.wall(), attempt)
+                message = self.ota.begin(device, connection[0], self.wall(), attempt, live=live)
                 try:
                     await asyncio.wait_for(connection[1].send_json(message), 2)
                 except (OSError, asyncio.TimeoutError, RuntimeError):
@@ -305,7 +309,8 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
-            if (self.ota.busy(device_id) or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
+            busy = self.ota.busy(device_id) and (desired_on or not self.ota.accepts_stop(device_id))
+            if (busy or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPConflict()
             try:
                 outcome, session_id = self.bridge.request_power(owner_id, device_id, command_id, desired_on)

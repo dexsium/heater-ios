@@ -56,6 +56,46 @@ class OtaTests(unittest.TestCase):
         for change in [dict(state='RUNNING'), dict(state='COOLING'), dict(radio_valid=False)]:
             self.assertEqual(state({**report(paired=True), **change})['reason'], 'unsafe')
 
+    def test_live_requires_fresh_normal_running_state_and_explicit_capability(self):
+        u = self.ota
+        msg = dict(report(paired=True), state='RUNNING', errorName='NORMAL')
+        msg['fw']['live'] = True
+        def state(data, age=0):
+            u.report('d', 's', data, age)
+            return u.describe('d', True, False)
+        for override in (dict(state='COOLING'), dict(state='STARTUP'), dict(errorName='OVERHEAT'),
+                         dict(radio_valid=False), dict(fw=dict(msg['fw'], live=1))):
+            self.assertFalse(state(dict(msg, **override))['canInstallRunning'])
+        self.assertFalse(state(msg, 10000)['canInstallRunning'])
+        self.assertFalse(state(msg)['canInstall'])
+        self.assertTrue(state(msg, 9100)['canInstallRunning'])
+        self.now += 1
+        self.assertFalse(u.describe('d', True, False)['canInstallRunning'])
+        self.assertTrue(state(dict(msg, state='OFF'))['canInstall'])
+        u.disconnect('d')
+        self.assertFalse(u.describe('d', False, False)['canInstallRunning'])
+
+    def test_live_boot_requires_new_radio_even_when_firmware_confirmed(self):
+        u = self.ota
+        msg = dict(report(paired=True), state='RUNNING', errorName='NORMAL')
+        msg['fw'].update(live=True, resume=True)
+        u.report('d', 's', msg, 0)
+        offer = u.begin('d', 's', 1800000000, live=True)
+        self.assertTrue(offer['live'])
+        self.assertLess(len(json.dumps(offer)), 512)
+        job = u.jobs['d']
+        job.sent = len(job.image)
+        u.rebooting('d', job)
+        reboot = report(build=5, paired=True)
+        reboot['fw'].update(version=self.item['version'])
+        u.report('d', 'new', dict(reboot, radio_valid=False), 0)
+        self.assertTrue(u.busy('d'))
+        u.report('d', 'new', reboot, 12000)
+        self.assertTrue(u.busy('d'))
+        # A change made with the original fob while rebooting is respected.
+        u.report('d', 'new', reboot, 0)
+        self.assertEqual(u.results['d'], 'installed')
+
     def test_wrong_session_duplicate_timeout_and_disconnect(self):
         u = self.ota
         u.begin('d', 's', 1800000000)
@@ -193,6 +233,37 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(age)
         await ws.send_json({**msg, 'radio_seq': -1})
         self.assertEqual((await ws.receive(timeout=2)).type, WSMsgType.CLOSE)
+        await ws.close()
+
+    async def test_live_install_requires_consent_and_can_be_interrupted_by_stop(self):
+        self.service.ota.catalog = catalog(pathlib.Path(self.tmp.name))
+        account = await self.register()
+        device = account['device_id']
+        base = '/v1/devices/' + device
+        path = base + '/firmware'
+        key = {'Authorization': 'Bearer ' + account['device_key']}
+        ws = await self.client.ws_connect('/v1/device-channel/' + device, headers=key)
+        msg = dict(report(paired=True), state='RUNNING', errorName='NORMAL')
+        msg['fw'].update(live=True, resume=True, status_ack=True)
+        await ws.send_json(msg)
+        self.assertEqual((await ws.receive_json(timeout=2))['type'], 'status_ack')
+        body = dict(build=5, attempt='b'*32)
+        for extras, code in (({}, 409), (dict(live=1), 400), (dict(live=True), 200)):
+            res = await self.client.post(path, headers=self.headers, json=dict(body, **extras))
+            self.assertEqual(res.status, code)
+        self.assertTrue((await res.json())['runningTransfer'])
+        offer = await ws.receive_json(timeout=2)
+        self.assertTrue(offer['live'])
+        stop = dict(command_id='a'*32, desired_on=False)
+        self.assertEqual((await self.client.post(base+'/power', headers=self.headers,
+                                                 json=dict(stop, desired_on=True))).status, 409)
+        self.assertEqual((await self.client.post(base+'/power', headers=self.headers, json=stop)).status, 202)
+        self.assertIs((await ws.receive_json(timeout=2))['desired_on'], False)
+        await ws.send_json(dict(type='ota_failed', build=5, transfer=offer['transfer'], failure='stopped'))
+        await ws.send_json(dict(msg, radio_seq=2))
+        await ws.receive_json(timeout=2)
+        state = await (await self.client.get(path, headers=self.headers)).json()
+        self.assertEqual(state['failure'], 'stopped')
         await ws.close()
 
     async def test_authenticated_reconnect_restores_transfer(self):

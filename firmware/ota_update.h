@@ -4,6 +4,7 @@
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include "ota_public_key.h"
+#include "ota_policy.h"
 
 // Arduino normally confirms an image before setup(). Wait for the main loop
 // and an authenticated cloud connection instead.
@@ -14,7 +15,8 @@ extern "C" bool verifyRollbackLater() { return true; }
 namespace heater_ota {
 static const char target[] = "heater-esp32-4m-v1";
 static const char identity[] = "heater-esp32-4m-v1|" HEATER_VERSION "|" OTA_STRINGIFY(HEATER_BUILD);
-static bool trial = false, usable = false;
+static bool trial = false, usable = false, live = false;
+static uint64_t finalSequence = 0;
 static uint32_t startedAt, connectedAt, lastPacket, generation, build, size, offset;
 static uint32_t lastRequest;
 static char transfer[33];
@@ -62,6 +64,7 @@ static void checkTrial() {
     if (!cloudChannel.acknowledged() || useAP || WiFi.status() != WL_CONNECTED) connectedAt = 0;
     else if (!connectedAt) connectedAt = now;
     else if (uint32_t(now - connectedAt) >= 12000u && cloudConfigured &&
+             ota_policy::confirmBoot(heaterPaired, radioStateValid, uint32_t(now - radioStateUpdate)) &&
              esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
         trial = false;
         Serial.println("[OTA] boot confirmed");
@@ -73,9 +76,18 @@ static void checkTrial() {
     }
 }
 
-static bool safe() {
+static bool permitted(bool runningInstall) {
+    return ota_policy::permit(runningInstall, heaterPaired, radioStateValid,
+            uint32_t(millis() - radioStateUpdate), heaterStatus.state == STATE_OFF,
+            heaterStatus.state == STATE_RUNNING, heaterStatus.errorCode == ERR_ON || heaterStatus.errorCode == ERR_NONE);
+}
+static bool safe(bool runningInstall) {
     return usable && !trial && cloudChannel.connected() && !useAP && WiFi.status() == WL_CONNECTED &&
-           heater_reset::challenge.isEmpty() && heater_reset::canReset();
+           !radioBusy && !heater_wifi::busy() && !cloudPairingActive() && heater_reset::challenge.isEmpty() &&
+           permitted(runningInstall) && !heater_reset::commandPending();
+}
+static bool ready() {
+    return !active() && safe(heaterPaired && heaterStatus.state == STATE_RUNNING);
 }
 
 static uint32_t number(cJSON* root, const char* field) {
@@ -113,7 +125,7 @@ static bool verify(cJSON* root) {
     const char* release = text(root, "version");
     const size_t length = strlen(signature) / 2;
     uint8_t der[72], hash[32];
-    if (!safe() || strcmp(target, text(root, "target")) || build <= HEATER_BUILD ||
+    if (!safe(live) || strcmp(target, text(root, "target")) || build <= HEATER_BUILD ||
         !size || size > slot->size || now < 1700000000u || expires < now || expires - now > 30 ||
         !*release || strlen(release) > 17 || strspn(release, "0123456789.") != strlen(release) ||
         !decode(digest, expected, 32) || length < 68 || length > sizeof(der) ||
@@ -187,13 +199,14 @@ static void tick() {
         offset = 0;
         transfer[0] = 0;
         cJSON* msg = cJSON_Parse(start.text);
+        live = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(msg, "live"));
         build = number(msg, "build");
         const char* id = text(msg, "transfer");
         if (strlen(id) == 32 && strspn(id, "0123456789abcdef") == 32)
             memcpy(transfer, id, sizeof(transfer));
         const bool valid = msg && (!*id || *transfer) && verify(msg);
         cJSON_Delete(msg);
-        if (!safe()) { fail("unsafe"); return; }
+        if (!safe(live)) { fail("unsafe"); return; }
         if (!valid || generation != cloudChannel.generation()) { fail("manifest"); return; }
         if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) { fail("storage"); return; }
         originalSleep = WiFi.getSleep();
@@ -204,8 +217,7 @@ static void tick() {
         request();
         return;
     }
-    if (heaterPaired && (!radioStateValid || heaterStatus.state != STATE_OFF ||
-                         uint32_t(millis() - radioStateUpdate) >= 30000u)) { fail("unsafe"); return; }
+    if (!permitted(live)) { fail("unsafe"); return; }
     const uint32_t now = millis();
     const bool online = cloudChannel.connected() && WiFi.status() == WL_CONNECTED;
     if (useAP || (!transfer[0] && (!online || generation != cloudChannel.generation()))) {
@@ -215,6 +227,22 @@ static void tick() {
         fail(online ? "transfer_timeout" : "disconnected"); return;
     }
     if (!online) { delay(2); return; }
+    if (offset == size) {
+        if (frame.available()) frame.release();
+        if (generation != cloudChannel.generation()) { fail("disconnected"); return; }
+        // Wait for a new state from the bound heater after the final block.
+        // Leave the loop available for stop commands until activation.
+        if (live && radioStateSequence == finalSequence) { delay(1); return; }
+        const esp_err_t finished = esp_ota_end(handle);
+        handle = 0;
+        if (finished != ESP_OK || !imageMatches()) { fail("integrity"); return; }
+        if (!safe(live) || generation != cloudChannel.generation()) { fail("unsafe"); return; }
+        if (esp_ota_set_boot_partition(slot) != ESP_OK) { fail("activation"); return; }
+        cloudChannel.otaMessage("ota_reboot", build, offset, transfer);
+        delay(300);
+        ESP.restart();
+        return;
+    }
     if (generation != cloudChannel.generation()) {
         generation = cloudChannel.generation();
         if (frame.available()) frame.release();
@@ -247,14 +275,7 @@ static void tick() {
         Serial.printf("[OTA] stored %u\n", unsigned(offset));
         memory();
     }
-    if (offset < size) { request(); return; }
-    const esp_err_t finished = esp_ota_end(handle);
-    handle = 0;
-    if (finished != ESP_OK || !imageMatches()) { fail("integrity"); return; }
-    if (!safe() || generation != cloudChannel.generation()) { fail("unsafe"); return; }
-    if (esp_ota_set_boot_partition(slot) != ESP_OK) { fail("activation"); return; }
-    cloudChannel.otaMessage("ota_reboot", build, offset, transfer);
-    delay(300);
-    ESP.restart();
+    if (offset < size) request();
+    else finalSequence = radioStateSequence;
 }
 }

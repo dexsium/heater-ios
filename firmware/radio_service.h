@@ -131,7 +131,7 @@ static void status() {
     reply(result);
 }
 static void cancel() {
-    if (radioBusy && server.arg("attempt") == ticket) finish("cancelled");
+    if (radioBusy && ticket.length() && server.arg("attempt") == ticket) finish("cancelled");
     status();
 }
 static void routes() {
@@ -241,7 +241,14 @@ static void tick() {
     if (n) { accept(data, n); now = millis(); }
     if (radioSpiTimeout || chip != Chip::Ready) return;
     if (!radioBusy) {
-        if (activeV1) updateHeaterStatus_V1();
+        if (activeV1) {
+            if (otaLocked || !radioStateValid || !autoMenuV1) {
+                if (elapsed(now, lastPoll, 3000)) {
+                    lastPoll = now;
+                    sendFrame_V1(0x29, 0, 0, 0);
+                }
+            } else updateHeaterStatus_V1();
+        }
         else if (elapsed(now, lastPoll, 3000)) {
             lastPoll = now;
             sendCommand(CMD_WAKEUP);

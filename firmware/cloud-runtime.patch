@@ -49,7 +49,7 @@
  // ═══════════════════════════════════════════════════════════════════════════
  
 -String version = "1.3";
-+#define HEATER_VERSION "1.7.0"
++#define HEATER_VERSION "1.8.0"
 +String version = HEATER_VERSION;
  
  // WiFi
@@ -514,7 +514,7 @@
  }
  
  void handleAPI_WiFi() {
-@@ -812,40 +649,34 @@
+@@ -812,40 +649,35 @@
      if(mqttEnabled) connectMQTT();
  }
  
@@ -556,9 +556,10 @@
 +
 +#include "cloud_runtime.h"
 +#include "radio_service.h"
++#include "remote_meter.h"
 +
 +static radio_policy::Snapshot radioSnapshot() {
-+    return {heater_radio::chip, heater_radio::revision, heaterPaired, radioBusy,
++    return {heater_radio::chip, heater_radio::revision, heaterPaired, radioBusy && !heater_meter::active,
 +            heaterStatus.rssi, heater_wifi::connected() ? int(WiFi.RSSI()) : 0,
 +            heater_wifi::drops.load(), heater_wifi::recoveredCount, heater_wifi::linkRepairs,
 +            heater_wifi::cloudRestarts, heater_wifi::disconnectReason.load()};
@@ -570,7 +571,7 @@
      delay(1000);
      Serial.println("\n\n═══════════════════════════════════════");
      Serial.println("    DIESEL PILOT V" + (String)version + " FREE");
-@@ -857,8 +688,10 @@
+@@ -857,8 +689,10 @@
          Serial.println("✅ LittleFS mounted");
      }
  
@@ -582,7 +583,7 @@
      display.begin(); display.setContrast(255);
      displayLine1 = "Diesel Pilot";
      displayLine2 = "V" + version + " Starting";
-@@ -885,10 +718,6 @@
+@@ -885,10 +719,6 @@
      mqttUser        = prefs.getString("mqttUser", "");
      mqttPassword    = prefs.getString("mqttPass", "");
      mqttEnabled     = prefs.getBool("mqttEnabled", false);
@@ -593,7 +594,7 @@
      if(heaterVersion == "V1") {
          if(prefs.getBytes("addrV1", myAddrV1, 3) != 3) {
              myAddrV1[0] = 0x19; myAddrV1[1] = 0x52; myAddrV1[2] = 0x4B;
-@@ -900,55 +729,16 @@
+@@ -900,55 +730,16 @@
      pinMode(PIN_MISO, INPUT); pinMode(PIN_SS, OUTPUT); pinMode(PIN_GDO2, INPUT);
      SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_SS);
  
@@ -653,7 +654,7 @@
  
      // Register HTTP routes
      server.on("/", handleRoot);
-@@ -956,14 +746,16 @@
+@@ -956,14 +747,17 @@
      server.on("/api/info",         handleAPI_Info);
      server.on("/api/cmd",          handleAPI_Command);
      server.on("/api/pair/auto",    handleAPI_PairAuto);
@@ -661,6 +662,7 @@
 -    server.on("/api/wifi",         handleAPI_WiFi);
 +    server.on("/api/pair/manual",  handleAPI_PairAuto);
 +    heater_radio::routes();
++    heater_meter::routes();
 +    server.on("/api/wifi", HTTP_ANY, []() { server.send(410, "text/plain", "Secure setup required"); });
      server.on("/api/mqtt",         handleAPI_MQTT);
 -    server.on("/api/factory",      handleAPI_Factory);
@@ -673,7 +675,7 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -974,31 +766,28 @@
+@@ -974,31 +768,29 @@
  // ═══════════════════════════════════════════════════════════════════════════
  
  void loop() {
@@ -713,7 +715,8 @@
 -    }
 +    if(!otaLocked && mqttEnabled && mqtt.connected()) mqtt.loop();
 +
-+    heater_radio::tick();
++    if (heater_meter::active) heater_meter::tick();
++    else heater_radio::tick();
  
      // Display update
      if(millis() - lastDisplayUpdate > 1000) {

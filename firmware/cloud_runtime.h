@@ -148,7 +148,15 @@ static heater_remote::HeaterState cloudHeaterState() {
     return heater_remote::HeaterState::Transitional;
 }
 
-static void cloudSendPower() { sendCommand(CMD_POWER); }
+static void cloudSendPower() {
+    // A validated stop during boot verification is the only permitted
+    // power command with the OTA lock held. Never replay a command.
+    const bool locked = otaLocked;
+    if (locked && heaterStatus.state != STATE_RUNNING) return;
+    otaLocked = false;
+    sendCommand(CMD_POWER);
+    otaLocked = locked;
+}
 static void cloudSendAdjustment(CloudAction action) {
     if (action == CloudAction::Up) sendCommand(CMD_UP);
     else if (action == CloudAction::Down) sendCommand(CMD_DOWN);
@@ -290,7 +298,7 @@ static void cloudTick() {
             static_cast<float>(heaterStatus.caseTemp), static_cast<float>(heaterStatus.setpoint),
             heaterStatus.pumpFreq / 10.0f, heaterStatus.autoMode ? "AUTO" : "MANUAL",
             heaterVersion.c_str(), getErrorName(heaterStatus.errorCode),
-            HEATER_VERSION, HEATER_BUILD, heaterPaired, !heater_ota::active() && heater_ota::safe(), !heater_ota::trial,
+            HEATER_VERSION, HEATER_BUILD, heaterPaired, heater_ota::ready(), !heater_ota::trial,
             controllerSensor.current(now), radioSnapshot()};
         if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), fresh, age, radioStateSequence, telemetry)) {
             cloudExecutor.observed(fresh, age, cloudHeaterState(), radioStateSequence);
@@ -300,7 +308,16 @@ static void cloudTick() {
     }
     CloudPowerCommand command;
     if (!cloudChannel.take(command)) return;
-    if (heater_ota::active() || command.generation != generation || !fresh) {
+    // Only an explicit, fresh stop can interrupt a running-heater transfer.
+    // The usual deduplication and power state checks still run below.
+    const bool stop = command.action == CloudAction::Power && !command.desiredOn &&
+                      fresh && age < 10000u && heaterStatus.state == STATE_RUNNING &&
+                      command.generation == generation && cloudChannel.isCurrent(command);
+    if (stop && heater_ota::handle && heater_ota::live) {
+        heater_ota::fail("stopped");
+        otaLocked = false;
+    }
+    if ((heater_ota::active() && !(stop && heater_ota::trial)) || command.generation != generation || !fresh) {
         cloudChannel.reject(command);
         return;
     }

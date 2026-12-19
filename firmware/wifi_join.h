@@ -10,7 +10,7 @@
 // Only the Arduino loop owns the transaction. Wi-Fi events run on another task.
 SET_LOOP_TASK_STACK_SIZE(16384);
 #include <esp_ota_ops.h>
-#define HEATER_BUILD 20
+#define HEATER_BUILD 21
 namespace heater_wifi {
 static bool cloudOnline = false;
 static bool watchdog = false;
@@ -306,6 +306,7 @@ static void info() {
     if (station) cJSON_AddNumberToObject(root, "wifiChannel", WiFi.channel());
     cJSON_AddNumberToObject(root, "wifiLastDisconnect", disconnectReason.load());
     cJSON_AddNumberToObject(root, "radioApi", 1);
+    cJSON_AddNumberToObject(root, "meterApi", 1);
     cJSON_AddBoolToObject(root, "wifiScan", true);
     char* body = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);

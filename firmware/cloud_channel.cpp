@@ -311,7 +311,7 @@ bool CloudChannel::reportDetailed(const char* state, bool valid, uint32_t ageMs,
         "{\"type\":\"status\",\"state\":\"%s\",\"radio_valid\":%s,\"radio_age_ms\":%lu,\"radio_seq\":%llu,"
         "\"voltage\":%.1f,\"ambient\":%.1f,\"case\":%.1f,\"setpoint\":%.1f,\"pump\":%.1f,"
         "\"mode\":\"%s\",\"version\":\"%s\",\"errorName\":\"%s\","
-        "%s%s\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true,\"status_ack\":true}}",
+        "%s%s\"fw\":{\"version\":\"%s\",\"build\":%u,\"paired\":%s,\"ready\":%s,\"confirmed\":%s,\"resume\":true,\"status_ack\":true,\"live\":true}}",
         state, valid ? "true" : "false", static_cast<unsigned long>(ageMs), static_cast<unsigned long long>(sequence),
         telemetry.voltage, telemetry.ambient, telemetry.caseTemperature, telemetry.setpoint, telemetry.pump,
         telemetry.mode, telemetry.version, telemetry.errorName,

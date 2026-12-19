@@ -91,6 +91,7 @@ class Updates:
         self.reports = {}
         self.pairing = {}
         self.resumable = set()
+        self.live = set()
         self.jobs = {}
         self.results = {}
         self.records = {}
@@ -118,6 +119,7 @@ class Updates:
                 db.execute("INSERT OR REPLACE INTO ota VALUES (?,?)", (device, json.dumps(record)))
 
     def forget(self, device):
+        self.live.discard(device)
         self.resumable.discard(device)
         self.jobs.pop(device, None)
         self.reports.pop(device, None)
@@ -140,6 +142,7 @@ class Updates:
         return device in self.jobs
 
     def disconnect(self, device):
+        self.live.discard(device)
         self.resumable.discard(device)
         self.reports.pop(device, None)
         self.pairing.pop(device, None)
@@ -150,6 +153,7 @@ class Updates:
     def report(self, device, session, msg, age):
         now = self.clock()
         fw = msg.get('fw')
+        self.live.discard(device)
         self.resumable.discard(device)
         if fw is None:
             self.reports[device] = (now, None, False, False, now)
@@ -161,11 +165,18 @@ class Updates:
         self.pairing[device] = fw["paired"]
         if fw.get('resume') is True:
             self.resumable.add(device)
-        allowed = fw['ready'] and (not fw['paired'] or (
+        running = (fw.get('live') is True and fw['paired'] and msg['state'] == 'RUNNING'
+                   and msg.get('errorName') == 'NORMAL' and msg['radio_valid'] and age < 10000)
+        if running:
+            self.live.add(device)
+        allowed = fw['ready'] and (running or not fw['paired'] or (
             msg['radio_valid'] and msg['state'] == 'OFF' and age < 30000))
-        until = now + (10 if not fw['paired'] else min(10, (30000-age)/1000))
+        limit = 10000 if running else 30000
+        until = now + (10 if not fw['paired'] else min(10, (limit-age)/1000))
         self.reports[device] = (now, installed, allowed, fw['confirmed'], until)
         job = self.jobs.get(device)
+        fresh_after_boot = (not self.records.get(device, {}).get('live') or
+                            (fw['paired'] and msg['radio_valid'] and age < 10000))
         # The last notification can be lost when the board reboots. Only
         # accept the actual target running in a new authenticated session.
         if (job and job.phase == 'sending' and job.sent == len(job.image)
@@ -173,12 +184,13 @@ class Updates:
             self.rebooting(device, job)
         if job and job.phase == 'rebooting' and session != job.session and fw['confirmed']:
             if installed == identity(job.manifest):
-                self.finish(device, 'installed')
+                if fresh_after_boot:
+                    self.finish(device, 'installed')
             else:
                 self.finish(device, 'failed', 'rollback')
         elif not job and fw['confirmed'] and self.results.get(device) == 'failed':
             record = self.records.get(device)
-            if record and installed == record['target']:
+            if record and installed == record['target'] and fresh_after_boot:
                 self.finish(device, 'installed')
 
     def describe(self, device, online, blocked):
@@ -208,18 +220,27 @@ class Updates:
         record = self.records.get(device, {})
         return dict(installed=current, latest=candidate, phase=phase, reason=problem,
                     attempt=record.get('attempt'), target=record.get('target'), failure=record.get('failure'),
-                    canInstall=not problem and not job and confirmed,
+                    canInstall=not problem and not job and confirmed and device not in self.live,
+                    canInstallRunning=not problem and not job and confirmed and device in self.live,
+                    runningTransfer=bool(job and record.get('live')),
                     progress=(job.acknowledged * 100 // len(job.image)) if job else 0)
 
-    def begin(self, device, session, wall, attempt=None):
+    def accepts_stop(self, device):
+        job = self.jobs.get(device)
+        return bool(job and job.phase == 'sending' and job.sent < len(job.image)
+                    and self.records[device].get('live') and device in self.live)
+
+    def begin(self, device, session, wall, attempt=None, live=False):
         item, image = self.catalog
-        self.records[device] = dict(attempt=attempt or secrets.token_hex(16), target=identity(item))
+        self.records[device] = dict(attempt=attempt or secrets.token_hex(16), target=identity(item), live=live)
         self.save(device, 'sending')
         transfer_id = secrets.token_hex(16) if device in self.resumable else None
         timeout = RESUME_TIMEOUT if transfer_id else 25
         self.jobs[device] = Transfer(session, item, image, self.clock() + timeout, transfer_id=transfer_id)
         self.results.pop(device, None)
         offer = dict(type='ota', expires_at=int(wall) + 15, **item)
+        if live:
+            offer['live'] = True
         if transfer_id:
             offer['transfer'] = transfer_id
         return offer
@@ -240,7 +261,7 @@ class Updates:
         if msg['type'] == 'ota_failed':
             reason = msg.get('failure')
             if reason not in ('manifest', 'storage', 'unsafe', 'integrity', 'invalid_packet',
-                              'activation', 'transfer_timeout', 'disconnected'):
+                              'activation', 'transfer_timeout', 'disconnected', 'stopped'):
                 if job.sent == 0:
                     reason = 'rejected'
                 elif job.sent == len(job.image):

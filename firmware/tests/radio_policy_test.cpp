@@ -52,14 +52,20 @@ static struct {
 static struct { bool connected() { return false; } } mqtt;
 static void publishMQTT() {}
 static void addErrorToHistory(int) {}
+static bool autoMenuV1 = true;
 static void updateHeaterStatus_V1() {}
-static void cc1101_strobe(int cmd) { if (cmd == 0x3A) fifo.clear(); }
+static void sendFrame_V1(int cmd, int, int, int) { assert(cmd == 0x29); ++polls; }
+static uint32_t micros() { return clockMs * 1000u; }
+static void cc1101_writeReg(int, uint8_t) {}
+static void cc1101_strobe(int cmd) { assert(cmd != 0x35); if (cmd == 0x3A) fifo.clear(); }
 static void cc1101_setFrequency(uint32_t) {}
 static void cc1101_init() { v1 = false; }
 static void cc1101_init_V1() { v1 = true; }
 static uint8_t cc1101_readReg(int reg) {
     if (dropSPI) { radioSpiTimeout = true; return 255; }
     switch (reg) {
+        case 0xF4: return 190;
+        case 0xF5: return 13;
         case 0xF0: return 0;
         case 0xF1: return 20;
         case 0x84: return v1 ? 9 : 0x7E;
@@ -78,6 +84,7 @@ static void sendV1Candidate(uint32_t, int cmd) {
     else { assert(cmd == 0x29); ++polls; }
 }
 #include "../radio_service.h"
+#include "../remote_meter.h"
 namespace rf = heater_radio;
 static void beginSearch(char ticket, const char* protocol = "AUTO") {
     server.id = String(32, ticket);
@@ -126,6 +133,17 @@ int main() {
     beginSearch('a');
     assert(!radioBusy && server.response.find("different_module") != String::npos);
     server.device = heater_reset::module();
+    heater_meter::routes();
+    heater_meter::start();
+    assert(radioBusy && heater_meter::active);
+    server.id = ""; rf::cancel(); assert(radioBusy);
+    beginSearch('b'); assert(heater_meter::active);
+    heater_meter::stop(); assert(heater_meter::active);
+    for (unsigned i = 0; i < 10501; ++i) { clockMs += 4; heater_meter::tick(); if (!heater_meter::active) break; }
+    assert(!radioBusy && !writes && !strcmp(heater_meter::result.phase,"no_signal"));
+    server.id = String(32,'b');
+    heater_meter::start(); heater_meter::stop();
+    assert(!radioBusy && !strcmp(heater_meter::result.phase,"cancelled"));
     pending = true; beginSearch('a'); assert(!radioBusy); pending = false;
     provisioning = true; beginSearch('a'); assert(!radioBusy);
     provisioning = false; otaLocked = true; beginSearch('a'); assert(!radioBusy);
@@ -155,6 +173,13 @@ int main() {
     v1Frame(0xA0); assert(radioBusy && !radioStateValid);
     v1Frame(); assert(phase("paired") && writes == 2 && radioStateValid && heaterStatus.rssi == -66);
     heaterPaired = false; rf::boot(); assert(heaterPaired && heaterVersion == "V1" && myAddrV1[2] == 0x23);
+    heater_meter::start(); assert(!radioBusy && server.response.find("paired") != String::npos);
+    radioStateValid = false;
+    otaLocked = true;
+    const unsigned before = polls;
+    step(3100); assert(polls == before + 1 && !radioStateValid);
+    v1Frame(0x20); assert(radioStateValid && writes == 2);
+    otaLocked = false;
     dropSPI = true; step(5100); assert(!radioStateValid && rf::chip == Chip::Timeout);
     dropSPI = false; step(15001); assert(rf::chip == Chip::Ready && !radioStateValid);
 }
