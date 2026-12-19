@@ -47,6 +47,7 @@ struct DemoView: View {
     private var previewTemperature: Double {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-ui-preview-dashboard") && page == .off { return -5 }
         if previewCapture, let index = args.firstIndex(of: "-ui-history-screenshot"), args.indices.contains(index + 1) {
             return Double(args[index + 1]) ?? 10
         }
@@ -56,6 +57,7 @@ struct DemoView: View {
     private var previewCapture: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-ui-history-screenshot")
+            || ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard")
         #else
         false
         #endif
@@ -109,6 +111,15 @@ struct DemoView: View {
                 }
             }
             .navigationDestination(isPresented: $showHistory) { MeasurementHistoryView(source: .demo) }
+            #if DEBUG
+            // The simulator gallery uses a separate process for each state.
+            // Show history over the power page, keeping the normal navigation stack.
+            .task {
+                guard page == .power, ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard") else { return }
+                try? await Task.sleep(for: .milliseconds(650))
+                if !Task.isCancelled { showHistory = true }
+            }
+            #endif
             .navigationTitle(page.dashboard ? name : page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(page.dashboard ? .hidden : .visible, for: .navigationBar)
