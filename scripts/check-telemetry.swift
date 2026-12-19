@@ -56,6 +56,22 @@ struct CheckDeviceTelemetry {
         let idleStatus = try cloud(idlePacket)
         precondition(idleStatus.v1Detail == "Режим ожидания" && idleStatus.roomTemperature == -2 && idleStatus.displayVoltage == 13)
         precondition(idleStatus.state == "OFF" && idleStatus.v1Setting == nil && idleStatus.validCaseTemperature == nil)
+        // Check the exact text shown on the right, not just the received number.
+        for mode in ["OFF", "STARTUP", "WARMING", "RUNNING"] {
+            for degrees in -29...4 {
+                let input = idlePacket.replacingOccurrences(of: "OFF", with: mode)
+                    .replacingOccurrences(of: #""ambient":-2"#, with: #""ambient":\#(degrees).0"#)
+                let local = try decoder.decode(HeaterStatus.self, from: Data(input.utf8))
+                for value in [local, try cloud(input)] {
+                    let dashboard = DashboardClimate(status: value)
+                    precondition(dashboard.roomTemperature == "\(degrees) °C")
+                    precondition(dashboard.controllerTemperature == "—")
+                }
+                let stale = try cloud(input.replacingOccurrences(of: #""ambient":20,"voltage""#, with: #""ambient":30000,"voltage""#))
+                precondition(DashboardClimate(status: stale).roomTemperature == "—")
+            }
+        }
+        print("V1 signed room readings, zero and stale readings passed locally and through relay JSON")
         // A 31/00 idle reading verified on the original remote and the ESP32.
         let ten = #"{"online":true,"state":"OFF","version":"V1","ambient":10.0,"voltage":13.0,"radioValid":true,"radioAgeMs":50,"v1AgeMs":{"ambient":50,"voltage":50}}"#
         let directTen = try decoder.decode(HeaterStatus.self, from: Data(ten.utf8))
