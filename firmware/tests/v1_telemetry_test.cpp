@@ -37,6 +37,27 @@ int main() {
     heater_v1::Readings r;
     Status s{};
     char out[128];
+    for (uint8_t sub : {0x2a, 0x2e, 0x2c}) {
+        for (unsigned noise = 0; noise < 128; ++noise) {
+            r.running(s, 0x31, 0x8f, 20, sub, noise);
+            assert(s.setpoint == 35 && s.autoMode && !s.power && !s.pumpFreq);
+            assert(s.ambientTemp == 0 && r.snapshot(21).ambient == 1);
+            r.running(s, 0x31, 0x8f, 22, sub, 0x80 | noise);
+            assert(s.setpoint == 35 && s.ambientTemp == 1);
+            assert(r.snapshot(24).page == sub);
+        }
+        r.snapshot(23).json(out, true);
+        assert(strstr(out, "\"v1Page\":") && !strstr(out, "powerLevel"));
+        r.snapshot(23).json(out, false);
+        assert(out[0] == 0);
+    }
+    r.running(s, 0x31, 0xff, 24, 0x2c, 0x86);
+    assert(r.snapshot(25).ambient == 30000);
+    r.running(s, 0x31, 0x8e, 26, 0x2c, 0x0f);
+    assert(s.ambientTemp == -2);
+    r.standby();
+    r.snapshot(27).json(out, true);
+    assert(!strstr(out, "v1Page"));
     r.snapshot(0).json(out, true);
     assert(strstr(out, "\"heat\":30000") && !strstr(out, "powerLevel"));
     for (int level = 1; level <= 6; ++level) {

@@ -188,8 +188,7 @@ private struct DiagnosticsView: View {
                 .accessibilityLabel("Теплообменник")
                 .accessibilityValue(store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
                 .accessibilityIdentifier("diagnosticsHeatExchanger")
-            LabeledContent("Частота насоса", value: store.status?.pumpFrequencyText ?? "Нет данных")
-            LabeledContent("Вентилятор", value: "Нет данных")
+            ComponentDiagnostics(status: store.moduleOnline ? store.status : nil)
             LabeledContent("Последний ответ", value: store.status?.fresh == true ? store.status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
             LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
             if let device = store.devices.first(where: { $0.id == deviceID }),
@@ -320,5 +319,26 @@ private struct ServiceView: View {
             _ = try await store.api.request(host: device.host, path: "/api/reboot", query: [], timeout: 10)
             message = "Команда перезагрузки отправлена."
         } catch { message = "Не удалось подтвердить перезагрузку модуля." }
+    }
+}
+
+struct ComponentDiagnostics: View {
+    let status: HeaterStatus?
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let indicators = HeaterIndicators(status)
+            VStack(alignment: .leading, spacing: 9) {
+                if let page = indicators.page {
+                    LabeledContent("Ответ V1", value: String(format: "31 %02X", Int(page)))
+                }
+                LabeledContent("Насос", value: indicators.pump.label)
+                LabeledContent("Вентилятор", value: indicators.fan.label)
+                LabeledContent("Свеча накала", value: indicators.glowPlug.label)
+                LabeledContent("Продувка", value: indicators.purge.label)
+                if let note = indicators.explanation {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }

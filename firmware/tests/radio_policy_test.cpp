@@ -76,7 +76,11 @@ static uint8_t cc1101_readReg(int reg) {
     }
 }
 static uint16_t crc16_modbus(uint8_t*, int len) { assert(len == 21); return badCRC ? 1 : 0; }
-static void decodePacket_V1(uint8_t*) { radioStateValid = true; ++radioStateSequence; }
+static void decodePacket_V1(uint8_t* f) {
+    if (!stateV1(f, 12)) return;
+    radioStateValid = true;
+    ++radioStateSequence;
+}
 static void sendCommand(int cmd) { assert(cmd == CMD_WAKEUP); }
 static void sendV2(uint32_t, int cmd) { assert(cmd == CMD_WAKEUP); ++polls; }
 static void sendV1Candidate(uint32_t, int cmd) {
@@ -116,6 +120,17 @@ int main() {
     assert(!stateV1(page,12)); // voltage alone never confirms a power command
     page[5] = 0x31;
     assert(stateV1(page,12));
+    for (int sub = 0; sub <= 255; ++sub) {
+        page[6] = uint8_t(sub);
+        bool known = sub == 0 || sub == 0x20 || sub == 0x2a ||
+                     sub == 0x2e || sub == 0x2c || sub == 0x60;
+        assert(stateV1(page,10) == known && stateV1(page,12) == known);
+        assert(!stateV1(page,9) && !stateV1(page,11));
+    }
+    assert(phaseV1(0x2a) == V1Phase::Startup);
+    assert(phaseV1(0x2e) == V1Phase::Warming);
+    assert(phaseV1(0x2c) == V1Phase::Running);
+    page[6] = 0x20;
     raw[0] = 0x17; raw[2] = 1; raw[6] = 9;
     assert(!validV2(raw,26,true));
     raw[6] = 5;
@@ -183,6 +198,11 @@ int main() {
     const unsigned before = polls;
     step(3100); assert(polls == before + 1 && !radioStateValid);
     v1Frame(0x20); assert(radioStateValid && writes == 2);
+    const auto oldSeq = radioStateSequence;
+    v1Frame(0x2a); v1Frame(0x2e); v1Frame(0x2c);
+    assert(radioStateSequence == oldSeq + 3 && writes == 2);
+    v1Frame(0x2f); v1Frame(0xa0);
+    assert(radioStateSequence == oldSeq + 3); // A0 cannot refresh the state
     otaLocked = false;
     dropSPI = true; step(5100); assert(!radioStateValid && rf::chip == Chip::Timeout);
     dropSPI = false; step(15001); assert(rf::chip == Chip::Ready && !radioStateValid);

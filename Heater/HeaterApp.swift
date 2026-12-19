@@ -258,12 +258,7 @@ struct Dashboard: View {
                             }.padding(4).background(panel, in: Capsule())
                         }
                         Text("Работа отопителя").font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            tile("Насос", store.status?.pumpFrequencyText ?? "Нет данных", "fuelpump", active: pumpActive)
-                            tile("Вентилятор", fanExpected ? "По режиму" : "Нет данных", "fan", active: fanExpected, spinning: fanExpected)
-                            tile("Свеча накала", "Нет данных", "bolt")
-                        }
-                        HStack { tile("Прокачка топлива", "Нет данных", "priming", horizontal: true); tile("Продувка", store.status?.fresh == true && store.status?.state == "COOLING" ? "Охлаждение" : "Нет данных", "wind", active: store.status?.fresh == true && store.status?.state == "COOLING", horizontal: true) }
+                        LiveIndicatorGrid(status: store.moduleOnline ? store.status : nil)
                         if updates.pending(deviceID) && !canStopWhileUpdating {
                             Text(updates.states[deviceID]?.phase == "rebooting" ? "Восстанавливаем связь с пультом" : "Обновляется прошивка пульта")
                                 .font(.headline).foregroundStyle(amber)
@@ -274,7 +269,7 @@ struct Dashboard: View {
                         } else if store.status?.fresh == true && store.status?.state == "RUNNING" {
                             Button { Task { await store.command("power", device: device, desiredPower: false) } } label: { Label("Остановить отопитель", systemImage: "stop") }.buttonStyle(StopStyle()).disabled(store.status?.stablePower != true || store.busy)
                         } else {
-                            Text("Нет подтверждённых данных о состоянии")
+                            Text(transitionMessage)
                                 .font(.headline).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, minHeight: 50)
                                 .background(panel, in: RoundedRectangle(cornerRadius: 14))
@@ -310,6 +305,14 @@ struct Dashboard: View {
             } else { Text("Устройство удалено").onAppear { dismiss() } }
         }.background(Color.black).alert("Внимание", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("Понятно") { store.message = nil } } message: { Text(store.message ?? "") }
     }
+    private var transitionMessage: String {
+        guard let status = store.status, status.fresh else { return "Нет подтверждённых данных о состоянии" }
+        switch status.state {
+        case "STARTUP", "WARMING", "WARM WAIT", "PRE-RUN": return "Идёт запуск. Для остановки используйте штатную панель."
+        case "SHUTDOWN", "SHUTTING", "COOLING": return "Дождитесь окончания продувки"
+        default: return "Нет подтверждённых данных о состоянии"
+        }
+    }
     var title: String {
         guard store.moduleOnline else { return store.connectionIssue?.label ?? "Модуль недоступен" }
         guard let status = store.status, status.fresh else { return "Нет ответа отопителя" }
@@ -343,15 +346,38 @@ struct Dashboard: View {
         return store.status?.fresh == true && store.status?.state == "RUNNING"
     }
 
-    private var pumpActive: Bool {
-        guard let s = store.status, s.state == "RUNNING", s.pumpFrequencyText != nil else { return false }
-        return (s.pump ?? 0) > 0
+}
+
+private struct LiveIndicatorGrid: View {
+    let status: HeaterStatus?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let indicators = HeaterIndicators(status)
+            VStack(spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) {
+                    tile("Насос", indicators.pump, "fuelpump")
+                    tile("Вентилятор", indicators.fan, "fan")
+                    tile("Свеча накала", indicators.glowPlug, "bolt")
+                }
+                HStack {
+                    tile("Прокачка топлива", .notReported, "priming", horizontal: true)
+                    tile("Продувка", indicators.purge, "wind", horizontal: true)
+                }
+                if let note = indicators.explanation {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
     }
-    private var fanExpected: Bool {
-        guard let s = store.status, s.fresh else { return false }
-        return s.state == "RUNNING" || s.state == "COOLING"
-    }
-    func tile(_ title: String, _ detail: String, _ icon: String, active: Bool = false, spinning: Bool = false, horizontal: Bool = false) -> some View {
-        IndicatorTile(title: title, detail: detail, symbol: icon, accent: amber, background: panel, active: active, spinning: spinning, horizontal: horizontal)
+
+    private func tile(_ title: String, _ reading: HeaterIndicators.Reading, _ icon: String,
+                      horizontal: Bool = false) -> some View {
+        IndicatorTile(title: title, detail: reading.label, symbol: icon,
+                      accent: amber, background: panel, active: reading.active,
+                      spinning: reading.active, horizontal: horizontal)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("component-" + icon)
     }
 }

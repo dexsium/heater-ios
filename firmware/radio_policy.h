@@ -34,10 +34,23 @@ inline bool validV2(const uint8_t* frame, size_t size, bool crcOK) {
            ((frame[1] == 0 && frame[6] <= 8) || frame[1] == 0xAA) &&
            validAddress(address(frame, false), false);
 }
-// A V1 voltage-only or temperature-only reply does not establish that the heater is on or off.
+// Observed addressed 31/xx pages. Only these exact subtypes establish state.
+// Never let a menu reply or an arbitrary 2x byte confirm a power command.
+enum class V1Phase : uint8_t { Unknown, Off, Startup, Warming, Running, Cooling };
+inline V1Phase phaseV1(uint8_t sub) {
+    switch (sub) {
+        case 0x00: return V1Phase::Off;
+        case 0x2a: return V1Phase::Startup;
+        case 0x2e: return V1Phase::Warming;
+        case 0x20: // original controller
+        case 0x2c: return V1Phase::Running;
+        case 0x60: return V1Phase::Cooling;
+        default: return V1Phase::Unknown;
+    }
+}
 inline bool stateV1(const uint8_t* frame, size_t size) {
     return (size == 10 || size == 12) && validAddress(address(frame, true), true) &&
-           frame[5] == 0x31 && (frame[6] == 0x00 || frame[6] == 0x20 || frame[6] == 0x60);
+           frame[5] == 0x31 && phaseV1(frame[6]) != V1Phase::Unknown;
 }
 
 // Only use the two appended CC1101 status bytes, never a byte from the payload.

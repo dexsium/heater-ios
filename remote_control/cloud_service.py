@@ -211,6 +211,14 @@ class CloudService:
         # A V1 reply may contain only the heater state. Never renew a stored
         # measurement from a newer state or from polling this HTTP endpoint.
         result.pop('pump', None)
+        # Bind the component page to the very same fresh state. Do not copy
+        # a previous page across a phase change or infer one from a setpoint.
+        page = report.get('v1Page') if report else None
+        if (type(page) is int and page in (0x2A, 0x2E, 0x2C)
+                and result.get('radioValid') is True
+                and 0 <= now - report['time'] < 30
+                and result.get('state') == {0x2A: 'STARTUP', 0x2E: 'WARMING', 0x2C: 'RUNNING'}[page]):
+            result['v1Page'] = page
         raw = report.get('v1AgeMs') if report else None
         ages = {}
         if isinstance(raw, dict):
@@ -500,6 +508,7 @@ class CloudService:
                                                               'age': age, 'time': now,
                                                               'radio': self.radio_status(data.get('radio'), data['radio_valid'] and age < 30000),
                                                               'v1AgeMs': data.get('v1AgeMs'),
+                                                              'v1Page': data.get('v1Page'),
                                                               'powerLevel': data.get('powerLevel'),
                                                               'sht31': self.climate(data.get('sht31'))}
                             self.ota.report(device_id, session, data, age)

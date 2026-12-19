@@ -27,7 +27,7 @@ struct SettingsView: View {
                 }
                 Section("Диагностика") {
                     LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
-                    LabeledContent("Вентилятор", value: "Нет данных")
+                    ComponentDiagnostics(status: store.moduleOnline ? store.status : nil)
                     LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
                 }
                 ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)

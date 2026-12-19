@@ -26,13 +26,14 @@ struct HeaterStatus: Decodable, Equatable {
     let addr: String?
     let version: String?
     let v1AgeMs: V1SampleAges?
+    let v1Page: UInt8?
     let powerLevel: Int?
     let radioAgeMs: UInt64?
     let radioValid: Bool?
     private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
-        case sht31, radio, v1AgeMs, powerLevel
+        case sht31, radio, v1AgeMs, v1Page, powerLevel
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -50,6 +51,7 @@ struct HeaterStatus: Decodable, Equatable {
         addr = try c.decodeIfPresent(String.self, forKey: .addr)
         version = try c.decodeIfPresent(String.self, forKey: .version)
         v1AgeMs = try? c.decode(V1SampleAges.self, forKey: .v1AgeMs)
+        v1Page = try? c.decode(UInt8.self, forKey: .v1Page)
         powerLevel = try? c.decode(Int.self, forKey: .powerLevel)
         radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
         radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
@@ -165,6 +167,111 @@ struct HeaterStatus: Decodable, Equatable {
     }
 }
 
+/// A mode-based indication is not a measurement of a component or proof of ignition.
+/// This model is for display only. It never authorizes or confirms a command.
+struct HeaterIndicators {
+    enum Reading: Equatable {
+        case noData, notReported, standby, byMode, cooling, fault, fuel, running, glowOff
+        case frequency(String, active: Bool)
+
+        var active: Bool {
+            switch self {
+            case .byMode, .cooling, .fuel, .running: return true
+            case let .frequency(_, active): return active
+            default: return false
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .noData: return "Нет данных"
+            case .notReported: return "Нет статуса"
+            case .standby: return "Ожидание"
+            case .byMode: return "По режиму"
+            case .cooling: return "Охлаждение"
+            case .fault: return "Ошибка"
+            case .fuel: return "Подача топлива"
+            case .running: return "Работает"
+            case .glowOff: return "Нет индикации"
+            case let .frequency(value, _): return value
+            }
+        }
+    }
+
+    private(set) var pump = Reading.noData
+    private(set) var fan = Reading.noData
+    private(set) var glowPlug = Reading.noData
+    private(set) var purge = Reading.noData
+
+    private(set) var page: UInt8?
+
+    init(_ status: HeaterStatus?) {
+        guard let status, status.fresh, status.version == "V1" || status.version == "V2" else { return }
+        if let radio = status.radio, !radio.paired || radio.searching || radio.chip != "ready" { return }
+        let state = status.state
+        let v1 = status.version == "V1"
+        let heating = state == "RUNNING"
+        let cooling = state == "COOLING"
+        let starting = ["STARTUP", "WARMING", "WARM WAIT", "PRE-RUN"].contains(state)
+        let stopping = !v1 && ["SHUTDOWN", "SHUTTING"].contains(state)
+        guard heating || cooling || starting || stopping || state == "OFF" else { return }
+        let fault = status.errorName
+        let normal = fault == "NORMAL" || fault == nil || (state == "OFF" && fault == "STANDBY")
+        let idle: Reading = state == "OFF" && normal ? .standby : .notReported
+        pump = idle
+        fan = idle
+        glowPlug = idle
+        purge = cooling ? .cooling : idle
+        if normal {
+            if cooling || stopping { fan = .byMode }
+            if v1 {
+                // These are exact observed pages, not an unrestricted bit mask.
+                // No timing or fabricated Hz/RPM values are used to light a tile.
+                switch (status.v1Page, state) {
+                case (0x2a, "STARTUP"):
+                    page = 0x2a
+                    pump = .standby
+                    fan = .byMode
+                    glowPlug = .byMode
+                case (0x2e, "WARMING"):
+                    page = 0x2e
+                    pump = .byMode
+                    fan = .byMode
+                    glowPlug = .byMode
+                case (0x2c, "RUNNING"):
+                    page = 0x2c
+                    pump = .fuel
+                    fan = .running
+                    glowPlug = .glowOff
+                case (nil, "RUNNING"):
+                    // Legacy 31/20 carries no separate component status.
+                    fan = .byMode
+                default: break
+                }
+            } else {
+                if heating || starting { fan = .byMode }
+                if let text = status.pumpFrequencyText, state != "OFF" {
+                    pump = .frequency(text, active: (heating || starting) && (status.pump ?? 0) > 0)
+                }
+                if state == "STARTUP" || state == "WARMING" { glowPlug = .byMode }
+            }
+        }
+        if fault == "OIL PUMP" { pump = .fault }
+        if fault == "MOTOR" { fan = .fault }
+        if fault == "SPARK PLUG" { glowPlug = .fault }
+    }
+
+    var explanation: String? {
+        if page == 0x2c {
+            return "Индикация по ответу V1. Отдельных измерений насоса, вентилятора и свечи нет."
+        }
+        if [pump, fan, glowPlug].contains(.byMode) {
+            return "«По режиму» — оценка по стадии работы. Она не подтверждает работу отдельного узла."
+        }
+        return nil
+    }
+}
+
 // A frozen pair of observations, never a replacement for live control telemetry.
 struct V1TemperatureCheck {
     struct Sample {
@@ -237,6 +344,7 @@ struct CloudDeviceStatus: Codable {
     let mode: String?
     let version: String?
     let v1AgeMs: V1SampleAges?
+    let v1Page: UInt8?
     let powerLevel: Int?
     let errorName: String?
     let caseTemperature: Double?
@@ -245,7 +353,7 @@ struct CloudDeviceStatus: Codable {
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
-        case sht31, radio, v1AgeMs, powerLevel
+        case sht31, radio, v1AgeMs, v1Page, powerLevel
         case caseTemperature = "case"
     }
     init(from decoder: Decoder) throws {
@@ -261,6 +369,7 @@ struct CloudDeviceStatus: Codable {
         mode = try c.decodeIfPresent(String.self, forKey: .mode)
         version = try c.decodeIfPresent(String.self, forKey: .version)
         v1AgeMs = try? c.decode(V1SampleAges.self, forKey: .v1AgeMs)
+        v1Page = try? c.decode(UInt8.self, forKey: .v1Page)
         powerLevel = try? c.decode(Int.self, forKey: .powerLevel)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
         sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)

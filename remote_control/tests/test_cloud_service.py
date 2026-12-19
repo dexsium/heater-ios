@@ -72,6 +72,20 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse({'case', 'v1AgeMs'} & lost.keys())
         restored = await report(5, case=126, v1AgeMs=dict(heat=5))
         self.assertEqual(restored['case'], 126)
+        for seq, (page, state) in enumerate(((0x2a, 'STARTUP'), (0x2e, 'WARMING'), (0x2c, 'RUNNING')), 6):
+            observed = await report(seq, state=state, v1Page=page, mode='AUTO', setpoint=35,
+                                    ambient=1, v1AgeMs=dict(ambient=0, control=0))
+            self.assertEqual((observed['v1Page'], observed['ambient'], observed['setpoint']), (page, 1, 35))
+            self.assertNotIn('pump', observed)
+        for seq, bad in enumerate((0x2a, 0x2e, 0xff, True, 44.0, '44', None), 9):
+            self.assertNotIn('v1Page', await report(seq, v1Page=bad))
+        self.assertNotIn('v1Page', await report(16, state='OFF', v1Page=0x2c))
+        self.assertNotIn('v1Page', await report(17, version='V2', v1Page=0x2c))
+        self.assertNotIn('v1Page', await report(18, radio_valid=False, v1Page=0x2c))
+        self.assertNotIn('v1Page', await report(19, radio_age_ms=30000, v1Page=0x2c))
+        self.assertEqual((await report(20, v1Page=0x2c))['v1Page'], 0x2c)
+        self.now += 30
+        self.assertNotIn('v1Page', await read())
         await ws.close()
 
     async def test_radio_live_and_missing_signal(self):

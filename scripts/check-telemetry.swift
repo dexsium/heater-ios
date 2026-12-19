@@ -2,6 +2,37 @@ import Foundation
 
 @main
 struct CheckDeviceTelemetry {
+    static func checkComponentPages() throws {
+        func sample(_ page: Int, _ state: String, _ age: Int = 0, fault: String = "NORMAL") throws -> HeaterStatus {
+            let input = #"{"online":true,"state":"\#(state)","version":"V1","radioAgeMs":\#(age),"radioValid":true,"errorName":"\#(fault)","v1Page":\#(page),"mode":"AUTO","ambient":1,"setpoint":35,"v1AgeMs":{"ambient":0,"control":0}}"#
+            let data = Data(input.utf8)
+            let direct = try JSONDecoder().decode(HeaterStatus.self, from: data)
+            let cloud = try JSONDecoder().decode(CloudDeviceStatus.self, from: data).onlineReading()
+            precondition(direct.v1Page == cloud.v1Page && direct.v1Page == UInt8(page))
+            precondition(HeaterIndicators(direct).page == HeaterIndicators(cloud).page)
+            return cloud
+        }
+        let start = try sample(0x2a, "STARTUP")
+        let warming = try sample(0x2e, "WARMING")
+        let running = try sample(0x2c, "RUNNING")
+        let first = HeaterIndicators(start), second = HeaterIndicators(warming), third = HeaterIndicators(running)
+        precondition(first.glowPlug.active && first.fan.active && !first.pump.active && !start.stablePower)
+        precondition(second.glowPlug.active && second.fan.active && second.pump.active && !warming.stablePower)
+        precondition(third.glowPlug == .glowOff && third.fan == .running && third.pump == .fuel)
+        precondition(running.roomTemperature == 1 && running.v1Setting == "Задано 35 °C")
+        precondition(running.stablePower && !running.completeTelemetry && running.pumpFrequencyText == nil)
+        for missing in [try sample(0x2c, "RUNNING", 30000), try sample(0x2e, "RUNNING"),
+                        try sample(0x2f, "RUNNING"), try sample(0x2c, "OFF")] {
+            let panel = HeaterIndicators(missing)
+            precondition(panel.page == nil && !panel.glowPlug.active && !panel.fan.active && !panel.pump.active)
+        }
+        let failed = HeaterIndicators(try sample(0x2e, "WARMING", fault: "SPARK PLUG"))
+        precondition(failed.glowPlug == .fault && !failed.glowPlug.active)
+        let cool = HeaterIndicators(try sample(0x60, "COOLING"))
+        precondition(cool.fan.active && cool.purge.active && !cool.pump.active && !cool.glowPlug.active)
+        print("V1 component indications passed: 2A, 2E, 2C, loss, fault, cooling")
+    }
+
     @MainActor static func main() async throws {
         let custom = "https://example.com"
         for origin in CloudDefaults.previousAccounts {
@@ -51,6 +82,7 @@ struct CheckDeviceTelemetry {
             precondition(comparison.cloud == nil && comparison.difference == nil)
         }
         print("V1 standby dashboard and temperature comparison passed")
+        try checkComponentPages()
         let v1Packet = #"{"online":true,"state":"RUNNING","radioValid":true,"radioAgeMs":10,"version":"V1","ambient":19,"case":0,"voltage":12,"pump":3,"powerLevel":3,"mode":"MANUAL","errorName":"NORMAL","v1AgeMs":{"ambient":0,"voltage":100,"heat":0,"control":14}}"#
         let localV1 = try decoder.decode(HeaterStatus.self, from: Data(v1Packet.utf8))
         for v1 in [localV1, try cloud(v1Packet)] {

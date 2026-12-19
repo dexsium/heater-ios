@@ -19,31 +19,34 @@ struct Stamp {
 
 struct Snapshot {
     uint32_t ambient, heat, voltage, control;
-    uint8_t level;
+    uint8_t level, page;
     void json(char (&out)[128], bool enabled) const {
         out[0] = 0;
         if (!enabled) return;
+        char type[20] = {};
+        if (page == 0x2a || page == 0x2e || page == 0x2c)
+            snprintf(type, sizeof(type), "\"v1Page\":%u,", unsigned(page));
         char power[24] = {};
         if (control < limit && level >= 1 && level <= 6)
             snprintf(power, sizeof(power), "\"powerLevel\":%u,", unsigned(level));
         snprintf(out, sizeof(out),
-                 "\"v1AgeMs\":{\"ambient\":%u,\"heat\":%u,\"voltage\":%u,\"control\":%u},%s",
-                 unsigned(ambient), unsigned(heat), unsigned(voltage), unsigned(control), power);
+                 "\"v1AgeMs\":{\"ambient\":%u,\"heat\":%u,\"voltage\":%u,\"control\":%u},%s%s",
+                 unsigned(ambient), unsigned(heat), unsigned(voltage), unsigned(control), power, type);
     }
 };
 
 struct Readings {
     Stamp ambient, heat, voltage, control;
-    uint8_t level = 0;
+    uint8_t level = 0, page = 0;
     void standby() {
         ambient.valid = voltage.valid = control.valid = false;
-        level = 0;
+        level = page = 0;
     }
     void expire(uint32_t now) {
         ambient.expire(now); heat.expire(now); voltage.expire(now); control.expire(now);
     }
     Snapshot snapshot(uint32_t now) const {
-        return {ambient.age(now), heat.age(now), voltage.age(now), control.age(now), level};
+        return {ambient.age(now), heat.age(now), voltage.age(now), control.age(now), level, page};
     }
     // Experimental 31/00 readings for the V1 standby display only.
     // Address and frame length are checked by the V1 dispatcher. The high
@@ -64,10 +67,12 @@ struct Readings {
         if (voltage.valid) s.voltage = uint16_t(volts * 10);
         if (ambient.valid) s.ambientTemp = int8_t(degrees);
     }
-    // Called only for an addressed 31/20 reply. Preserve the upstream
-    // conversion but don't reuse an earlier level on an unknown code.
+    // 31/20 uses the original mapping. On flagged pages the target and
+    // room temperature share byte 8. Verify the low bit of the temperature
+    // against byte 9 (31 2C 31 8F 86 = target 35, room +1).
     template<typename Status>
-    void running(Status& s, uint8_t b7, uint8_t b8, uint32_t now) {
+    void running(Status& s, uint8_t b7, uint8_t b8, uint32_t now, uint8_t sub = 0x20, uint8_t b9 = 0) {
+        page = sub;
         s.autoMode = b7 > 3;
         level = 0;
         s.setpoint = 0;
@@ -82,8 +87,14 @@ struct Readings {
         }
         s.power = level;
         s.pumpFreq = 0; // V1 H1…H6 is not pump frequency.
-        s.ambientTemp = (b8 & 0x0F) + 10;
-        ambient.record(now);
+        if (sub == 0x20) {
+            s.ambientTemp = (b8 & 0x0F) + 10;
+            ambient.record(now);
+        } else {
+            const int code = ((b8 & 0x7f) << 1) | (b9 >> 7);
+            ambient.record(now, code >= 1 && code <= 100);
+            if (ambient.valid) s.ambientTemp = int8_t(code - 30);
+        }
     }
     void exchanger(uint8_t& value, uint8_t b7, uint32_t now) {
         heat.record(now, b7 <= 127);

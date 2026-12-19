@@ -293,7 +293,13 @@ struct DieselPilotAPI: HeaterAPI {
             status = next
             let confirmed: Bool
             if !next.fresh { confirmed = false }
-            else if value == "power" { confirmed = current.state == "OFF" ? next.state == "RUNNING" : next.state == "OFF" }
+            else if value == "power" {
+                // Receipt of a start phase is useful even though the relay
+                // still reserves the command until stable RUNNING.
+                confirmed = current.state == "OFF"
+                    ? ["STARTUP", "WARMING", "WARM WAIT", "PRE-RUN", "RUNNING"].contains(next.state)
+                    : ["SHUTDOWN", "SHUTTING", "COOLING", "OFF"].contains(next.state)
+            }
             else if value == "mode" { confirmed = desiredMode != nil && next.mode == desiredMode }
             else if current.mode == next.mode, current.mode == "AUTO", let before = current.setpoint, let after = next.setpoint {
                 confirmed = value == "up" ? after > before : after < before
