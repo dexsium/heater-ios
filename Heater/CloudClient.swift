@@ -113,6 +113,13 @@ final class CloudClient {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
     }
 
+    func configureClimate(deviceID: String, action: String) async throws {
+        let body = try JSONEncoder().encode(["action": action])
+        let response: CloudPowerResponse = try await request(
+            path: "/v1/devices/\(try validDeviceID(deviceID))/thermostat", method: "POST", body: body)
+        guard response.result == "sent_unconfirmed" else { throw Failure.response }
+    }
+
     func recordings(deviceID: String) async throws -> V1Recordings {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings", method: "GET", body: nil)
     }
@@ -229,7 +236,7 @@ final class CloudClient {
         guard let response = response as? HTTPURLResponse else { throw Failure.response }
         if response.statusCode == 404 { throw Failure.notFound }
         if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
-        if path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings"), response.statusCode == 409 { throw Failure.conflict }
+        if path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat"), response.statusCode == 409 { throw Failure.conflict }
         let limit = path.contains("/v1-recordings/") ? 1_500_000 :
             (["/activity", "/schedule", "/diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
         guard (200..<300).contains(response.statusCode), data.count <= limit else {

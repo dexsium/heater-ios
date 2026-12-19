@@ -17,7 +17,8 @@ struct HeaterStatus: Decodable, Equatable {
     let voltage: Double?
     let ambient: Double?
     let caseTemperature: Double?
-    let sht31: ControllerClimate?
+    let sht31: SHT31Sample?
+    let thermostat: [Int]?
     let radio: RadioDiagnostics?
     let setpoint: Double?
     let pump: Double?
@@ -33,10 +34,11 @@ struct HeaterStatus: Decodable, Equatable {
     let radioSeq: UInt64?
     let radioAgeMs: UInt64?
     let radioValid: Bool?
+    let receivedAt = Date()
     private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
-        case sht31, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
+        case sht31, thermostat, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
         case supplyNominal
     }
@@ -45,7 +47,8 @@ struct HeaterStatus: Decodable, Equatable {
         state = try c.decode(String.self, forKey: .state)
         voltage = try c.decodeIfPresent(Double.self, forKey: .voltage)
         ambient = try? c.decode(Double.self, forKey: .ambient)
-        sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
+        sht31 = try? c.decode(SHT31Sample.self, forKey: .sht31)
+        thermostat = try? c.decode([Int].self, forKey: .thermostat)
         radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
         setpoint = try c.decodeIfPresent(Double.self, forKey: .setpoint)
@@ -63,8 +66,12 @@ struct HeaterStatus: Decodable, Equatable {
         radioAgeMs = try c.decodeIfPresent(UInt64.self, forKey: .radioAgeMs)
         radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)
     }
+    var climateControl: ClimateControlState? {
+        guard ProcessInfo.processInfo.systemUptime - receivedAtUptime < 15 else { return nil }
+        return ClimateControlState(thermostat)
+    }
     var controllerClimate: ControllerClimate? {
-        guard let sht31, sht31.isFresh(after: ProcessInfo.processInfo.systemUptime - receivedAtUptime) else { return nil }
+        guard let sht31 = sht31?.complete, sht31.isFresh(after: ProcessInfo.processInfo.systemUptime - receivedAtUptime) else { return nil }
         return sht31
     }
     // A V1 state reply may be newer than any of its display pages.
@@ -504,12 +511,13 @@ struct CloudDeviceStatus: Codable {
     let errorName: String?
     let supplyNominal: Int?
     let caseTemperature: Double?
-    let sht31: ControllerClimate?
+    let sht31: SHT31Sample?
+    let thermostat: [Int]?
     let radio: RadioDiagnostics?
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
-        case sht31, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
+        case sht31, thermostat, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
         case supplyNominal
     }
@@ -532,7 +540,8 @@ struct CloudDeviceStatus: Codable {
         radioSeq = try? c.decode(UInt64.self, forKey: .radioSeq)
         errorName = try c.decodeIfPresent(String.self, forKey: .errorName)
         supplyNominal = try? c.decode(Int.self, forKey: .supplyNominal)
-        sht31 = try? c.decode(ControllerClimate.self, forKey: .sht31)
+        sht31 = try? c.decode(SHT31Sample.self, forKey: .sht31)
+        thermostat = try? c.decode([Int].self, forKey: .thermostat)
         radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)
         caseTemperature = try? c.decode(Double.self, forKey: .caseTemperature)
         commandPending = try c.decodeIfPresent(Bool.self, forKey: .commandPending)

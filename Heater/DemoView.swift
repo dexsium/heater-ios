@@ -43,7 +43,25 @@ struct DemoView: View {
     @State private var page: DemoPage
     @State private var lastDashboard = DemoPage.off
     @State private var showPages = false
+    @State private var showHistory = false
+    private var previewTemperature: Double {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if previewCapture, let index = args.firstIndex(of: "-ui-history-screenshot"), args.indices.contains(index + 1) {
+            return Double(args[index + 1]) ?? 10
+        }
+        #endif
+        return 10
+    }
+    private var previewCapture: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-ui-history-screenshot")
+        #else
+        false
+        #endif
+    }
     @State private var showFaultGuide = false
+    @State private var showClimate = false
     @State private var temperature = 35
     @State private var level = 3
     @State private var name = "Отопитель в гараже"
@@ -90,6 +108,7 @@ struct DemoView: View {
                     action(title) { advanceDocked() }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
                 }
             }
+            .navigationDestination(isPresented: $showHistory) { MeasurementHistoryView(source: .demo) }
             .navigationTitle(page.dashboard ? name : page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(page.dashboard ? .hidden : .visible, for: .navigationBar)
@@ -124,6 +143,7 @@ struct DemoView: View {
             } message: {
                 Text("Сбросятся только данные демо. Настройки настоящего пульта сохранятся.")
             }
+            .sheet(isPresented: $showClimate) { ClimateControlView(device: nil) }
             .sheet(isPresented: $showFaultGuide) {
                 FaultGuideView(state: demoFaultState, v1: version != "V2", demo: true)
                     .presentationDetents([.large])
@@ -164,7 +184,7 @@ struct DemoView: View {
             GeometryReader { proxy in
                 let layout = DashboardLayout(size: proxy.size)
                 dashboard(layout)
-                    .overlay(alignment: .top) { demoBanner.padding(.top, layout.header - 6) }
+                    .overlay(alignment: .top) { if !previewCapture { demoBanner.padding(.top, layout.header - 6) } }
             }
         } else {
             AdaptiveVerticalScroll {
@@ -199,7 +219,7 @@ struct DemoView: View {
         let idle = page == .off || page == .pumpFault
         let fresh = page != .noResponse
         let quiet: HeaterIndicators.Reading = fresh ? .standby : .noData
-        let sensor = ControllerClimate(temperature: idle ? 18.5 : 9.4, humidity: idle ? 46 : 52.6, ageMs: 0)
+        let sensor = ControllerClimate(temperature: idle ? previewTemperature : 9.4, humidity: idle ? 46 : 52.6, ageMs: 0)
         let grid = DashboardGrid(layout: layout, pump: page == .pumpFault ? .fault : (running ? .fuel : quiet),
                                  fan: running || page == .starting || page == .stopping ? .running : quiet,
                                  glowPlug: page == .starting ? .running : quiet,
@@ -213,7 +233,8 @@ struct DemoView: View {
             voltage: fresh ? (idle ? "13,0 В" : "12,6 В") : nil,
             fault: demoFaultState, openFaultGuide: { showFaultGuide = true },
             back: { dismiss() }, settings: { lastDashboard = page; page = .settings },
-            screens: { showPages = true }, notice: { EmptyView() }, power: { demoPower(layout) }
+            screens: previewCapture ? nil : { showPages = true },
+            openHistory: { showHistory = true }, notice: { EmptyView() }, power: { demoPower(layout) }
         )
     }
 
@@ -297,6 +318,9 @@ struct DemoView: View {
             hero("heater.vertical", name, "Связь с ESP32 · Есть\nОтопитель · Отвечает")
             nextRow("Устройство", "cpu", .device)
             nextRow("Подключение", "wifi", .connection)
+            Button { showClimate = true } label: {
+                row("Климат-контроль", "›", symbol: "thermometer.medium")
+            }.buttonStyle(.plain)
             nextRow("Радиосвязь", "link", .radio)
             nextRow("Диагностика", "waveform.path.ecg", .diagnostics)
             nextRow("Уведомления", "bell", .notifications)

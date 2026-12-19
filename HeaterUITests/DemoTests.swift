@@ -135,7 +135,7 @@ final class DemoTests: XCTestCase {
         add(devices)
         demo.tap()
         XCTAssertTrue(app.staticTexts["demoBanner"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "46,0 %")
+        XCTAssertEqual(app.buttons["openMeasurementHistory"].value as? String, "10,0 °C, 46,0 %")
         let sample = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         sample.name = "demo-with-sensor"
         sample.lifetime = .keepAlways
@@ -144,7 +144,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(device.waitForExistence(timeout: 10))
         device.tap()
         XCTAssertTrue(app.staticTexts["unknownHeaterState"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "Нет данных")
+        XCTAssertEqual(app.buttons["openMeasurementHistory"].value as? String, "Нет данных")
     }
 
     func testCaptureDemoScreens() {
@@ -259,17 +259,14 @@ final class DemoTests: XCTestCase {
         waitForExpectations(timeout: 10)
         let ambient = app.otherElements["ambientTemperatureCard"]
         XCTAssertTrue(ambient.exists)
-        XCTAssertEqual(ambient.frame.minX, card.frame.minX, accuracy: 1)
-        XCTAssertEqual(ambient.frame.maxX, card.frame.maxX, accuracy: 1)
-        let left = app.descendants(matching: .any)["controllerTemperature"]
-        let humidity = app.descendants(matching: .any)["controllerHumidity"]
+        XCTAssertGreaterThan(card.frame.midX, ambient.frame.midX)
+        let left = app.buttons["openMeasurementHistory"]
         let right = app.descendants(matching: .any)["heaterAmbientTemperature"]
         XCTAssertTrue(left.waitForExistence(timeout: 5))
         XCTAssertEqual(left.value as? String, "Нет данных")
-        XCTAssertEqual(humidity.value as? String, "Нет данных")
+        XCTAssertEqual(left.label, "Наш пульт. История измерений")
         XCTAssertEqual(right.value as? String, "9 °C")
         XCTAssertLessThan(left.frame.midX, ambient.frame.midX)
-        XCTAssertGreaterThan(humidity.frame.midX, ambient.frame.midX)
         XCTAssertGreaterThan(right.frame.midX, ambient.frame.midX)
         let before = ambient.frame
         let empty = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -279,9 +276,8 @@ final class DemoTests: XCTestCase {
 
         // Connect only the simulated sensor. The app still has to discover it by polling.
         app.buttons["attachTestSensor"].tap()
-        expectation(for: NSPredicate(format: "value == %@", "-3,4 °C"), evaluatedWith: left)
+        expectation(for: NSPredicate(format: "value == %@", "-3,4 °C, 52,6 %"), evaluatedWith: left)
         waitForExpectations(timeout: 20)
-        XCTAssertEqual(humidity.value as? String, "52,6 %")
         XCTAssertEqual(right.value as? String, "9 °C")
         XCTAssertEqual(ambient.frame.height, before.height, accuracy: 1)
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -297,10 +293,9 @@ final class DemoTests: XCTestCase {
         let device = app.staticTexts["Тестовый отопитель"]
         XCTAssertTrue(device.waitForExistence(timeout: 10))
         device.tap()
-        let left = app.descendants(matching: .any)["controllerTemperature"]
-        expectation(for: NSPredicate(format: "value == %@", "-3,4 °C"), evaluatedWith: left)
+        let left = app.buttons["openMeasurementHistory"]
+        expectation(for: NSPredicate(format: "value == %@", "-3,4 °C, 52,6 %"), evaluatedWith: left)
         waitForExpectations(timeout: 10)
-        XCTAssertEqual(app.descendants(matching: .any)["controllerHumidity"].value as? String, "52,6 %")
         XCTAssertEqual(app.descendants(matching: .any)["heaterAmbientTemperature"].value as? String, "Нет данных")
     }
 

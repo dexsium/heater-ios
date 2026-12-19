@@ -167,7 +167,17 @@ struct DieselPilotAPI: HeaterAPI {
         if screenID == device.id { localRoute = route.lan != nil }
         return route.status
     }
+    let measurements = MeasurementStore()
     func commandRoute(_ device: SavedDevice) async throws -> CommandRoute {
+        let route = try await resolveRoute(device)
+        if let sample = route.status.sht31 {
+            let received = route.status.receivedAt
+            // Disk I/O must not delay or fail a heater command.
+            Task { await measurements.record(sample, device: device.id, received: received) }
+        }
+        return route
+    }
+    private func resolveRoute(_ device: SavedDevice) async throws -> CommandRoute {
         if device.cloudDeviceID == nil {
             let reading = try await readStatus(host: device.host)
             if reading.radioSeq != nil {

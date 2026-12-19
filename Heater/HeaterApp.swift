@@ -207,6 +207,9 @@ struct Dashboard: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
     @State private var showFaultGuide = false
+    @State private var showClimate = false
+    @State private var showHistory = false
+    @State private var climateDisabledUntil = Date.distantPast
     @State private var heartbeat = Date()
     let deviceID: UUID
     var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
@@ -231,8 +234,16 @@ struct Dashboard: View {
                         fault: HeaterFaultState(status: status),
                         openFaultGuide: { showFaultGuide = true },
                         back: { dismiss() }, settings: { showSettings = true }, attach: attachTestSensor,
+                        openHistory: { showHistory = true },
                         notice: {
                             FirmwareBadge(deviceID: deviceID)
+                            if let control = status?.climateControl, control.enabled || [6,7,8,10,11,12,13].contains(control.reason) {
+                                ClimateControlBanner(control: control, device: device, open: { showClimate = true },
+                                                     disabled: { climateDisabledUntil = Date().addingTimeInterval(5) })
+                            } else if heartbeat < climateDisabledUntil, status?.climateControl?.enabled == false {
+                                Label("Климат-контроль отключён", systemImage: "checkmark.circle")
+                                    .font(.subheadline).foregroundStyle(.green)
+                            }
                             if !store.moduleOnline {
                                 Text(store.connectionIssue?.explanation ?? "Проверьте подключение к сети.")
                                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -256,8 +267,12 @@ struct Dashboard: View {
                 }
                 .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
                     .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(isPresented: $showHistory) {
+                        MeasurementHistoryView(source: .device(device, store))
+                    }
                     .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
                 // A sheet keeps the dashboard's single status poll alive while reading the guide.
+                .sheet(isPresented: $showClimate) { ClimateControlView(device: device) }
                 .sheet(isPresented: $showFaultGuide) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         let reading = store.moduleOnline ? store.status : nil

@@ -12,47 +12,46 @@ struct DashboardGrid: View {
 
     var body: some View {
         let u = layout.x
-        let v = layout.y
         VStack(spacing: 0) {
-            Text("Работа отопителя").tracking(0.8 * u)
-                .font(.system(size: 42 * u, weight: .bold))
-                .padding(.leading, 16 * u).padding(.top, 1 * v)
-                .frame(maxWidth: .infinity, minHeight: 86 * v, alignment: .leading)
-            HStack(spacing: 13 * u) {
-                tile("Насос", .pump, pump, "fuelpump", 132)
-                tile("Вентилятор", .fan, fan, "fan", 94)
-                tile("Свеча накала", .glowPlug, glowPlug, "bolt", 108)
-            }.frame(height: 166 * v)
-            HStack(spacing: 13 * u) {
+            Text("Работа отопителя").tracking(0.5 * u)
+                .font(.system(size: 39 * u, weight: .bold)).padding(.leading, 12 * u)
+                .frame(maxWidth: .infinity, minHeight: 114 * layout.y, alignment: .leading)
+            HStack(alignment: .top, spacing: 6 * u) {
+                tile("Насос", .pump, pump, "fuelpump", 107)
+                tile("Вентилятор", .fan, fan, "fan", 77)
+                tile("Свеча накала", .glowPlug, glowPlug, "bolt", 85)
                 if let togglePriming {
                     Button(action: togglePriming) {
-                        tile("Прокачка топлива", .priming, priming ? .running : .standby, "priming", 95)
+                        tile("Прокачка топлива", .priming, priming ? .running : .standby, "priming", 74)
                     }.buttonStyle(.plain).frame(maxWidth: .infinity)
                         .accessibilityLabel("Прокачка топлива")
                         .accessibilityValue(priming ? "Демо · работает" : "Демо · выключена")
                         .accessibilityIdentifier("demoPriming")
                         .accessibilityHint("Переключить анимацию прокачки в демо")
                 } else {
-                    tile("Прокачка топлива", .priming, .notReported, "priming", 95)
+                    tile("Прокачка топлива", .priming, .notReported, "priming", 74)
                 }
-                tile("Продувка", .purge, purge, "wind", 97)
-            }.frame(height: 163 * v).padding(.top, 13 * v)
+                tile("Продувка", .purge, purge, "wind", 82)
+            }.frame(height: 242 * layout.y, alignment: .top)
         }
     }
 
     private func tile(_ title: String, _ kind: ComponentIcon.Kind, _ reading: Reading,
                       _ id: String, _ side: CGFloat) -> some View {
         let tint = reading == .fault ? Color.red : (reading.active ? DashboardLayout.orange : Color.white)
-        return VStack(spacing: 7 * layout.y) {
-            ComponentIcon(kind: kind, active: reading.active, side: side * min(layout.x, 1.06 * layout.y))
+        let scale = min(layout.x, 1.06 * layout.y)
+        return VStack(spacing: 10 * layout.y) {
+            ComponentIcon(kind: kind, active: reading.active, side: side * scale)
                 .foregroundStyle(tint)
-                .frame(height: 80 * layout.y)
-            Text(title).tracking(0.42 * layout.x).font(.system(size: 31 * layout.x))
-                .lineLimit(1).minimumScaleFactor(0.65)
-        }.shadow(color: Color.black.opacity(0.4), radius: layout.x * 2, y: layout.y)
-            .padding(.horizontal, 5 * layout.x).padding(.bottom, 4 * layout.y)
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            .background { DashboardGlass(layout: layout) }
+                .frame(width: 136 * scale, height: 136 * scale)
+                .background(Circle().fill(Color.black.opacity(0.08)))
+                .overlay(Circle().strokeBorder(reading.active || reading == .fault ? tint : DashboardLayout.edge,
+                                               lineWidth: 3 * scale))
+            Text(title.replacingOccurrences(of: " ", with: "\n"))
+                .font(.system(size: 26 * scale)).multilineTextAlignment(.center)
+                .lineLimit(title.contains(" ") ? 2 : 1).minimumScaleFactor(0.75)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(minWidth: 0, maxWidth: .infinity)
             .opacity(reading == .noData ? 0.61 : 1)
             .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: title))
             .accessibilityValue(reading.label).accessibilityIdentifier("component-" + id)

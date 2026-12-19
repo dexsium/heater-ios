@@ -33,7 +33,30 @@ struct CheckDeviceTelemetry {
         print("V1 component indications passed: 2A, 2E, 2C, loss, fault, cooling")
     }
 
+    static func checkClimateControl() throws {
+        let json = #"{"online":true,"state":"OFF","version":"V1","radioValid":true,"radioAgeMs":400,"sht31":{"temperature":-2,"humidity":39,"ageMs":100},"thermostat":[50,2,22,2,1,2,300]}"#
+        let raw = Data(json.utf8)
+        let local = try JSONDecoder().decode(HeaterStatus.self, from: raw)
+        let remote = try JSONDecoder().decode(CloudDeviceStatus.self, from: raw).onlineReading()
+        let current = local.climateControl!
+        precondition(remote.climateControl == current && current.enabled && current.remaining == 300)
+        precondition(remote.controllerClimate?.temperature == -2 && current.target - current.gap == 20)
+        let off = ClimateChange(current, enable: false, mode: 1, target: 18, gap: 1, running: false)!
+        precondition(off.action == "cl.50.2.22.2.0.0" && !off.confirmed(current))
+        let disabled = ClimateControlState([51,2,22,2,0,0,0])!
+        precondition(off.confirmed(disabled))
+        let on = ClimateChange(disabled, enable: true, mode: 2, target: 24, gap: 3, running: false)!
+        precondition(on.action == "cl.51.2.24.3.1.0")
+        precondition(!on.confirmed(ClimateControlState([52,2,24,3,0,6,0])!))
+        precondition(on.confirmed(ClimateControlState([52,2,24,3,1,2,300])!))
+        precondition(ClimateControlState([51,2,22,2,1,6,0]) == nil)
+        precondition(ClimateControlState([51,2,22,2,1,2]) == nil)
+        precondition(ClimateChange(disabled, enable: true, mode: 1, target: 36, gap: 2, running: true) == nil)
+        precondition(ClimateChange(disabled, enable: true, mode: 1, target: 22, gap: 2, running: false)?.action == "cl.51.1.22.2.1.0")
+    }
+
     @MainActor static func main() async throws {
+        try checkClimateControl()
         let custom = "https://example.com"
         for origin in CloudDefaults.previousAccounts {
             let item = SavedDevice(name: "Гараж", host: "192.0.2.10", cloudDeviceID: "device-one", cloudBaseURL: origin, moduleID: "0123456789AB", enteredSSID: "test")

@@ -203,6 +203,58 @@ final class MaintenanceTests: XCTestCase {
         capture("04-maintenance-after-cancel")
     }
 
+    func testControllerHistory() {
+        let app = XCUIApplication()
+        func screen(_ temperature: String) {
+            app.launchArguments = ["-ui-test-empty", "-ui-history-screenshot", temperature]
+            app.launch()
+            let demo = app.buttons["openDemo"]
+            XCTAssertTrue(demo.waitForExistence(timeout: 15))
+            demo.tap()
+            let dial = app.buttons["openMeasurementHistory"]
+            XCTAssertTrue(dial.waitForExistence(timeout: 10))
+            XCTAssertEqual(dial.label, "Наш пульт. История измерений")
+            XCTAssertFalse(app.buttons["Увеличить"].isEnabled)
+            capture("dial-" + temperature)
+        }
+        screen("10")
+        app.buttons["openMeasurementHistory"].tap()
+        let reading = app.descendants(matching: .any)["historyReading"]
+        let temperature = app.descendants(matching: .any)["temperatureChart"]
+        let humidity = app.descendants(matching: .any)["humidityChart"]
+        let next = app.buttons["nextDay"]
+        let previous = app.buttons["previousDay"]
+        XCTAssertTrue(reading.waitForExistence(timeout: 10))
+        XCTAssertFalse(next.isEnabled)
+        capture("history-today")
+        let initial = reading.value as? String
+        temperature.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.40)).tap()
+        XCTAssertNotEqual(reading.value as? String, initial)
+        let time = String((reading.value as? String ?? "").prefix(5))
+        XCTAssertEqual(String((humidity.value as? String ?? "").prefix(5)), time)
+        capture("history-selected")
+        let from = humidity.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4))
+        from.press(forDuration: 0.1, thenDragTo: humidity.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.4)))
+        XCTAssertNotEqual(String((reading.value as? String ?? "").prefix(5)), time)
+        previous.tap()
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.isEnabled)
+        XCTAssertNotEqual(reading.value as? String, initial)
+        capture("history-gap")
+        next.tap()
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        XCTAssertEqual(reading.value as? String, initial)
+        for _ in 0..<7 { previous.tap() }
+        XCTAssertTrue(app.staticTexts["historyEmpty"].waitForExistence(timeout: 5))
+        capture("history-empty")
+        app.buttons["historyBack"].tap()
+        XCTAssertTrue(app.buttons["openMeasurementHistory"].waitForExistence(timeout: 6))
+        app.terminate()
+        screen("22")
+        app.terminate()
+        screen("30")
+    }
+
     private func capture(_ name: String) {
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = name

@@ -19,6 +19,7 @@ struct DashboardPanel<Notice: View, Power: View>: View {
     let settings: () -> Void
     var screens: (() -> Void)? = nil
     var attach: (() -> Void)? = nil
+    var openHistory: (() -> Void)? = nil
     @ViewBuilder let notice: () -> Notice
     @ViewBuilder let power: () -> Power
 
@@ -29,20 +30,18 @@ struct DashboardPanel<Notice: View, Power: View>: View {
                 VStack(spacing: 0) {
                     notice()
                     DashboardStatusLine(layout: layout, state: state, online: online, local: local, attach: attach)
-                    DashboardClimateView(layout: layout, climate: climate)
+                    DashboardClimateView(layout: layout, climate: climate, exchanger: exchanger, openHistory: openHistory)
                         .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
                         .modifier(DashboardRefreshAction())
-                    HeatExchangerCard(layout: layout, value: exchanger ?? "Нет данных", hasData: exchanger != nil)
-                        .padding(.top, 13 * layout.y)
                     controls
                     grid
                     DashboardFooter(layout: layout, voltage: voltage ?? "— В", warning: supplyWarning, fault: fault,
                                     openFaultGuide: openFaultGuide)
-                        .padding(.top, 20 * layout.y)
+
                 }.padding(.horizontal, layout.inset)
             }
             power().padding(.horizontal, layout.inset)
-                .padding(.top, 33 * layout.y).padding(.bottom, layout.bottom)
+                .padding(.top, 24 * layout.y).padding(.bottom, layout.bottom)
         }
         .foregroundStyle(.white)
         .background { DashboardBackdrop().ignoresSafeArea() }

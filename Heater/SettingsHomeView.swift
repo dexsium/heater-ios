@@ -2,6 +2,7 @@ import SwiftUI
 import UserNotifications
 
 struct SettingsHomeView: View {
+    @State private var showClimateControl = false
     @EnvironmentObject private var store: HeaterStore
     @Environment(\.scenePhase) private var scenePhase
     let deviceID: UUID
@@ -20,6 +21,16 @@ struct SettingsHomeView: View {
                 Section {
                     NavigationLink { DeviceDetailsView(deviceID: deviceID) } label: { Label("Устройство", systemImage: "cpu") }
                     NavigationLink { ConnectionDetailsView(deviceID: deviceID) } label: { Label("Подключение", systemImage: "wifi") }
+                    Button { showClimateControl = true } label: {
+                        HStack {
+                            Label("Климат-контроль", systemImage: "thermometer.medium")
+                            Spacer()
+                            if store.moduleOnline, let climate = store.status?.climateControl {
+                                Text(climate.enabled ? "\(climate.target) °C" : "Выкл.").foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("climateControlLink")
                     NavigationLink { RadioDetailsView(deviceID: deviceID) } label: { Label("Радиосвязь", systemImage: "link") }
                     NavigationLink { DiagnosticsView(deviceID: deviceID) } label: { Label("Диагностика", systemImage: "waveform.path.ecg") }
                     if device.cloudDeviceID != nil {
@@ -31,6 +42,9 @@ struct SettingsHomeView: View {
                 }
             } else { Text("Устройство удалено") }
         }.navigationTitle("Настройки")
+            .sheet(isPresented: $showClimateControl) {
+                if let device { ClimateControlView(device: device) }
+            }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 while !Task.isCancelled {
