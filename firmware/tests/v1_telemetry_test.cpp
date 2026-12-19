@@ -34,6 +34,40 @@ int main() {
     assert(pages.used == 1);
     pages.expire(120079);
     assert(pages.used == 0);
+    // Two captures from the same controller. 32/2C byte 8 advanced
+    // from 12 to 13 (hex) while the panel still read 12 V. 31/AC 71 -> 226 C.
+    {
+        heater_v1::Readings menu;
+        Status current{};
+        uint8_t exchange = 0;
+        menu.running(current, 0x31, 0x92, 0, 0x2c, 0x83);
+        menu.supply(current.voltage, 0x2c, 0x06, 0x12, 1000);
+        assert(current.voltage == 120);
+        menu.exchanger(exchange, 0x40, 2000); assert(exchange == 128);
+        menu.exchanger(exchange, 0x45, 3000); assert(exchange == 138);
+        menu.exchanger(exchange, 0x4b, 4000); assert(exchange == 150);
+        menu.supply(current.voltage, 0x2c, 0x06, 0x13, 6000);
+        assert(current.voltage == 120);
+        menu.running(current, 0x31, 0x93, 10000, 0x2c, 0x0f);
+        menu.exchanger(exchange, 0x71, 13000);
+        const auto snapshot = menu.snapshot(14000);
+        assert(current.voltage == 120 && exchange == 226 && current.setpoint == 35);
+        assert(snapshot.ambient == 4000 && snapshot.control == 4000 && snapshot.page == 0x2c);
+        assert(snapshot.heat == 1000 && snapshot.voltage == 8000);
+        menu.running(current, 0x31, 0x93, 35000, 0x2c, 0x0f);
+        menu.expire(36000);
+        assert(menu.snapshot(36000).voltage == 30000 && menu.snapshot(36000).heat == 23000);
+        menu.supply(current.voltage, 0x2c, 6, 0x93, 38000);
+        assert(current.voltage == 130);
+        menu.expire(43000);
+        assert(menu.snapshot(43000).heat == 30000 && menu.snapshot(43000).voltage == 5000);
+        menu.supply(current.voltage, 0x2a, 0xff, 0, 43001);
+        assert(menu.snapshot(43002).voltage == 30000);
+        menu.supply(current.voltage, 0x2e, 6, 0x13, 43003);
+        assert(menu.snapshot(43003).voltage == 0 && current.voltage == 120);
+        menu.supply(current.voltage, 0x20, 6, 1, 43004);
+        assert(current.voltage == 130); // original 32/20 mapping
+    }
     heater_v1::Readings r;
     Status s{};
     char out[128];
@@ -65,6 +99,14 @@ int main() {
         assert(!s.autoMode && s.power == level && s.ambientTemp == 19 && !s.pumpFreq);
         assert(r.snapshot(105).control == 5);
     }
+    for (int level = 1; level <= 6; ++level) {
+        r.running(s, level / 2, level % 2 ? 0x8f : 0x0f, 100, 0x2c, 0x86);
+        assert(!s.autoMode && s.power == level && s.ambientTemp == 1);
+        assert(heater_v1::adjustable(false, level, 1) == (level < 6));
+        assert(heater_v1::adjustable(false, level, -1) == (level > 1));
+    }
+    assert(!heater_v1::adjustable(true, 35, 1) && !heater_v1::adjustable(true, 8, -1));
+    assert(heater_v1::adjustable(true, 30, 1) && !heater_v1::adjustable(true, 70));
     r.snapshot(1000).json(out, true);
     assert(strstr(out, "\"powerLevel\":6,"));
     r.running(s, 0, 0x10, 1200);

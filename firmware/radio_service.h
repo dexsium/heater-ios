@@ -180,9 +180,12 @@ static void accept(uint8_t* data, int n) {
     if (activeV1) {
         if (!radioBusy && heaterPaired) v1Pages.observe(data, n, myAddrV1, millis());
         if (!stateV1(data, n)) {
-            const bool reading = (data[5] == 0x31 && data[6] == 0xA0) || (data[5] == 0x32 && data[6] == 0x20);
-            if (!radioBusy && heaterPaired && (n == 10 || n == 12) && reading) decodePacket_V1(data);
-            else if (radioBusy) search.invalid = true;
+            if (radioBusy) search.invalid = true;
+            else if (heaterPaired && radioStateValid && (n == 10 || n == 12) &&
+                     memcmp(data + 2, myAddrV1, 3) == 0 &&
+                     measurementV1(data[5], data[6]) != V1Measurement::None) {
+                decodePacket_V1(data);
+            }
             return;
         }
         if (radioBusy) {

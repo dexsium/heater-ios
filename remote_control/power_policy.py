@@ -25,6 +25,18 @@ class Status:
     version: str | None = None
     setpoint: float | None = None
     pump: float | None = None
+    level: int | None = None
+    control_age: int | None = None
+
+    def v1_value(self, now):
+        if (self.version != 'V1' or self.state != 'RUNNING' or self.control_age is None or
+                not 0 <= self.control_age < 30000 or not 0 <= now - self.received_at < (30000 - self.control_age) / 1000):
+            return None
+        if self.mode == 'MANUAL' and type(self.level) is int and 1 <= self.level <= 6:
+            return self.level
+        if self.mode == 'AUTO' and type(self.setpoint) in (float, int) and 8 <= self.setpoint <= 35 and int(self.setpoint) == self.setpoint:
+            return int(self.setpoint)
+        return None
 
 
 def decide_power(*, desired_on: bool, status: Status | None, now: float,

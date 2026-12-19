@@ -107,6 +107,13 @@ class EnrollmentStore:
             row = db.execute('SELECT device_key_hash FROM enrolled_devices WHERE device_id = ?', (device_id,)).fetchone()
             return row is not None and hmac.compare_digest(key_hash, row[0])
 
+    def lan_access(self, device_id, owner_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute('SELECT device_key_hash FROM enrolled_devices WHERE device_id=? AND owner_id=?',
+                             (device_id, owner_id)).fetchone()
+        if row:
+            return hmac.digest(row[0], ('heater-lan-v1|' + device_id).encode('ascii'), 'sha256').hex()
+
     def is_owner(self, device_id, owner_id):
         with closing(sqlite3.connect(self.path)) as db:
             row = db.execute('SELECT owner_id FROM enrolled_devices WHERE device_id = ?', (device_id,)).fetchone()

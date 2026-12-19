@@ -165,6 +165,17 @@ static void cloudSendAdjustment(CloudAction action) {
 
 #include "factory_reset.h"
 #include "ota_update.h"
+#include "lan_control.h"
+
+static float manualReading() {
+    return heaterVersion == "V1" ? v1Readings.level : heaterStatus.pumpFreq / 10.0f;
+}
+static bool adjustmentMatches(const CloudPowerCommand& command) {
+    if (heaterVersion == "V2") return command.expectedV1 == 0;
+    const int delta = command.action == CloudAction::Up ? 1 : (command.action == CloudAction::Down ? -1 : 0);
+    return v1CanControl(delta) && command.expectedAuto == heaterStatus.autoMode &&
+        command.expectedV1 == (heaterStatus.autoMode ? heaterStatus.setpoint : v1Readings.level);
+}
 
 static heater_wifi::CloudRecovery cloudRecovery;
 static void cloudSetup() {
@@ -174,6 +185,7 @@ static void cloudSetup() {
         (esp_task_wdt_status(nullptr) == ESP_OK || esp_task_wdt_add(nullptr) == ESP_OK);
     Serial.printf("[Link] watchdog=%d reset=%d\n", int(heater_wifi::watchdog), int(esp_reset_reason()));
     heater_reset::routes();
+    heater_lan::routes();
     cloudProvisionRoutes();
     Preferences config;
     if (!config.begin("heater-cloudcfg", true)) return;
@@ -302,8 +314,10 @@ static void cloudTick() {
             controllerSensor.current(now), radioSnapshot(), v1Readings.snapshot(now)};
         if (cloudChannel.reportDetailed(getStateName(heaterStatus.state), fresh, age, radioStateSequence, telemetry)) {
             cloudExecutor.observed(fresh, age, cloudHeaterState(), radioStateSequence);
-            cloudAdjustment.observed(fresh, age, radioStateSequence, heaterStatus.autoMode,
-                                     heaterStatus.setpoint, heaterStatus.pumpFreq / 10.0f);
+            cloudAdjustment.observed(fresh && (heaterVersion == "V2" || v1CanControl(0)), age, radioStateSequence,
+                                     heaterStatus.autoMode, heaterStatus.setpoint, manualReading());
+            cloudAdjustment.retire(fresh && age < 30000u && cloudHeaterState() != heater_remote::HeaterState::Transitional,
+                                   radioStateSequence);
         }
     }
     CloudPowerCommand command;
@@ -317,7 +331,8 @@ static void cloudTick() {
         heater_ota::fail("stopped");
         otaLocked = false;
     }
-    if ((heater_ota::active() && !(stop && heater_ota::trial)) || command.generation != generation || !fresh) {
+    if ((heater_ota::active() && !(stop && heater_ota::trial)) || command.generation != generation || !fresh ||
+        radioBusy || radioSpiTimeout || (!stop && heater_lan::busy())) {
         cloudChannel.reject(command);
         return;
     }
@@ -338,8 +353,8 @@ static void cloudTick() {
         } else cloudChannel.reject(command);
     } else if (cloudAdjustment.attempt(command, static_cast<uint64_t>(time(nullptr)), cloudChannel.isCurrent(command),
                                        heaterPaired, radioStateValid, age, cloudHeaterState(), baseline,
-                                       heaterVersion == "V2", heaterStatus.autoMode, heaterStatus.setpoint,
-                                       heaterStatus.pumpFreq / 10.0f, cloudSendAdjustment)) {
+                                       adjustmentMatches(command), heaterStatus.autoMode, heaterStatus.setpoint,
+                                       manualReading(), cloudSendAdjustment)) {
         if (cloudChannel.acknowledgeSent(command, baseline)) cloudAdjustment.acknowledged(command.id);
     } else cloudChannel.reject(command);
 }

@@ -44,13 +44,25 @@ inline V1Phase phaseV1(uint8_t sub) {
         case 0x2e: return V1Phase::Warming;
         case 0x20: // original controller
         case 0x2c: return V1Phase::Running;
-        case 0x60: return V1Phase::Cooling;
+        case 0x60: // original controller
+        case 0x68: return V1Phase::Cooling; // observed during fan run-on, never OFF
         default: return V1Phase::Unknown;
     }
 }
 inline bool stateV1(const uint8_t* frame, size_t size) {
     return (size == 10 || size == 12) && validAddress(address(frame, true), true) &&
            frame[5] == 0x31 && phaseV1(frame[6]) != V1Phase::Unknown;
+}
+
+// Menu replies carry the same phase flags as the main status page. They
+// measure one field only and must never establish state or finish pairing.
+enum class V1Measurement : uint8_t { None, Voltage, Exchanger };
+inline V1Measurement measurementV1(uint8_t cmd, uint8_t sub) {
+    if (cmd == 0x32 && (sub == 0x20 || sub == 0x2a || sub == 0x2e || sub == 0x2c))
+        return V1Measurement::Voltage;
+    if (cmd == 0x31 && (sub == 0xa0 || sub == 0xaa || sub == 0xae || sub == 0xac))
+        return V1Measurement::Exchanger;
+    return V1Measurement::None;
 }
 
 // Only use the two appended CC1101 status bytes, never a byte from the payload.

@@ -44,4 +44,11 @@ int main() {
     RemotePowerExecutor afterRestart(store);
     assert(!afterRestart.attempt("c", true, now + 5, now, true, true, true, 0, HeaterState::Off, 10, sendPower));
     assert(!afterRestart.observed(true, 0, HeaterState::Off, 10));
+    executor.acknowledged("b");
+    // A confirmed purge is not confirmation that the heater has stopped.
+    assert(!executor.observed(true, 0, HeaterState::Transitional, 10));
+    assert(!executor.observed(true, 0, HeaterState::Transitional, 11));
+    assert(store.pending && sends == 2);
+    assert(executor.observed(true, 0, HeaterState::Off, 12));
+    assert(!store.pending && sends == 2);
 }

@@ -7,6 +7,8 @@ DerivedData/
 *.xcuserstate
 *.xcresult
 *.p12
+*.p8
+*.pfx
 *.mobileprovision
 *.ipa
 _upstream/

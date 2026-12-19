@@ -60,7 +60,7 @@
  // ═══════════════════════════════════════════════════════════════════════════
  
 -String version = "1.3";
-+#define HEATER_VERSION "1.8.4"
++#define HEATER_VERSION "1.9.0"
 +String version = HEATER_VERSION;
  
  // WiFi
@@ -153,7 +153,7 @@
  }
  
  void cc1101_setFrequency(uint32_t freqHz) {
-@@ -328,88 +349,87 @@
+@@ -328,88 +349,88 @@
  void rxFlushV1() { cc1101_strobe(0x36); cc1101_strobe(0x3A); delay(5); }
  void rxEnableV1() { cc1101_strobe(0x36); delay(5); cc1101_strobe(0x34); }
  
@@ -181,19 +181,26 @@
      uint8_t cmd = data[5], sub = data[6], b7 = data[7], b8 = data[8];
      Serial.printf("V1 PKT: CMD=%02X SUB=%02X B7=%02X B8=%02X\n", cmd, sub, b7, b8);
  
-+    using radio_policy::V1Phase;
-+    const auto phase = cmd == 0x31 ? radio_policy::phaseV1(sub) : V1Phase::Unknown;
-     if(cmd == 0x32 && sub == 0x20) {
+-    if(cmd == 0x32 && sub == 0x20) {
 -        heaterStatus.state = STATE_RUNNING;
-+        if (!radioStateValid) return;
-         heaterStatus.voltage = (b7 * 2 + (b8 & 0x01)) * 10;
+-        heaterStatus.voltage = (b7 * 2 + (b8 & 0x01)) * 10;
 -        heaterStatus.errorCode = ERR_NONE;
 -    } else if(cmd == 0x31 && sub == 0x60) {
-+        v1Readings.voltage.record(millis(), heaterStatus.voltage > 0 && heaterStatus.voltage <= 600);
-+        return; // A voltage page alone cannot establish power state.
++    using radio_policy::V1Phase;
++    const auto phase = cmd == 0x31 ? radio_policy::phaseV1(sub) : V1Phase::Unknown;
++    const auto reading = radio_policy::measurementV1(cmd, sub);
++    if (reading != radio_policy::V1Measurement::None) {
++        const uint32_t now = millis();
++        if (!radioStateValid || uint32_t(now - radioStateUpdate) >= heater_v1::limit) return;
++        if (reading == radio_policy::V1Measurement::Voltage)
++            v1Readings.supply(heaterStatus.voltage, sub, b7, b8, now);
++        else
++            v1Readings.exchanger(heaterStatus.caseTemp, b7, now);
++        return; // Sensor pages cannot confirm a command or advance state.
 +    } else if (phase == V1Phase::Cooling) {
 +        if (heaterStatus.state != STATE_COOLING) v1Readings.standby();
          heaterStatus.state = STATE_COOLING;
++        v1Readings.page = sub; // /v1 diagnostics only, no sensor measurement or mode
          heaterStatus.errorCode = (b7 == 0x64) ? ERR_EXTINGUISHED : ERR_NONE;
 -    } else if(cmd == 0x31 && sub == 0x00) {
 +    } else if (phase == V1Phase::Off) {
@@ -229,13 +236,12 @@
 -            heaterStatus.power = 0;
 -        }
 -        heaterStatus.ambientTemp = (b8 & 0x0F) + 10;
-+        v1Readings.running(heaterStatus, b7, b8, millis(), sub, data[9]);
-     } else if(cmd == 0x31 && sub == 0xA0) {
+-    } else if(cmd == 0x31 && sub == 0xA0) {
 -        heaterStatus.caseTemp = b7 * 2;
-+        if (radioStateValid) v1Readings.exchanger(heaterStatus.caseTemp, b7, millis());
-+        return;
-     }
-     else { return; }
+-    }
+-    else { return; }
++        v1Readings.running(heaterStatus, b7, b8, millis(), sub, data[9]);
++    } else { return; }
      heaterStatus.lastUpdate = millis();
 -    if ((cmd == 0x32 && sub == 0x20) || (cmd == 0x31 && (sub == 0x60 || sub == 0x00 || sub == 0x20))) {
 +    if (phase != V1Phase::Unknown) {
@@ -291,7 +297,7 @@
  }
  
  // ═══════════════════════════════════════════════════════════════════════════
-@@ -424,8 +444,31 @@
+@@ -424,8 +445,31 @@
      cc1101_strobe(0x35);
  }
  
@@ -323,7 +329,7 @@
      if(heaterVersion == "V1") {
          lastCommandTimeV1 = millis();
          if(cmd == CMD_POWER) {
-@@ -438,88 +481,8 @@
+@@ -438,88 +482,8 @@
          else if(cmd == CMD_MODE)   sendFrame_V1(0x2B, 0xAA, 0x00, 0x00);
          return;
      }
@@ -414,7 +420,7 @@
  }
  
  const char* getStateName(uint8_t state) {
-@@ -538,54 +501,6 @@
+@@ -538,54 +502,6 @@
  }
  
  // ═══════════════════════════════════════════════════════════════════════════
@@ -469,7 +475,7 @@
  // MQTT FUNCTIONS
  // ═══════════════════════════════════════════════════════════════════════════
  
-@@ -647,7 +562,7 @@
+@@ -647,7 +563,7 @@
      if(heaterPaired && heaterStatus.lastUpdate > 0) {
          String footer = useAP ? "AP " : "WiFi ";
          if(mqttEnabled && mqtt.connected())   footer += "| MQTT ";
@@ -478,9 +484,18 @@
          display.drawStr(2, 63, footer.c_str());
      }
      display.sendBuffer();
-@@ -667,6 +582,15 @@
+@@ -665,8 +581,27 @@
+     file.close();
+ }
  
- void handleAPI_Status() {
+-void handleAPI_Status() {
++bool v1CanControl(int delta) {
++    return heaterVersion == "V1" && radioStateValid && heaterStatus.state == STATE_RUNNING &&
++        heaterStatus.errorCode == ERR_NONE && v1Readings.control.age(millis()) < heater_v1::limit &&
++        heater_v1::adjustable(heaterStatus.autoMode, heaterStatus.autoMode ? heaterStatus.setpoint : v1Readings.level, delta);
++}
++
++String currentStatusJSON() {
      String json = "{";
 +    char climate[96];
 +    controllerSensor.current(millis()).json(climate);
@@ -488,13 +503,26 @@
 +    char v1Fields[128];
 +    v1Readings.snapshot(millis()).json(v1Fields, heaterVersion == "V1" && radioStateValid);
 +    json += v1Fields;
++    char extra[88];
++    snprintf(extra, sizeof(extra), "\"radioSeq\":%llu,\"v1Control\":%s,",
++             static_cast<unsigned long long>(radioStateSequence), v1CanControl(0) ? "true" : "false");
++    json += extra;
 +    char radio[288];
 +    radioSnapshot().json(radio, radioStateValid);
 +    json += radio;
      json += "\"radioValid\":" + String(radioStateValid ? "true" : "false") + ",";
      json += "\"radioAgeMs\":" + String(radioStateValid ? (uint32_t)(millis() - radioStateUpdate) : 0) + ",";
      json += "\"state\":\"" + String(getStateName(heaterStatus.state)) + "\",";
-@@ -686,33 +610,15 @@
+@@ -682,109 +617,26 @@
+     json += "\"errorCode\":" + String(heaterStatus.errorCode) + ",";
+     json += "\"errorName\":\"" + String(getErrorName(heaterStatus.errorCode)) + "\"";
+     json += "}";
+-    server.send(200, "application/json", json);
++    return json;
++}
++void handleAPI_Status() {
++    server.sendHeader("Cache-Control", "no-store");
++    server.send(200, "application/json", currentStatusJSON());
  }
  
  void handleAPI_OTAStatus() {
@@ -529,16 +557,17 @@
 +void handleAPI_OTAConfig() { server.send(410, "text/plain", "Use signed updates in Heater"); }
  
  void handleAPI_Command() {
-+    if (radioBusy || !radioStateValid || uint32_t(millis()-radioStateUpdate) >= 30000u) {
-+        server.send(409, "text/plain", "Fresh state required"); return;
-+    }
-     String cmd = server.arg("c");
-     if(cmd == "power")      sendCommand(CMD_POWER);
-     else if(cmd == "up")    sendCommand(CMD_UP);
-@@ -721,70 +627,9 @@
-     server.send(200, "text/plain", "OK");
- }
- 
+-    String cmd = server.arg("c");
+-    if(cmd == "power")      sendCommand(CMD_POWER);
+-    else if(cmd == "up")    sendCommand(CMD_UP);
+-    else if(cmd == "down")  sendCommand(CMD_DOWN);
+-    else if(cmd == "mode")  sendCommand(CMD_MODE);
+-    server.send(200, "text/plain", "OK");
+-}
+-
++    server.send(410, "text/plain", "Use authenticated control");
++}
++
 +// Legacy GET pairing could persist an unconfirmed address and block the loop.
  void handleAPI_PairAuto() {
 -    radioStateValid = false;
@@ -608,7 +637,7 @@
  }
  
  void handleAPI_WiFi() {
-@@ -812,40 +657,85 @@
+@@ -812,40 +664,103 @@
      if(mqttEnabled) connectMQTT();
  }
  
@@ -668,7 +697,7 @@
 +    page = F("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
 +             "<title>Ответы V1</title><style>body{background:#121213;color:#eee;font:16px -apple-system,sans-serif;"
 +             "margin:5vw}h2,a{color:#ffb468}pre{background:#232324;border-radius:14px;padding:3vw;"
-+             "line-height:1.75;font-size:4.55vw}small{color:#ccc}</style><small>ОТОПИТЕЛЬ · 1.8.4 (25)</small>"
++             "line-height:1.75;font-size:4.55vw}small{color:#ccc}</style><small>ОТОПИТЕЛЬ · " HEATER_VERSION " (" OTA_STRINGIFY(HEATER_BUILD) ")</small>"
 +             "<h2>Ответы V1</h2>");
 +    if (!heaterPaired || heaterVersion != "V1" || radioBusy) {
 +        page += F("<p>Нет активной привязки V1.</p>");
@@ -685,10 +714,28 @@
 +        }
 +        if (radioStateValid && uint32_t(now - radioStateUpdate) < heater_v1::limit && v1Readings.page != 0x20) {
 +            switch (v1Readings.page) {
++                case 0x60: page += F("<p>Охлаждение · 31 60<br>Идёт продувка</p>"); break;
++                case 0x68: page += F("<p>Охлаждение · 31 68<br>Идёт продувка</p>"); break;
 +                case 0x2a: page += F("<p>Запуск · 31 2A</p>"); break;
 +                case 0x2e: page += F("<p>Прогрев · 31 2E</p>"); break;
 +                case 0x2c: page += F("<p>Работает · 31 2C</p>"); break;
 +            }
++        }
++        if (radioStateValid && uint32_t(now - radioStateUpdate) < heater_v1::limit &&
++            heaterStatus.state != STATE_OFF) {
++            const auto v1 = v1Readings.snapshot(now);
++            char detail[100];
++            if (v1.voltage < heater_v1::limit) {
++                snprintf(detail, sizeof(detail), "<p>Напряжение · %u,%u В · %u с назад<br>",
++                         unsigned(heaterStatus.voltage / 10), unsigned(heaterStatus.voltage % 10),
++                         unsigned(v1.voltage / 1000));
++                page += detail;
++            } else page += F("<p>Напряжение · — В<br>");
++            if (v1.heat < heater_v1::limit) {
++                snprintf(detail, sizeof(detail), "Теплообменник · %u °C · %u с назад</p>",
++                         unsigned(heaterStatus.caseTemp), unsigned(v1.heat / 1000));
++                page += detail;
++            } else page += F("Теплообменник · — °C</p>");
 +        }
 +        page += F("<pre>Тип     Поля        Раз    с\n");
 +        char line[48];
@@ -715,7 +762,7 @@
      delay(1000);
      Serial.println("\n\n═══════════════════════════════════════");
      Serial.println("    DIESEL PILOT V" + (String)version + " FREE");
-@@ -857,8 +747,10 @@
+@@ -857,8 +772,10 @@
          Serial.println("✅ LittleFS mounted");
      }
  
@@ -727,7 +774,7 @@
      display.begin(); display.setContrast(255);
      displayLine1 = "Diesel Pilot";
      displayLine2 = "V" + version + " Starting";
-@@ -885,10 +777,6 @@
+@@ -885,10 +802,6 @@
      mqttUser        = prefs.getString("mqttUser", "");
      mqttPassword    = prefs.getString("mqttPass", "");
      mqttEnabled     = prefs.getBool("mqttEnabled", false);
@@ -738,7 +785,7 @@
      if(heaterVersion == "V1") {
          if(prefs.getBytes("addrV1", myAddrV1, 3) != 3) {
              myAddrV1[0] = 0x19; myAddrV1[1] = 0x52; myAddrV1[2] = 0x4B;
-@@ -900,70 +788,35 @@
+@@ -900,70 +813,35 @@
      pinMode(PIN_MISO, INPUT); pinMode(PIN_SS, OUTPUT); pinMode(PIN_GDO2, INPUT);
      SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_SS);
  
@@ -820,7 +867,7 @@
      server.begin();
  
      Serial.println("\n✅ Ready! V" + version);
-@@ -974,31 +827,34 @@
+@@ -974,31 +852,34 @@
  // ═══════════════════════════════════════════════════════════════════════════
  
  void loop() {

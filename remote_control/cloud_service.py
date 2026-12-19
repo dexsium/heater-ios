@@ -6,6 +6,9 @@ command outcome reconciliation, full telemetry and hardware validation.
 """
 
 import asyncio
+import logging
+import json
+from remote_control.activity import Activity, ACTIVE, ENDING
 import math
 import re
 import secrets
@@ -24,7 +27,7 @@ from remote_control.enrollment import EnrollmentError
 
 
 class CloudService:
-    def __init__(self, enrollment, ledger, accounts, *, clock=time.monotonic, wall=time.time, device_limit=100, firmware_dir=None):
+    def __init__(self, enrollment, ledger, accounts, *, clock=time.monotonic, wall=time.time, device_limit=100, firmware_dir=None, provider=None):
         self.enrollment = enrollment
         self.bridge = Bridge(enrollment, ledger, clock)
         self.accounts = accounts
@@ -39,15 +42,21 @@ class CloudService:
         self.radio_sequences = {}
         self.radio_samples = {}
         self.telemetry_fields = {}
+        self.activity = Activity(Path(enrollment.path).parent / 'activity.sqlite', provider)
 
     def app(self):
         app = web.Application(client_max_size=4096)
+        app.cleanup_ctx.append(self.lifecycle)
         app.add_routes([
+            web.get('/v1/devices/{device_id}/activity', self.activity_api),
+            web.post('/v1/devices/{device_id}/notices', self.activity_api),
+            web.post('/v1/devices/{device_id}/schedule', self.activity_api),
             web.post('/v1/accounts', self.create_account),
             web.post('/v1/devices', self.create_device),
             web.get('/v1/devices', self.list_devices),
             web.get('/v1/modules/{module_id}', self.find_module),
             web.get('/v1/devices/{device_id}/status', self.status),
+            web.post('/v1/devices/{device_id}/local', self.local_access),
             web.get('/v1/devices/{device_id}/firmware', self.firmware),
             web.post('/v1/devices/{device_id}/firmware', self.firmware),
             web.post('/v1/devices/{device_id}/power', self.power),
@@ -144,6 +153,14 @@ class CloudService:
                    for device_id, module_id in self.enrollment.owner_devices(owner_id)]
         return web.json_response({'devices': devices}, headers={'Cache-Control': 'no-store'})
 
+    async def local_access(self, request):
+        owner = self.require_owner(request)
+        device = request.match_info['device_id']
+        key = self.enrollment.lan_access(device, owner)
+        if not key:
+            raise web.HTTPNotFound()
+        return web.json_response({'key': key}, headers={'Cache-Control': 'no-store'})
+
     async def status(self, request):
         owner_id = self.require_owner(request)
         device_id = request.match_info['device_id']
@@ -158,6 +175,10 @@ class CloudService:
             if sample:
                 result.update(self.telemetry_fields.get(device_id, {}))
             report = self.radio_samples.get(device_id)
+            if sample and report and report.get('modern'):
+                result['radioSeq'] = report['sequence']
+                if sample.v1_value(now) is not None:
+                    result['v1Control'] = True
             if sample and result.get('version') == 'V1':
                 self.v1_readings(result, report, now)
             if online and report:
@@ -329,6 +350,7 @@ class CloudService:
             if not self.enrollment.finish_reset(owner, module, device_id, nonce, receipt):
                 return web.json_response({'result': 'invalid'}, headers=headers)
             self.ota.forget(device_id)
+            self.activity.forget(device_id)
             connection = self.sockets.get(device_id)
         if connection:
             # The registration is already revoked. Do not let a disappearing
@@ -347,32 +369,35 @@ class CloudService:
             raise web.HTTPBadRequest()
         device_id = request.match_info['device_id']
         async with self.lock:
-            busy = self.ota.busy(device_id) and (desired_on or not self.ota.accepts_stop(device_id))
-            if (busy or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
-                raise web.HTTPConflict()
+            return await self.dispatch_power(owner_id, device_id, command_id, desired_on)
+
+    async def dispatch_power(self, owner_id, device_id, command_id, desired_on):
+        busy = self.ota.busy(device_id) and (desired_on or not self.ota.accepts_stop(device_id))
+        if (busy or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
+            raise web.HTTPConflict()
+        try:
+            outcome, session_id = self.bridge.request_power(owner_id, device_id, command_id, desired_on)
+        except AccessDenied:
+            raise web.HTTPNotFound()
+        except CommandConflict:
+            raise web.HTTPConflict()
+        if outcome == Outcome.SEND_ONCE:
+            connection = self.sockets.get(device_id)
+            if not connection or connection[0] != session_id or connection[1].closed or not self.bridge.dispatch_is_current(device_id, session_id, desired_on):
+                return web.json_response({'result': 'unknown'}, status=202)
+            now = self.wall()
+            if not math.isfinite(now) or now < 1700000000:
+                return web.json_response({'result': 'unknown'}, status=202)
             try:
-                outcome, session_id = self.bridge.request_power(owner_id, device_id, command_id, desired_on)
-            except AccessDenied:
-                raise web.HTTPNotFound()
-            except CommandConflict:
-                raise web.HTTPConflict()
-            if outcome == Outcome.SEND_ONCE:
-                connection = self.sockets.get(device_id)
-                if not connection or connection[0] != session_id or connection[1].closed or not self.bridge.dispatch_is_current(device_id, session_id, desired_on):
-                    return web.json_response({'result': 'unknown'}, status=202)
-                now = self.wall()
-                if not math.isfinite(now) or now < 1700000000:
-                    return web.json_response({'result': 'unknown'}, status=202)
-                try:
-                    await asyncio.wait_for(connection[1].send_json({'type': 'power', 'id': command_id, 'desired_on': desired_on,
-                                                                     'expires_at': int(now) + 5}), timeout=2)
-                except (ConnectionError, RuntimeError, asyncio.TimeoutError):
-                    return web.json_response({'result': 'unknown'}, status=202)
-                self.pending[device_id] = {'id': command_id, 'session': session_id,
-                                           'action': 'power', 'desired_on': desired_on, 'baseline': None,
-                                           'created': self.bridge.clock()}
-                return web.json_response({'result': 'sent_unconfirmed'}, status=202)
-            return web.json_response({'result': outcome.value})
+                await asyncio.wait_for(connection[1].send_json({'type': 'power', 'id': command_id, 'desired_on': desired_on,
+                                                                 'expires_at': int(now) + 5}), timeout=2)
+            except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+                return web.json_response({'result': 'unknown'}, status=202)
+            self.pending[device_id] = {'id': command_id, 'session': session_id,
+                                       'action': 'power', 'desired_on': desired_on, 'baseline': None,
+                                       'created': self.bridge.clock()}
+            return web.json_response({'result': 'sent_unconfirmed'}, status=202)
+        return web.json_response({'result': outcome.value})
 
     async def adjustment(self, request):
         owner_id = self.require_owner(request)
@@ -385,6 +410,16 @@ class CloudService:
             if (self.ota.busy(device_id) or self.enrollment.reset_pending(device_id, self.wall())) and self.enrollment.is_owner(device_id, owner_id):
                 raise web.HTTPConflict()
             try:
+                if not self.enrollment.is_owner(device_id, owner_id):
+                    raise web.HTTPNotFound()
+                _, reading, _ = self.bridge.coordinator.telemetry(device_id, self.bridge.clock())
+                v1 = reading is not None and reading.version == 'V1'
+                if reading and (v1 or 'expected_version' in body):
+                    number = reading.v1_value(self.bridge.clock()) if v1 else (
+                        reading.setpoint if reading.mode == 'AUTO' else reading.pump)
+                    if (body.get('expected_version') != reading.version or body.get('expected_mode') != reading.mode
+                            or type(body.get('expected_value')) not in (int, float) or body['expected_value'] != number):
+                        raise web.HTTPConflict()
                 outcome, session_id, value = self.bridge.request_adjustment(owner_id, device_id, command_id, action, target_mode)
             except AccessDenied:
                 raise web.HTTPNotFound()
@@ -396,6 +431,9 @@ class CloudService:
                 if not connection or connection[0] != session_id or connection[1].closed or not math.isfinite(now) or now < 1700000000:
                     return web.json_response({'result': 'unknown'}, status=202)
                 message = {'type': 'adjustment', 'id': command_id, 'action': action, 'expires_at': int(now) + 5}
+                if v1:
+                    message.update(expected_v1=value['value'], expected_auto=value['mode'] == 'AUTO')
+                    value['v1'] = True
                 if action == 'mode':
                     message['target_mode'] = target_mode
                 try:
@@ -500,11 +538,20 @@ class CloudService:
                                 if data['state'] != sample['state'] or now < sample['time']:
                                     raise ValueError('same radio frame cannot change state')
                                 age = min(2**32 - 1, max(age, sample['age'] + int((now - sample['time']) * 1000)))
-                            accepted = self.bridge.report(device_id, session, data['state'], data['radio_valid'], age, fields)
+                            fw = data.get('fw')
+                            modern = (isinstance(fw, dict) and type(fw.get('build')) is int and fw['build'] >= 28
+                                      and fw.get('confirmed') is True and fw.get('paired') is True)
+                            control = {}
+                            if (modern and fields.get('version') == 'V1' and data['state'] == 'RUNNING'
+                                    and fields.get('errorName') == 'NORMAL' and isinstance(data.get('v1AgeMs'), dict)):
+                                a = data['v1AgeMs'].get('control')
+                                if type(a) is int and 0 <= a < 30000:
+                                    control = {'_control_age': max(a, age), 'powerLevel': data.get('powerLevel')}
+                            accepted = self.bridge.report(device_id, session, data['state'], data['radio_valid'], age, {**fields, **control})
                             if not accepted:
                                 break
                             self.radio_sequences[device_id] = (session, sequence)
-                            self.radio_samples[device_id] = {'sequence': sequence, 'state': data['state'],
+                            self.radio_samples[device_id] = {'sequence': sequence, 'state': data['state'], 'modern': modern,
                                                               'age': age, 'time': now,
                                                               'radio': self.radio_status(data.get('radio'), data['radio_valid'] and age < 30000),
                                                               'v1AgeMs': data.get('v1AgeMs'),
@@ -513,17 +560,37 @@ class CloudService:
                                                               'sht31': self.climate(data.get('sht31'))}
                             self.ota.report(device_id, session, data, age)
                             self.telemetry_fields[device_id] = fields
+                            if data['radio_valid'] and age < 30000 and data['state'] in ACTIVE | ENDING | {'OFF'}:
+                                observation = dict(fields, state=data['state'], radioValid=True)
+                                if fields.get('version') == 'V1':
+                                    self.v1_readings(observation, self.radio_samples[device_id], now)
+                                try:
+                                    self.activity.observe(device_id, now, self.wall(), observation)
+                                except sqlite3.Error:
+                                    logging.warning('Activity storage unavailable')
                             pending = self.pending.get(device_id)
                             confirmed = False
                             if pending and pending['action'] == 'power':
                                 confirmed = data['state'] == ('RUNNING' if pending['desired_on'] else 'OFF')
+                            elif pending and pending.get('value', {}).get('v1'):
+                                _, reading, _ = self.bridge.coordinator.telemetry(device_id, now)
+                                number = reading.v1_value(now) if reading else None
+                                if number is not None:
+                                    if pending['action'] == 'mode':
+                                        confirmed = reading.mode == pending['target_mode']
+                                    elif reading.mode == pending['value']['mode']:
+                                        confirmed = number == pending['value']['value'] + (1 if pending['action'] == 'up' else -1)
                             elif pending and pending['action'] == 'mode':
                                 confirmed = fields.get('mode') == pending['target_mode']
                             elif pending and pending['action'] in ('up', 'down') and fields.get('mode') == pending['value']['mode']:
                                 measurement = fields.get('setpoint' if fields.get('mode') == 'AUTO' else 'pump')
                                 if measurement is not None:
                                     confirmed = measurement > pending['value']['value'] if pending['action'] == 'up' else measurement < pending['value']['value']
-                            if pending and pending['session'] == session and pending['baseline'] is not None and sequence > pending['baseline'] and data['radio_valid'] and age < 30000 and confirmed:
+                            # Retire missed adjustments only after delivery expires and fresh
+                            # stable radio feedback. Never report success or resend.
+                            retired = (pending and pending['action'] in ('up', 'down', 'mode')
+                                       and now - pending['created'] >= 15 and data['state'] in ('RUNNING', 'OFF'))
+                            if pending and pending['session'] == session and pending['baseline'] is not None and sequence > pending['baseline'] and data['radio_valid'] and age < 30000 and (confirmed or retired):
                                 self.bridge.coordinator.ledger.resolve(pending['id'])
                                 del self.pending[device_id]
                         elif data.get('type') == 'command_sent':
@@ -568,3 +635,74 @@ class CloudService:
                 self.bridge.disconnect_device(device_id, session)
             await ws.close()
         return ws
+
+    async def lifecycle(self, app):
+        tasks = [asyncio.create_task(self.timer())]
+        if self.activity.provider:
+            tasks.append(asyncio.create_task(self.activity.deliver()))
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if self.activity.provider:
+                await self.activity.provider.client.aclose()
+            self.activity.db.close()
+
+    def eligible(self, device, start):
+        now = self.bridge.clock()
+        _, sample, age = self.bridge.coordinator.telemetry(device, now)
+        report = self.radio_samples.get(device, {})
+        info = self.telemetry_fields.get(device, {})
+        if (not sample or age >= 10000 or not report.get('modern') or self.ota.busy(device)
+                or self.enrollment.reset_pending(device, self.wall()) or device in self.pending
+                or self.bridge.coordinator.ledger.unresolved(device)):
+            return False
+        return (sample.state == 'OFF' and info.get('errorName') == 'NORMAL') if start else sample.state == 'RUNNING'
+
+    async def activity_api(self, request):
+        owner = self.require_owner(request)
+        device = request.match_info['device_id']
+        body = await self.json_object(request) if request.method == 'POST' else {}
+        async with self.lock:
+            if not self.enrollment.is_owner(device, owner):
+                raise web.HTTPNotFound()
+            now = self.wall()
+            if request.path.endswith('/notices'):
+                return web.json_response({'result': self.activity.subscribe(device, body)})
+            if request.path.endswith('/schedule'):
+                self.activity.schedule(device, owner, body, now, self.eligible(device, body.get('kind') == 'start'))
+            return web.json_response(self.activity.read(device, now), headers={'Cache-Control': 'no-store'})
+
+    async def tick(self):
+        async with self.lock:
+            self.activity.check_links(self.bridge.clock(), self.wall())
+            jobs = self.activity.db.execute('SELECT device,owner,kind,at,id FROM jobs').fetchall()
+            for device, owner, kind, at, uid in jobs:
+                now = self.wall()
+                start = kind == 'start'
+                _, sample, _ = self.bridge.coordinator.telemetry(device, self.bridge.clock())
+                changed = sample and ((start and sample.state != 'OFF') or (not start and sample.state != 'RUNNING'))
+                if now < at and not changed:
+                    continue
+                if not self.activity.consume(device, uid) or not self.enrollment.is_owner(device, owner):
+                    continue
+                text = 'Запуск' if start else 'Таймер остановки'
+                outcome = 'пропущен из-за смены режима' if changed else 'пропущен, нет свежих данных или истекло время'
+                if not changed and 0 <= now - at <= 5 and self.eligible(device, start):
+                    try:
+                        response = await self.dispatch_power(owner, device, uid, start)
+                        sent = json.loads(response.body)['result'] == 'sent_unconfirmed'
+                        outcome = 'команда отправлена, ждём ответ' if sent else 'команда не подтверждена'
+                    except web.HTTPException:
+                        outcome = 'команда отклонена'
+                self.activity.event(device, now, 'schedule', text + ' · ' + outcome)
+
+    async def timer(self):
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await self.tick()
+            except Exception:
+                logging.exception('Activity check failed')

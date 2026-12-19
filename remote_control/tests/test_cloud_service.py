@@ -34,6 +34,124 @@ class CloudServiceTests(unittest.IsolatedAsyncioTestCase):
         return await response.json()
 
 
+    async def test_adjustment_on_confirmed_v1(self):
+        config = await self.register()
+        device = config['device_id']
+        path = '/v1/devices/' + device
+        ws = await self.client.ws_connect('/v1/device-channel/' + device,
+            headers={'Authorization': 'Bearer ' + config['device_key']})
+        async def sample(seq, level, age=0, mode='MANUAL'):
+            await ws.send_json(dict(type='status', state='RUNNING', version='V1', radio_valid=True,
+                       radio_age_ms=0, radio_seq=seq, v1AgeMs=dict(control=age), v1Page=44,
+                       mode=mode, powerLevel=level, setpoint=32, errorName='NORMAL',
+                       fw=dict(version='1.9.0', build=28, paired=True, ready=True, confirmed=True, status_ack=True)))
+            self.assertEqual((await ws.receive_json(timeout=3))['type'], 'status_ack')
+            return await (await self.client.get(path + '/status', headers=self.headers)).json()
+
+        async def adjust(number, action='up', mode='MANUAL'):
+            return await self.client.post(path + '/adjustment', headers=self.headers,
+                json=dict(action=action, command_id='v1-adjustment-000' + str(number) + action,
+                          expected_version='V1', expected_mode=mode, expected_value=number, target_mode='AUTO'))
+        self.assertNotIn('v1Control', await sample(1, 3, 30000))
+        self.assertEqual((await adjust(3)).status, 409)
+        self.assertTrue((await sample(2, 6))['v1Control'])
+        self.assertEqual((await (await adjust(6)).json())['result'], 'reject')
+        await sample(3, 3)
+        self.assertEqual((await adjust(4)).status, 409)
+        self.assertEqual((await adjust(3)).status, 202)
+        msg = await ws.receive_json(timeout=2)
+        self.assertEqual(msg['expected_v1'], 3)
+        self.assertFalse(msg['expected_auto'])
+        await ws.send_json(dict(type='command_sent', id=msg['id'], radio_seq=3))
+        self.assertTrue((await sample(4, 2))['commandPending'])
+        self.assertFalse((await sample(5, 4))['commandPending'])
+        self.assertEqual((await adjust(4, 'mode')).status, 202)
+        msg = await ws.receive_json(timeout=2)
+        await ws.send_json(dict(type='command_sent', id=msg['id'], radio_seq=5))
+        self.assertFalse((await sample(6, None, mode='AUTO'))['commandPending'])
+        self.assertEqual((await adjust(32, 'down', 'AUTO')).status, 202)
+        self.assertEqual((await ws.receive_json(timeout=2))['expected_v1'], 32)
+        await ws.close()
+
+    async def test_local_key_scoped_and_not_public(self):
+        import hmac, hashlib
+        item = await self.register()
+        path = '/v1/devices/' + item['device_id'] + '/local'
+        self.assertEqual((await self.client.post(path)).status, 401)
+        other = (await (await self.client.post('/v1/accounts')).json())['owner_token']
+        self.assertEqual((await self.client.post(path, headers={'Authorization': 'Bearer ' + other})).status, 404)
+        key = (await (await self.client.post(path, headers=self.headers)).json())['key']
+        expected = hmac.digest(hashlib.sha256(item['device_key'].encode()).digest(),
+                               ('heater-lan-v1|' + item['device_id']).encode(), 'sha256')
+        self.assertEqual(bytes.fromhex(key), expected)
+
+    async def test_jobs_one_shot_stale_cancel_and_window(self):
+        item = await self.register()
+        device = item['device_id']
+        path = '/v1/devices/' + device
+        ws = await self.client.ws_connect('/v1/device-channel/' + device,
+            headers={'Authorization': 'Bearer ' + item['device_key']})
+        async def sample(seq):
+            await ws.send_json(dict(type='status', state='OFF', version='V1', radio_valid=True,
+                radio_age_ms=1, radio_seq=seq, errorName='NORMAL',
+                fw=dict(version='1.9.0', build=28, paired=True, ready=True, confirmed=True, status_ack=True)))
+            await ws.receive_json(timeout=3)
+        async def job(revision, at):
+            return await self.client.post(path+'/schedule', headers=self.headers, json=dict(
+                kind='start', at=at, revision=revision, confirmed=True))
+        self.assertEqual((await job(0, 1800000100)).status, 409)
+        await sample(1)
+        self.assertEqual((await job(0, 1800000100)).status, 200)
+        self.assertEqual((await job(0, 0)).status, 409)
+        self.assertEqual((await job(1, 0)).status, 200)
+        self.assertEqual((await job(2, 1800000100)).status, 200)
+        self.service.wall = lambda: 1800000120
+        await self.service.tick()
+        self.assertFalse(self.service.pending)
+        self.assertEqual((await job(4, 1800000220)).status, 200)
+        await sample(2)
+        self.service.wall = lambda: 1800000220
+        await self.service.tick()
+        action = await ws.receive_json(timeout=3)
+        self.assertTrue(action['desired_on'])
+        await self.service.tick()
+        info = await (await self.client.get(path + '/activity', headers=self.headers)).json()
+        self.assertEqual(info['jobs'], [])
+        self.assertEqual(info['revision'], 6)
+        self.assertEqual(self.service.pending[device]['id'], action['id'])
+        await ws.close()
+
+    async def test_activity_push_transitions_and_unsubscribe(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        item = await self.register()
+        device = item['device_id']
+        path = '/v1/devices/' + device + '/notices'
+        store = self.service.activity
+        store.provider = AsyncMock()
+        task = asyncio.create_task(store.deliver())
+        token = 'ab' * 32
+        body = dict(token=token, installation='a'*36, kinds=['started','stopping','stopped','lost','lowVoltage'], name='Дом')
+        try:
+            self.assertEqual((await self.client.post(path, json=body)).status, 401)
+            self.assertEqual((await self.client.post(path, headers=self.headers, json=body)).status, 200)
+            for i, state in enumerate(['OFF','STARTUP','RUNNING','RUNNING','COOLING','OFF']):
+                store.observe(device, 100+i, 1800000000+i, dict(state=state, ambient=1, voltage=11))
+            store.check_links(145, 1800000045)
+            store.check_links(150, 1800000050)
+            await asyncio.wait_for(store.queue.join(), 2)
+            self.assertEqual(store.provider.send.await_count, 5)
+            self.assertEqual(store.read(device,1800000050)['seconds'], 1)
+            body['kinds'] = []
+            await self.client.post(path, headers=self.headers, json=body)
+            store.event(device, 1800000100, 'started', 'test')
+            await asyncio.wait_for(store.queue.join(), 2)
+            self.assertEqual(store.provider.send.await_count, 5)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            store.provider = None
+
     async def test_v1_status_uses_independent_ages(self):
         config = await self.register()
         device = config['device_id']

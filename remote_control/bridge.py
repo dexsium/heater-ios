@@ -49,7 +49,8 @@ class Bridge:
             return self.coordinator.observe(device_id, session,
                 Status(state=state, radio_valid=radio_valid, radio_age_ms=radio_age_ms, received_at=now,
                        mode=fields.get('mode'), version=fields.get('version'),
-                       setpoint=fields.get('setpoint'), pump=fields.get('pump')))
+                       setpoint=fields.get('setpoint'), pump=fields.get('pump'),
+                       level=fields.get('powerLevel'), control_age=fields.get('_control_age')))
 
     def request_power(self, owner_id, device_id, command_id, desired_on):
         """Return a decision, not a delivery or confirmation of heater state."""

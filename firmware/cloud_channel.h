@@ -19,6 +19,8 @@ struct CloudPowerCommand {
     char id[129];
     CloudAction action;
     bool desiredOn;
+    bool expectedAuto;
+    uint8_t expectedV1;
     uint32_t generation;
     uint64_t expiresAt;
 };

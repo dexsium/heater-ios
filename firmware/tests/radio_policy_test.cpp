@@ -76,7 +76,9 @@ static uint8_t cc1101_readReg(int reg) {
     }
 }
 static uint16_t crc16_modbus(uint8_t*, int len) { assert(len == 21); return badCRC ? 1 : 0; }
+static unsigned measurements = 0;
 static void decodePacket_V1(uint8_t* f) {
+    if (measurementV1(f[5], f[6]) != V1Measurement::None) ++measurements;
     if (!stateV1(f, 12)) return;
     radioStateValid = true;
     ++radioStateSequence;
@@ -123,13 +125,24 @@ int main() {
     for (int sub = 0; sub <= 255; ++sub) {
         page[6] = uint8_t(sub);
         bool known = sub == 0 || sub == 0x20 || sub == 0x2a ||
-                     sub == 0x2e || sub == 0x2c || sub == 0x60;
+                     sub == 0x2e || sub == 0x2c || sub == 0x60 || sub == 0x68;
         assert(stateV1(page,10) == known && stateV1(page,12) == known);
         assert(!stateV1(page,9) && !stateV1(page,11));
+        const bool heat = sub == 0xa0 || sub == 0xaa || sub == 0xae || sub == 0xac;
+        const bool voltage = known && sub != 0 && sub != 0x60 && sub != 0x68;
+        assert(measurementV1(0x31, sub) == (heat ? V1Measurement::Exchanger : V1Measurement::None));
+        assert(measurementV1(0x32, sub) == (voltage ? V1Measurement::Voltage : V1Measurement::None));
+        assert(measurementV1(0x33, sub) == V1Measurement::None);
+        page[5] = 0x32;
+        assert(!stateV1(page,12));
+        page[5] = 0x31;
     }
     assert(phaseV1(0x2a) == V1Phase::Startup);
     assert(phaseV1(0x2e) == V1Phase::Warming);
     assert(phaseV1(0x2c) == V1Phase::Running);
+    assert(phaseV1(0x60) == V1Phase::Cooling);
+    assert(phaseV1(0x68) == V1Phase::Cooling);
+    assert(phaseV1(0x00) == V1Phase::Off);
     page[6] = 0x20;
     raw[0] = 0x17; raw[2] = 1; raw[6] = 9;
     assert(!validV2(raw,26,true));
@@ -202,7 +215,31 @@ int main() {
     v1Frame(0x2a); v1Frame(0x2e); v1Frame(0x2c);
     assert(radioStateSequence == oldSeq + 3 && writes == 2);
     v1Frame(0x2f); v1Frame(0xa0);
-    assert(radioStateSequence == oldSeq + 3); // A0 cannot refresh the state
+    assert(measurements == 1);
+    v1Frame(0xac);
+    fifo = {0x2B,1,0x23,0x23,0x23,0x32,0x2c,6,0x12,0x8f,16,0};
+    step(70);
+    assert(measurements == 3 && radioStateSequence == oldSeq + 3);
+    fifo = {0x2B,1,0x23,0x23,0x24,0x32,0x2c,6,0x12,0x8f,16,0};
+    step(70);
+    v1Frame(0xaf);
+    radioStateValid = false;
+    v1Frame(0xac);
+    assert(measurements == 3 && !radioStateValid && radioStateSequence == oldSeq + 3);
+    // Power invalidates the old RUNNING frame. Only direct addressed replies
+    // can restore freshness, even with no previous state after a reboot.
+    fifo = {0x2B,1,0x23,0x23,0x24,0x31,0x68,0,0x13,0x05,16,0};
+    step(70);
+    v1Frame(0x69);
+    assert(!radioStateValid && radioStateSequence == oldSeq + 3);
+    for (uint8_t tail : {0x07,0x0e,0x8b,0x8e,0x86,0x9f,0x8f,0x0f,0x8d,0x05}) {
+        fifo = {0x2B,1,0x23,0x23,0x23,0x31,0x68,0,0x13,tail,16,0};
+        step(70);
+        assert(radioStateValid && writes == 2 && measurements == 3);
+    }
+    assert(radioStateSequence == oldSeq + 13);
+    v1Frame(0x00);
+    assert(radioStateSequence == oldSeq + 14);
     otaLocked = false;
     dropSPI = true; step(5100); assert(!radioStateValid && rf::chip == Chip::Timeout);
     dropSPI = false; step(15001); assert(rf::chip == Chip::Ready && !radioStateValid);

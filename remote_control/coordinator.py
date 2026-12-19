@@ -146,11 +146,18 @@ class Coordinator:
             status = session.status if session else None
             freshness = decide_power(desired_on=True, status=status, now=now,
                                      device_connected=session is not None, command_in_flight=False)
-            if freshness == Decision.REJECT or status.version != 'V2' or status.mode not in ('AUTO', 'MANUAL'):
+            if freshness == Decision.REJECT or status.version not in ('V1', 'V2') or status.mode not in ('AUTO', 'MANUAL'):
                 return Outcome.REJECT, None, None
+            if status.version == 'V1':
+                current = status.v1_value(now)
+                low, high = (8, 35) if status.mode == 'AUTO' else (1, 6)
+                if current is None or (action == 'up' and current >= high) or (action == 'down' and current <= low):
+                    return Outcome.REJECT, None, None
             if action == 'mode' and status.mode == target_mode:
                 return Outcome.ALREADY_SET, None, None
             baseline = status.mode if action == 'mode' else (status.setpoint if status.mode == 'AUTO' else status.pump)
+            if status.version == 'V1':
+                baseline = current
             if baseline is None:
                 return Outcome.REJECT, None, None
             try:

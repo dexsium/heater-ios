@@ -35,6 +35,11 @@ struct Snapshot {
     }
 };
 
+inline bool adjustable(bool automatic, int value, int direction = 0) {
+    const int low = automatic ? 8 : 1, high = automatic ? 35 : 6;
+    return value >= low && value <= high && value + direction >= low && value + direction <= high;
+}
+
 struct Readings {
     Stamp ambient, heat, voltage, control;
     uint8_t level = 0, page = 0;
@@ -82,7 +87,7 @@ struct Readings {
             control.record(now, s.setpoint > 0);
         } else {
             const int code = b7 * 2 + (b8 >> 7);
-            if ((b8 & 0x70) == 0x10 && code >= 1 && code <= 6) level = code;
+            if ((sub == 0x2c || (b8 & 0x70) == 0x10) && code >= 1 && code <= 6) level = code;
             control.record(now, level != 0);
         }
         s.power = level;
@@ -95,6 +100,14 @@ struct Readings {
             ambient.record(now, code >= 1 && code <= 100);
             if (ambient.valid) s.ambientTemp = int8_t(code - 30);
         }
+    }
+    // On the flagged 32/xx pages the low seven bits of byte 8
+    // are room data, just like 31/xx. Do not count their low bit as voltage.
+    void supply(uint16_t& tenths, uint8_t sub, uint8_t b7, uint8_t b8, uint32_t now) {
+        const unsigned volts = unsigned(b7) * 2 + (sub == 0x20 ? (b8 & 1) : (b8 >> 7));
+        const bool ok = sub == 0x20 ? (volts > 0 && volts <= 60) : (volts >= 8 && volts <= 32);
+        voltage.record(now, ok);
+        if (ok) tenths = uint16_t(volts * 10);
     }
     void exchanger(uint8_t& value, uint8_t b7, uint32_t now) {
         heat.record(now, b7 <= 127);

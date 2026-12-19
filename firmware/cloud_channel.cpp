@@ -203,6 +203,13 @@ void CloudChannel::parse() {
         else if (strcmp(action->valuestring, "up") == 0) command.action = CloudAction::Up;
         else if (strcmp(action->valuestring, "down") == 0) command.action = CloudAction::Down;
         else command.action = strcmp(targetMode->valuestring, "AUTO") == 0 ? CloudAction::ModeAuto : CloudAction::ModeManual;
+        cJSON* expectedV1 = cJSON_GetObjectItemCaseSensitive(root, "expected_v1");
+        cJSON* expectedAuto = cJSON_GetObjectItemCaseSensitive(root, "expected_auto");
+        if (isAdjust && cJSON_IsNumber(expectedV1) && cJSON_IsBool(expectedAuto) &&
+            expectedV1->valuedouble == expectedV1->valueint && expectedV1->valueint > 0 && expectedV1->valueint <= 35) {
+            command.expectedAuto = cJSON_IsTrue(expectedAuto);
+            command.expectedV1 = uint8_t(expectedV1->valueint);
+        }
         command.generation = self->generation_.load();
         command.expiresAt = static_cast<uint64_t>(expires->valuedouble);
         xQueueSend(self->queue_, &command, 0); // Full queue drops, never retries.
