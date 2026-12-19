@@ -38,15 +38,18 @@ struct DashboardGrid: View {
 
     private func tile(_ title: String, _ kind: ComponentIcon.Kind, _ reading: Reading,
                       _ id: String, _ side: CGFloat) -> some View {
-        let tint = reading == .fault ? Color.red : (reading.active ? DashboardLayout.orange : Color.white)
+        let tint = reading == .fault ? Color.red : Color.white
+        let stroke = reading.active ? AnyShapeStyle(DashboardLayout.blue) : AnyShapeStyle(tint)
+        let ring = reading.active ? AnyShapeStyle(DashboardLayout.blue)
+                                  : AnyShapeStyle(reading == .fault ? Color.red : DashboardLayout.edge)
         let scale = min(layout.x, 1.06 * layout.y)
         return VStack(spacing: 10 * layout.y) {
             ComponentIcon(kind: kind, active: reading.active, side: side * scale)
-                .foregroundStyle(tint)
+                .foregroundStyle(stroke)
                 .frame(width: 136 * scale, height: 136 * scale)
                 .background(Circle().fill(Color.black.opacity(0.08)))
-                .overlay(Circle().strokeBorder(reading.active || reading == .fault ? tint : DashboardLayout.edge,
-                                               lineWidth: 3 * scale))
+                .overlay(Circle().strokeBorder(ring, lineWidth: 3 * scale))
+                .shadow(color: Color.blue.opacity(reading.active ? 0.34 : 0), radius: 9 * scale)
             Text(title.replacingOccurrences(of: " ", with: "\n"))
                 .font(.system(size: 26 * scale)).multilineTextAlignment(.center)
                 .lineLimit(title.contains(" ") ? 2 : 1).minimumScaleFactor(0.75)

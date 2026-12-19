@@ -258,7 +258,7 @@ private struct HistoryGraph: View {
                         if tick != series.ticks.last { Spacer(minLength: 0) }
                         Text(String(Int(tick))).frame(height: 12)
                     }
-                }.frame(height: 124).fixedSize(horizontal: true, vertical: false)
+                }.frame(width: 30, height: 124, alignment: .trailing)
                 VStack(spacing: 10) {
                     plot.frame(height: 112).padding(.top, 6)
                     GeometryReader { geo in

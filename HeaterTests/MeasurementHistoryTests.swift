@@ -2,6 +2,17 @@ import XCTest
 @testable import Heater
 
 final class MeasurementHistoryTests: XCTestCase {
+    func testFrostNeedsANegativeDisplayedTemperatureFromController() {
+        func dial(_ t: Double?) -> DashboardClimate {
+            DashboardClimate(controller: t.map { ControllerClimate(temperature: $0, humidity: 22, ageMs: 0) }, room: -12)
+        }
+        XCTAssertFalse(dial(nil).showsFrost)
+        XCTAssertFalse(dial(0).showsFrost)
+        XCTAssertFalse(dial(-0.01).showsFrost)
+        XCTAssertTrue(dial(-0.1).showsFrost)
+        XCTAssertTrue(dial(-40).showsFrost)
+    }
+
     func testDialTransitionsAndMissing() {
         XCTAssertEqual(DialColors(-30).cool, 1)
         XCTAssertEqual(DialColors(15.99).cool, 1)
@@ -52,6 +63,17 @@ final class MeasurementHistoryTests: XCTestCase {
         XCTAssertNil(status.controllerClimate)
         XCTAssertEqual(status.sht31?.temperature, -1.5)
         XCTAssertNil(status.sht31?.humidity)
+    }
+
+    func testBothFractionalExtremesStayInBounds() {
+        let start = Date()
+        let data = MeasurementDay([
+            SensorReading(time: start, temperature: 0, humidity: nil),
+            SensorReading(time: start.addingTimeInterval(3), temperature: 2.4, humidity: nil)
+        ], day: DateInterval(start: start, duration: 86400))
+        XCTAssertLessThanOrEqual(data.temperature.ticks[0], 0)
+        XCTAssertGreaterThanOrEqual(data.temperature.ticks[3], 2.4)
+        XCTAssertNil(data.humidity.limits)
     }
 
     func testSpringClockChangeGapsAndNearest() throws {

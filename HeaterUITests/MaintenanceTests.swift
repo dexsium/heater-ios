@@ -253,6 +253,19 @@ final class MaintenanceTests: XCTestCase {
         screen("22")
         app.terminate()
         screen("30")
+        app.terminate()
+        screen("-5")
+        app.buttons["Запустить отопитель"].tap()
+        XCTAssertTrue(app.buttons["Показать работу"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Увеличить"].isEnabled)
+        capture("dial-starting")
+        app.buttons["Показать работу"].tap()
+        XCTAssertTrue(app.buttons["Остановить отопитель"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Уменьшить"].isEnabled)
+        capture("dial-running")
+        app.buttons["Остановить отопитель"].tap()
+        XCTAssertTrue(app.buttons["Показать режим ожидания"].waitForExistence(timeout: 5))
+        capture("dial-purge")
     }
 
     private func capture(_ name: String) {

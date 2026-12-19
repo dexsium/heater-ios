@@ -149,7 +149,10 @@ struct SensorSeries {
         limits = low <= high ? low...high : nil
         let span = high - low
         let step = max(metric == .temperature ? 1.0 : 2.0, ceil(span * 0.4))
-        let start = low.isFinite ? floor((low + high - 3 * step) / 2) : 0
+        // Four integral labels, including the extrema even when both samples
+        // are fractional and straddle a tick.
+        let centered = floor((low + high - 3 * step) / 2)
+        let start = low.isFinite ? max(centered, ceil(high - 3 * step)) : 0
         ticks = (0...3).map { start + Double($0) * step }
     }
 }

@@ -49,14 +49,16 @@ struct DashboardClimateView: View {
 
     private func sensor(_ s: CGFloat) -> some View {
         let blend = DialColors(climate.controller?.temperature)
+        let frost = climate.showsFrost
         let color = blend.rim
         let core = blend.core
         let edge = blend.edge
         let humidity = climate.controllerHumidity.replacingOccurrences(of: ",0 %", with: "%")
             .replacingOccurrences(of: " %", with: "%")
         return VStack(spacing: 0) {
-            Text(verbatim: climate.controllerTemperature)
-                .font(.system(size: 80 * s, weight: .bold)).tracking(-1 * s)
+            Text(verbatim: climate.controllerTemperature.replacingOccurrences(of: "-", with: "−"))
+                .font(.system(size: (frost ? 69 : 80) * s, weight: .bold)).tracking(-1 * s)
+                .offset(y: frost ? 7 * s : 0)
                 .lineLimit(1).minimumScaleFactor(0.55).frame(width: 315 * s, height: 90 * s)
             Text("Наш пульт").font(.system(size: 29 * s)).frame(height: 39 * s)
             Rectangle().fill(DashboardLayout.rule).frame(width: 280 * s, height: max(0.5, s))
@@ -78,10 +80,16 @@ struct DashboardClimateView: View {
                                          center: .center, startRadius: 0, endRadius: 205 * s))
             Circle().fill(LinearGradient(colors: [color.opacity(0.12), .clear, .clear, color.opacity(0.10)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
-            Circle().strokeBorder(color, lineWidth: 3.2 * s)
-                .shadow(color: color.opacity(0.48), radius: 11 * s)
+            if frost {
+                DialFrost().clipShape(Circle()).allowsHitTesting(false).accessibilityHidden(true)
+                Circle().strokeBorder(Color.cyan.opacity(0.72), lineWidth: 6 * s).blur(radius: 7 * s)
+            }
+            Circle().strokeBorder(LinearGradient(colors: [frost ? .white : color, color],
+                                                startPoint: .top, endPoint: .bottom), lineWidth: 3.2 * s)
+                .shadow(color: color.opacity(frost ? 0.94 : 0.48), radius: 11 * s)
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.8), value: blend)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: frost)
     }
 }
 
@@ -120,5 +128,69 @@ private extension DialColors {
     }
     var edge: Color {
         tint((0.075, 0.24, 0.34), (0.035, 0.22, 0.18), (0.34, 0.15, 0.12), missing: Color(white: 0.18))
+    }
+}
+
+/// Fixed geometry so a telemetry refresh never rearranges the ice.
+private struct DialFrost: View {
+    private static let crystals: [Path] = {
+        var paths = [Path(), Path(), Path()]
+        func noise(_ index: Int) -> CGFloat {
+            let value = sin(Double(index) * 137.17 + 42) * 43758.5453
+            return CGFloat(value - floor(value))
+        }
+        func branch(_ p: CGPoint, _ angle: CGFloat, _ length: CGFloat, _ depth: Int) {
+            let dx = cos(angle) * length, dy = sin(angle) * length
+            paths[depth].move(to: p)
+            paths[depth].addLine(to: CGPoint(x: p.x + dx, y: p.y + dy))
+            guard depth > 0 else { return }
+            for i in 1...3 {
+                let t = CGFloat(i) * 0.24
+                let base = CGPoint(x: p.x + dx * t, y: p.y + dy * t)
+                let size = length * (0.4 - t * 0.24)
+                branch(base, angle - 0.84, size, depth - 1)
+                branch(base, angle + 0.84, size, depth - 1)
+            }
+        }
+        for i in 0..<560 {
+            let a = CGFloat(i) * 3.44 / 560 - 1.72
+            let strength = max(0, 1 - abs(a) / 1.72)
+            let radius = 190 - 9 * noise(i) * strength
+            let start = CGPoint(x: 191 + radius * sin(a), y: 191 - radius * cos(a))
+            let length = 3 + (i % 9 == 0 ? 30.0 : 14.0) * noise(i + 23) * sqrt(strength)
+            branch(start, .pi / 2 + a + (noise(i + 45) - 0.5) * 1.3, length, i % 3 == 0 ? 2 : 1)
+        }
+        return paths
+    }()
+
+    var body: some View {
+        Canvas { context, size in
+            context.scaleBy(x: size.width / 382, y: size.height / 382)
+            let sky = Color(red: 0.50, green: 0.80, blue: 1)
+            let shine = Gradient(colors: [.white.opacity(0.85), sky.opacity(0.74), sky.opacity(0)])
+            let frost = GraphicsContext.Shading.linearGradient(shine, startPoint: .zero, endPoint: CGPoint(x: 0, y: 224))
+            for (i, path) in Self.crystals.enumerated() {
+                context.stroke(path, with: frost, lineWidth: CGFloat(i + 1) * 0.27)
+            }
+            for (x, y, length, width) in [(144.0, 10.0, 56.0, 10.0), (188, 5, 72, 12), (235, 10, 53, 10)] {
+                var ice = context
+                ice.translateBy(x: x, y: y)
+                ice.scaleBy(x: width, y: length)
+                var taper = Path()
+                taper.move(to: CGPoint(x: -1, y: 0))
+                taper.addCurve(to: CGPoint(x: -0.22, y: 0.89), control1: CGPoint(x: -0.37, y: 0.24),
+                               control2: CGPoint(x: -0.48, y: 0.54))
+                taper.addQuadCurve(to: CGPoint(x: 0.14, y: 0.93), control: CGPoint(x: 0.02, y: 1.09))
+                taper.addCurve(to: CGPoint(x: 1, y: 0), control1: CGPoint(x: 0.56, y: 0.52),
+                               control2: CGPoint(x: 0.29, y: 0.29))
+                taper.closeSubpath()
+                let refraction = Gradient(colors: [.white, sky.opacity(0.92), sky.opacity(0.28),
+                                                    .white.opacity(0.74), sky.opacity(0.4), .white])
+                ice.fill(taper, with: .linearGradient(refraction, startPoint: CGPoint(x: -0.68, y: 0),
+                                                       endPoint: CGPoint(x: 0.68, y: 0.02)))
+                context.stroke(taper.applying(CGAffineTransform(translationX: x, y: y).scaledBy(x: width, y: length)),
+                               with: .color(.white.opacity(0.8)), lineWidth: 0.8)
+            }
+        }
     }
 }

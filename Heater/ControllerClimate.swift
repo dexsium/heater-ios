@@ -51,6 +51,8 @@ struct DashboardClimate {
         room = status?.roomTemperature
     }
 
+    // Match the one-decimal display, including the normalised zero.
+    var showsFrost: Bool { controller.map { $0.temperature <= -0.05 } ?? false }
     var controllerTemperature: String { controller?.temperatureText ?? "—" }
     var controllerHumidity: String { controller?.humidityText ?? "—" }
     var roomTemperature: String { room.map { "\($0) °C" } ?? "—" }

@@ -13,6 +13,7 @@ import SwiftUI
         try sample("Running", CGSize(width: 430, height: 839), running: true)
         try sample("Power", CGSize(width: 393, height: 759), running: true, manual: true)
         try sample("NoSensor", CGSize(width: 375, height: 647), missing: true)
+        try sample("Frost", CGSize(width: 430, height: 839), degrees: -5)
         try sample("Cold", CGSize(width: 390, height: 763), cold: true)
     }
 
