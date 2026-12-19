@@ -106,16 +106,31 @@ struct FirmwareBadge: View {
 struct FirmwareDevicePage: View {
     @EnvironmentObject private var store: HeaterStore
     @EnvironmentObject private var updates: FirmwareTracker
+    @Environment(\.scenePhase) private var scenePhase
     let deviceID: UUID
 
     var body: some View {
         if let device = store.devices.first(where: { $0.id == deviceID }) {
+            let waiting = scenePhase == .active && !updates.pending(deviceID) &&
+                updates.errors[deviceID] == nil && updates.states[deviceID]?.waitingForReadiness == true
             FirmwareScreen(name: device.name, demo: false, info: updates.states[deviceID],
                            error: updates.errors[deviceID], pending: updates.pending(deviceID),
                            sending: updates.submittingCommand(deviceID),
                            refresh: { await updates.refresh(device, store: store) },
-                           install: { release, live in await updates.install(release, on: device, store: store, live: live) })
-                .task { await updates.refresh(device, store: store) }
+                           install: { release, live in await updates.install(release, on: device, store: store, live: live) },
+                           restore: { await updates.restoreForUpdate(device, store: store) })
+                .task(id: scenePhase) {
+                    if scenePhase == .active { await updates.refresh(device, store: store) }
+                }
+                .task(id: waiting) {
+                    guard waiting else { return }
+                    // ESP32 reports readiness every three seconds. Only poll
+                    // while this page is visible and a newer build is blocked.
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                        await updates.refresh(device, store: store)
+                    }
+                }
         } else {
             Text("Устройство удалено")
         }
@@ -148,15 +163,18 @@ struct FirmwareScreen: View {
     let sending: Bool
     let refresh: @MainActor () async -> Void
     let install: @MainActor (FirmwareInfo.Release, Bool) async -> Void
+    var restore: (@MainActor () async -> String)? = nil
     @State private var proposedLive = false
     @State private var proposed: FirmwareInfo.Release?
     @State private var confirm = false
     @State private var checking = false
+    @State private var restoring = false
+    @State private var recoveryMessage: String?
 
     var body: some View {
         List {
             if demo { Text("ДЕМО · Обновление имитируется").foregroundStyle(glow) }
-            if pending || info?.phase == "installed" || info?.phase == "failed" {
+            if pending || (info?.phase == "installed" && info?.newer == nil) || info?.phase == "failed" {
                 FirmwareDial(phase: pending ? (info?.installing == true ? (info?.phase ?? "pending") : "pending") : info?.phase ?? "idle",
                              percent: info?.progress ?? 0)
                     .frame(maxWidth: .infinity).listRowBackground(Color.clear)
@@ -174,21 +192,41 @@ struct FirmwareScreen: View {
                 } else if let info {
                     Text(info.message)
                 } else { ProgressView("Проверяем версию") }
+                if !pending, error == nil, !demo, let restore, info?.needsRecovery == true || restoring {
+                    if restoring {
+                        ProgressView("Сверяем состояние с пультом…")
+                    } else {
+                        Button("Восстановить управление") {
+                            guard !restoring else { return }
+                            restoring = true
+                            recoveryMessage = nil
+                            Task {
+                                recoveryMessage = await restore()
+                                restoring = false
+                            }
+                        }.disabled(checking || sending)
+                    }
+                    if let recoveryMessage {
+                        Text(recoveryMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 if !pending || error != nil {
                     Button(checking ? "Проверяем…" : "Проверить обновления") {
                         Task {
                             checking = true
+                            recoveryMessage = nil
                             await refresh()
                             checking = false
                         }
-                    }.disabled(checking || sending)
+                    }.disabled(checking || sending || restoring)
                 }
-                if !pending, error == nil, let release = info?.offer {
+                if !pending, info?.newer != nil {
                     Button("Установить обновление") {
+                        guard error == nil, !restoring, let release = info?.offer else { return }
                         proposedLive = info?.canInstallRunning == true
                         proposed = release
                         confirm = true
-                    }.disabled(checking)
+                    }.disabled(checking || sending || restoring || error != nil || info?.offer == nil)
                 }
             } footer: {
                 Text(pending && info?.installing == true
@@ -201,7 +239,8 @@ struct FirmwareScreen: View {
         .alert("Обновить пульт?", isPresented: $confirm, presenting: proposed) { release in
             Button("Установить") {
                 let live = proposedLive
-                guard release == info?.offer, live == (info?.canInstallRunning == true) else { return }
+                guard error == nil, !pending, !restoring, !checking, !sending,
+                      release == info?.offer, live == (info?.canInstallRunning == true) else { return }
                 Task { await install(release, live) }
             }
             Button("Отмена", role: .cancel) {}

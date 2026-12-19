@@ -2,6 +2,31 @@ import XCTest
 @testable import Heater
 
 final class FirmwareTests: XCTestCase {
+    func testRecoveryIsOfferedOnlyForAnUnconfirmedCommand() throws {
+        let json = #"{"installed":{"version":"1.8.3","build":24},"latest":{"version":"1.8.4","build":25},"phase":"installed","reason":"busy","canInstall":false,"progress":0}"#
+        var info = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))
+        XCTAssertEqual(info.newer?.build, 25)
+        XCTAssertNil(info.offer)
+        XCTAssertTrue(info.waitingForReadiness)
+        XCTAssertFalse(info.needsRecovery)
+        info.commandPending = false
+        XCTAssertFalse(info.needsRecovery)
+        info.commandPending = true
+        XCTAssertTrue(info.needsRecovery)
+        XCTAssertTrue(info.message.contains("без повтора команды"))
+        XCTAssertNil(info.offer)
+        let waiting = FirmwareInfo(installed: info.installed, latest: info.latest, phase: "installed",
+                                   reason: "unsafe", canInstall: false, progress: 0, commandPending: false)
+        XCTAssertFalse(waiting.needsRecovery)
+        XCTAssertTrue(waiting.waitingForReadiness)
+        XCTAssertNil(waiting.offer)
+        let ready = FirmwareInfo(installed: info.installed, latest: info.latest, phase: "installed",
+                                 reason: nil, canInstall: true, progress: 0)
+        XCTAssertFalse(ready.needsRecovery)
+        XCTAssertFalse(ready.waitingForReadiness)
+        XCTAssertEqual(ready.offer?.build, 25)
+    }
+
     func testLiveInstallIsExplicitAndBoundToAnOffer() throws {
         let json = #"{"installed":{"version":"1.8.0","build":21},"latest":{"version":"1.8.1","build":22},"phase":"idle","canInstall":false,"canInstallRunning":true,"progress":0}"#
         let offer = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))

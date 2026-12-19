@@ -1,6 +1,29 @@
 import XCTest
 
 final class MaintenanceTests: XCTestCase {
+    func testBlockedUpdateCanRecoverWithoutStartingInstallation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api", "-ui-ota-fixture", "-ui-ota-reset", "-ui-ota-blocked"]
+        app.launch()
+        let badge = app.buttons["firmwareBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 15))
+        badge.tap()
+        let install = app.buttons["Установить обновление"]
+        let restore = app.buttons["Восстановить управление"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 10))
+        XCTAssertTrue(install.exists)
+        XCTAssertFalse(install.isEnabled)
+        capture("09-ota-blocked")
+        restore.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(install.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Передача прошивки на пульт"].exists)
+        install.tap()
+        XCTAssertTrue(app.alerts.buttons["Отмена"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Отмена"].tap()
+    }
+
     func testUpdateSurvivesQuitAndShowsDeviceResultOnce() {
         checkUpdateAfterQuit(failed: false)
     }

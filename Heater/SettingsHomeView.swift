@@ -256,6 +256,7 @@ private struct ServiceView: View {
                         Task {
                             working = true
                             message = await store.recoverCloudCommand(device: device)
+                            await updates.refresh(device, store: store)
                             working = false
                         }
                     }.disabled(working)

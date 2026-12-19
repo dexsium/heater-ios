@@ -18,6 +18,9 @@ struct FirmwareInfo: Decodable, Equatable {
     var failure: String? = nil
     var canInstallRunning: Bool? = nil
     var runningTransfer: Bool? = nil
+    // The relay can be busy with either a command or device maintenance.
+    // Only the owner's device status can confirm a pending command.
+    var commandPending: Bool? = nil
     var newer: Release? {
         guard let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
@@ -49,6 +52,12 @@ struct FirmwareInfo: Decodable, Equatable {
     }
 
     var installing: Bool { phase == "sending" || phase == "rebooting" }
+    var needsRecovery: Bool {
+        newer != nil && !installing && reason == "busy" && commandPending == true
+    }
+    var waitingForReadiness: Bool {
+        newer != nil && !installing && (reason == "busy" || reason == "unsafe")
+    }
     var offer: Release? {
         guard canInstall || canInstallRunning == true, reason == nil, ["idle", "failed", "installed"].contains(phase),
               let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
@@ -60,14 +69,17 @@ struct FirmwareInfo: Decodable, Equatable {
         }
         if phase == "sending" { return "Передача прошивки на пульт" }
         if phase == "rebooting", runningTransfer == true { return "Пульт перезапускается и уточняет состояние отопителя по радио." }
-        if canInstallRunning == true { return "Доступно обновление без выключения отопителя. На время перезапуска пульта управление прервётся." }
         if phase == "rebooting" { return "Пульт перезапускается. Ждём подтверждения новой версии." }
+        if needsRecovery {
+            return "Сервер ждёт подтверждения предыдущей команды. Если отопитель уже выключен или работает в штатном режиме, восстановите управление. Приложение сверит состояние без повтора команды."
+        }
+        if offer != nil, canInstallRunning == true { return "Доступно обновление без выключения отопителя. На время перезапуска пульта управление прервётся." }
         if phase == "failed" { return Self.problem(failure ?? "interrupted") }
         switch reason {
         case "offline": return "Пульт не в сети. Проверьте питание и подключение к Wi-Fi."
         case "usb": return "Для первого обновления нужна прошивка с поддержкой обновлений через интернет. Установите её по USB."
         case "unsafe": return "Нужны свежие данные и устойчивое состояние без ошибок. До сборки 21 обновление возможно только после остановки отопителя."
-        case "busy": return "Дождитесь завершения предыдущей команды или настройки."
+        case "busy": return "Пульт занят выполнением команды или настройкой. Приложение повторит проверку автоматически."
         case "empty": return "На сервере пока нет опубликованной прошивки."
         case "current": return phase == "installed" ? "Обновление установлено" : "Установлена актуальная версия"
         default:

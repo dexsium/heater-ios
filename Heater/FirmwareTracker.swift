@@ -163,10 +163,28 @@ struct FirmwareNotice: Codable, Identifiable {
                   store.devices.contains(where: { $0.id == id }) else { return }
             receive(state, for: id)
         } catch {
-            guard !submitting.contains(id), previous == journal.watches[id]?.attempt else { return }
+            guard !Task.isCancelled, !submitting.contains(id), previous == journal.watches[id]?.attempt else { return }
             checked[id] = Date()
             errors[id] = describe(error, pending: pending(id))
         }
+    }
+
+    // Called only from the user's recovery button. Reconciliation checks the
+    // latest device state and never resends power or requests an installation.
+    func restoreForUpdate(_ device: SavedDevice, store: HeaterStore) async -> String {
+        let id = device.id
+        guard !pending(id), !submitting.contains(id), states[id]?.needsRecovery == true,
+              errors[id] == nil else { return "Проверьте доступность обновления ещё раз." }
+        #if DEBUG
+        if simulated {
+            simulatedRecovery = true
+            await refresh(device, store: store)
+            return "Управление восстановлено."
+        }
+        #endif
+        let message = await store.recoverCloudCommand(device: device)
+        await refresh(device, store: store)
+        return message
     }
 
     func install(_ release: FirmwareInfo.Release, on device: SavedDevice, store: HeaterStore, live: Bool = false) async {
@@ -206,6 +224,7 @@ struct FirmwareNotice: Codable, Identifiable {
 
     #if DEBUG
     private var advancedStarted: Date?
+    private var simulatedRecovery = false
     #endif
     private var simulated: Bool {
         #if DEBUG
@@ -221,6 +240,10 @@ struct FirmwareNotice: Codable, Identifiable {
             let target = FirmwareInfo.Release(version: "1.5.0", build: 6)
             let old = FirmwareInfo.Release(version: "1.5.0", build: 5)
             let args = ProcessInfo.processInfo.arguments
+            if args.contains("-ui-ota-blocked"), !simulatedRecovery {
+                return FirmwareInfo(installed: old, latest: target, phase: "installed", reason: "busy",
+                                    canInstall: false, progress: 0, commandPending: true)
+            }
             let recorded = defaults.string(forKey: "test-ota-attempt")
             if let attempt { defaults.set(attempt, forKey: "test-ota-attempt") }
             let failed = args.contains("-ui-ota-failed")
@@ -239,6 +262,11 @@ struct FirmwareNotice: Codable, Identifiable {
         guard let (client, identifier) = try store.cloudClient(for: device) else {
             throw URLError(.userAuthenticationRequired)
         }
-        return try await client.firmware(deviceID: identifier, install: build, attempt: attempt, live: live)
+        var info = try await client.firmware(deviceID: identifier, install: build, attempt: attempt, live: live)
+        if build == nil, info.newer != nil, info.reason == "busy", !info.installing {
+            let status = try? await client.status(deviceID: identifier)
+            info.commandPending = status?.commandPending
+        }
+        return info
     }
 }
