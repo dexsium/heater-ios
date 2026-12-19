@@ -25,6 +25,32 @@ struct CheckDeviceTelemetry {
         let idleStatus = try cloud(idlePacket)
         precondition(idleStatus.v1Detail == "Режим ожидания" && idleStatus.roomTemperature == -2 && idleStatus.displayVoltage == 13)
         precondition(idleStatus.state == "OFF" && idleStatus.v1Setting == nil && idleStatus.validCaseTemperature == nil)
+        // A 31/00 idle reading verified on the original remote and the ESP32.
+        let ten = #"{"online":true,"state":"OFF","version":"V1","ambient":10.0,"voltage":13.0,"radioValid":true,"radioAgeMs":50,"v1AgeMs":{"ambient":50,"voltage":50}}"#
+        let directTen = try decoder.decode(HeaterStatus.self, from: Data(ten.utf8))
+        let cloudTen = try cloud(ten)
+        for reading in [directTen, cloudTen] {
+            precondition(reading.roomTemperature == 10 && reading.displayVoltage == 13)
+            precondition(DashboardClimate(status: reading).roomTemperature == "10 °C")
+        }
+        let same = V1TemperatureCheck(local: directTen, cloud: cloudTen)
+        precondition(same.difference == 0 && same.local!.ageMs >= 50 && same.cloud!.ageMs >= 50)
+        let eleven = try cloud(ten.replacingOccurrences(of: "10.0", with: "11.0"))
+        let offset = V1TemperatureCheck(local: directTen, cloud: eleven)
+        precondition(offset.difference == 1 && offset.local?.degrees == 10 && offset.cloud?.degrees == 11)
+        precondition(V1TemperatureCheck(local: eleven, cloud: directTen).difference == -1)
+        precondition(DashboardClimate(status: eleven).roomTemperature == "11 °C")
+        precondition(V1TemperatureCheck(local: idleStatus, cloud: idleStatus).difference == 0)
+        let changedState = try cloud(ten.replacingOccurrences(of: "OFF", with: "RUNNING"))
+        precondition(V1TemperatureCheck(local: directTen, cloud: changedState).difference == nil)
+        for json in [ten.replacingOccurrences(of: #""ambient":50"#, with: #""ambient":30000"#),
+                     ten.replacingOccurrences(of: #""radioValid":true"#, with: #""radioValid":false"#),
+                     ten.replacingOccurrences(of: "10.0", with: "10.5"),
+                     ten.replacingOccurrences(of: "V1", with: "V2")] {
+            let comparison = V1TemperatureCheck(local: directTen, cloud: try cloud(json))
+            precondition(comparison.cloud == nil && comparison.difference == nil)
+        }
+        print("V1 standby dashboard and temperature comparison passed")
         let v1Packet = #"{"online":true,"state":"RUNNING","radioValid":true,"radioAgeMs":10,"version":"V1","ambient":19,"case":0,"voltage":12,"pump":3,"powerLevel":3,"mode":"MANUAL","errorName":"NORMAL","v1AgeMs":{"ambient":0,"voltage":100,"heat":0,"control":14}}"#
         let localV1 = try decoder.decode(HeaterStatus.self, from: Data(v1Packet.utf8))
         for v1 in [localV1, try cloud(v1Packet)] {

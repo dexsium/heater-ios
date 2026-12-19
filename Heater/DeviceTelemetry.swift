@@ -97,6 +97,13 @@ struct HeaterStatus: Decodable, Equatable {
         guard completeTelemetry || recentV1(v1AgeMs?.ambient), let ambient else { return nil }
         return Int8(exactly: ambient)
     }
+    // Include time spent waiting for the other response in a side-by-side check.
+    var v1RoomAgeMs: Int? {
+        guard let age = v1AgeMs?.ambient, recentV1(age) else { return nil }
+        let elapsed = max(0, ProcessInfo.processInfo.systemUptime - receivedAtUptime)
+        let total = Int(age) + Int(elapsed * 1000)
+        return total < 30_000 ? total : nil
+    }
     var validCaseTemperature: Double? {
         guard completeTelemetry || recentV1(v1AgeMs?.heat), let value = caseTemperature, value.isFinite,
               (0...255).contains(value), value.rounded() == value else { return nil }
@@ -154,6 +161,40 @@ struct HeaterStatus: Decodable, Equatable {
         case "IGNITION": return "Ошибка розжига"
         case "STANDBY": return "Ожидание"
         default: return nil
+        }
+    }
+}
+
+// A frozen pair of observations, never a replacement for live control telemetry.
+struct V1TemperatureCheck {
+    struct Sample {
+        let degrees: Int
+        let ageMs: Int
+
+        init?(_ status: HeaterStatus?) {
+            guard let status, let degrees = status.roomTemperature, let age = status.v1RoomAgeMs else { return nil }
+            self.degrees = Int(degrees)
+            self.ageMs = age
+        }
+
+        var text: String {
+            let age = String(format: "%.1f", locale: Locale(identifier: "ru_RU"), Double(ageMs) / 1000)
+            return "\(degrees) °C · \(age) с"
+        }
+    }
+
+    let time = Date()
+    let local: Sample?
+    let cloud: Sample?
+    let difference: Int?
+
+    init(local: HeaterStatus?, cloud: HeaterStatus?) {
+        self.local = Sample(local)
+        self.cloud = Sample(cloud)
+        if let a = self.local, let b = self.cloud, local?.state == cloud?.state {
+            difference = b.degrees - a.degrees
+        } else {
+            difference = nil
         }
     }
 }

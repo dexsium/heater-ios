@@ -74,6 +74,9 @@ int main() {
         assert(s.ambientTemp == 3 && s.voltage == 130);
         r.idlePage(s, 6, 0x90, noise | 0x80, 43000);
         assert(s.ambientTemp == 4 && s.voltage == 130);
+        // Confirmed on both the stock remote and the build 24 diagnostics page.
+        r.idlePage(s, 6, 0x93, noise | 0x80, 43000);
+        assert(s.ambientTemp == 10 && s.voltage == 130);
     }
     auto fresh = r.snapshot(43005);
     assert(fresh.ambient == 5 && fresh.voltage == 5);
