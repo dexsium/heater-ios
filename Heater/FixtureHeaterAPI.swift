@@ -25,6 +25,12 @@ actor FixtureHeaterAPI: HeaterAPI {
         if noModule { throw URLError(.notConnectedToInternet) }
         statusCount += 1
         let arguments = ProcessInfo.processInfo.arguments
+        #if targetEnvironment(simulator)
+        if WeatherSample.preview {
+            let json = #"{"state":"RUNNING","version":"V1","radioValid":true,"radioAgeMs":100,"mode":"MANUAL","ambient":16,"case":230,"voltage":12.0,"v1Page":44,"powerLevel":6,"v1Control":true,"v1AgeMs":{"control":60,"ambient":70,"heat":30,"voltage":120},"errorName":"NORMAL"}"#
+            return try JSONDecoder().decode(HeaterStatus.self, from: Data(json.utf8))
+        }
+        #endif
         let recovering = arguments.contains("-ui-mock-recovers") && statusCount <= 4
         let valid = pairTimeout || arguments.contains("-ui-mock-stale") || recovering ? "false" : "true"
         let state = arguments.contains("-ui-mock-running") ? "RUNNING" : arguments.contains("-ui-mock-cooling") ? "COOLING" : arguments.contains("-ui-mock-starting") ? "STARTUP" : "OFF"

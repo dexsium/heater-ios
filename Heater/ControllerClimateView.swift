@@ -5,23 +5,70 @@ struct DashboardClimateView: View {
     let climate: DashboardClimate
     let exchanger: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
     let openHistory: (() -> Void)?
+    var weather: DashboardWeather? = nil
+    var onWeather: () -> Void = {}
 
     var body: some View {
         let u = layout.x
         let v = layout.y
         let scale = min(u, 1.07 * v)
-        HStack(spacing: 0) {
-            Button { openHistory?() } label: {
-                sensor(scale).contentShape(Circle())
-            }.buttonStyle(.plain).disabled(openHistory == nil)
-                .accessibilityLabel("Наш пульт. История измерений")
-                .accessibilityValue(Text(climate.controller == nil ? "Нет данных" :
-                    climate.controllerTemperature + ", " + climate.controllerHumidity))
-                .accessibilityIdentifier("openMeasurementHistory")
-                .frame(width: 524 * u).offset(x: -6 * u)
+        let height = 510 * v
+        // Use spare room above and below the dial first. On shorter displays
+        // keep both buttons separate and reserve the full 44 pt weather target.
+        let gap = weather == nil ? 0 : max(3, (height - 382 * scale - 44) / 6)
+        let minimum: CGFloat = textSize >= .xxLarge ? 146 : 120
+        let diameter = weather == nil ? 382 * scale : max(minimum, min(382 * scale, height - 44 - 6 * gap))
+        let dialScale = diameter / 382
+        let lift = weather == nil ? 34 * v : min(34 * v, max(0, (382 * dialScale - 314 * scale) / 2))
+        // The first column sets a single horizontal centre for both buttons.
+        Grid(alignment: .center, horizontalSpacing: 12 * u, verticalSpacing: gap) {
+            if let weather {
+                GridRow {
+                    DashboardWeatherButton(layout: layout, diameter: diameter,
+                                           weather: weather, action: onWeather)
+                    if weather.temperature != nil, let source = URL(string: "https://open-meteo.com/") {
+                        Link(destination: source) {
+                            HStack(spacing: 3) {
+                                Text("Open-Meteo")
+                                Image(systemName: "arrow.up.right")
+                            }
+                            .font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+                            .foregroundStyle(DashboardLayout.hint)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.leading, 48 * u)
+                        .accessibilityLabel("Источник погоды Open-Meteo")
+                        .accessibilityIdentifier("dashboardWeatherSource")
+                    }
+                }
+            }
+            GridRow {
+                Button { openHistory?() } label: {
+                    sensor(dialScale).contentShape(Circle())
+                }.buttonStyle(.plain).disabled(openHistory == nil)
+                    .accessibilityLabel("Наш пульт. История измерений")
+                    .accessibilityValue(Text(climate.controller == nil ? "Нет данных" :
+                        climate.controllerTemperature + ", " + climate.controllerHumidity))
+                    .accessibilityIdentifier("openMeasurementHistory")
+                    .frame(width: 512 * u)
+                readings(scale: scale).offset(y: -lift)
+            }
+        }
+        // Let larger text use the remaining bottom margin before growing the
+        // scrollable content. The weather-free demo retains its centred dial.
+        .padding(.top, gap).padding(.bottom, weather == nil ? 0 : 10)
+        .frame(minHeight: height, alignment: weather == nil ? .center : .top)
+    }
+
+    private func readings(scale: CGFloat) -> some View {
+        let u = layout.x
+        let v = layout.y
+        return HStack(spacing: 0) {
             Rectangle().fill(DashboardLayout.rule).frame(width: max(0.5, u), height: 321 * v)
-                .offset(y: -34 * v)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Штатный пульт").font(.system(size: 28 * scale))
                 Text(verbatim: climate.roomTemperature).font(.system(size: 47 * scale, weight: .bold))
@@ -42,8 +89,7 @@ struct DashboardClimateView: View {
                 .accessibilityIdentifier("heatExchangerCard")
             }.lineLimit(1).minimumScaleFactor(0.68)
                 .padding(.leading, 48 * u).padding(.trailing, 14 * u)
-                .offset(y: -34 * v)
-        }.frame(height: 510 * v)
+        }
     }
 
     private func sensor(_ s: CGFloat) -> some View {

@@ -196,6 +196,90 @@ struct DashboardStatusLine: View {
     }
 }
 
+struct DashboardWeatherButton: View {
+    let layout: DashboardLayout
+    let diameter: CGFloat
+    let weather: DashboardWeather
+    let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var headline: String {
+        if let temperature = weather.temperature {
+            return temperature.replacingOccurrences(of: "-", with: "−")
+        }
+        if weather.loading { return "Обновление…" }
+        return weather.place == nil ? "Выбрать город" : "Погода недоступна"
+    }
+
+    private var subtitle: String {
+        weather.place.map { "На улице · " + $0 } ?? "На улице"
+    }
+
+    private var symbol: String {
+        guard weather.temperature != nil else {
+            return weather.place == nil ? "mappin.and.ellipse" : "cloud.slash"
+        }
+        return weather.symbol
+    }
+
+    private var spokenValue: String {
+        var parts = [headline]
+        if weather.temperature != nil {
+            if !weather.condition.isEmpty { parts.append(weather.condition) }
+            if weather.stale { parts.append("Данные устарели") }
+            if weather.loading { parts.append("Обновление") }
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    var body: some View {
+        let u = layout.x
+        let scale: CGFloat = textSize.isAccessibilitySize ? 1.6 : (textSize >= .xxLarge ? 1.3 : 1)
+        let compact = diameter < 170
+        let width = min(486 * u, max(118, diameter * 0.765) * scale)
+        let icon: CGFloat = compact ? 19 : 49 * u
+        let shape = RoundedRectangle(cornerRadius: layout.radius, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: compact ? 7 : 23 * u) {
+                Group {
+                    if weather.loading {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        Image(systemName: symbol).resizable().scaledToFit()
+                    }
+                }.frame(width: icon, height: icon)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(verbatim: headline)
+                            .font(.system(size: (weather.temperature == nil ? 12 : max(15, 32 * u)) * scale,
+                                          weight: .bold))
+                            .lineLimit(weather.temperature == nil ? 2 : 1)
+                            .minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                        if weather.stale && weather.temperature != nil {
+                            Image(systemName: "clock").font(.caption).foregroundStyle(DashboardLayout.orange)
+                        }
+                    }
+                    Text(verbatim: subtitle)
+                        .font(.system(size: max(10, 21 * u) * scale))
+                        .truncationMode(.tail)
+                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, compact ? 7 : 24 * u).padding(.vertical, 4)
+            .frame(width: width, alignment: .leading)
+            .frame(minHeight: 78 * u)
+            .background { DashboardGlass(layout: layout) }
+            .overlay { shape.strokeBorder(DashboardLayout.edge, lineWidth: 0.6) }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: subtitle))
+        .accessibilityValue(Text(verbatim: spokenValue))
+        .accessibilityHint("Открыть погоду и выбрать город")
+        .accessibilityIdentifier("dashboardWeather")
+    }
+}
+
 extension HeaterFaultState {
     var symbol: String {
         switch self {

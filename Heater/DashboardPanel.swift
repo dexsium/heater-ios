@@ -1,5 +1,14 @@
 import SwiftUI
 
+struct DashboardWeather {
+    var temperature: String? = nil
+    var place: String? = nil
+    var symbol: String = "cloud.sun"
+    var condition: String = ""
+    var stale: Bool = false
+    var loading: Bool = false
+}
+
 /// Shared layout only. The demo supplies local actions, never a device or a transport.
 struct DashboardPanel<Notice: View, Power: View>: View {
     let layout: DashboardLayout
@@ -23,6 +32,8 @@ struct DashboardPanel<Notice: View, Power: View>: View {
     var recordingText: String? = nil
     @ViewBuilder let notice: () -> Notice
     @ViewBuilder let power: () -> Power
+    var weather: DashboardWeather? = nil
+    var onWeather: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,7 +57,8 @@ struct DashboardPanel<Notice: View, Power: View>: View {
                 VStack(spacing: 0) {
                     notice()
                     DashboardStatusLine(layout: layout, state: state, online: online, local: local, attach: attach)
-                    DashboardClimateView(layout: layout, climate: climate, exchanger: exchanger, openHistory: openHistory)
+                    DashboardClimateView(layout: layout, climate: climate, exchanger: exchanger,
+                                         openHistory: openHistory, weather: weather, onWeather: onWeather)
                         .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
                         .modifier(DashboardRefreshAction())
                     controls

@@ -1,0 +1,103 @@
+name: Weather verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [work/secure-wifi-setup]
+    paths:
+      - 'Heater/*Weather*.swift'
+      - 'HeaterTests/Weather*.swift'
+      - 'HeaterUITests/Weather*.swift'
+      - '.github/workflows/ios-weather.yml'
+permissions:
+  contents: read
+jobs:
+  data:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test weather and storage with isolated defaults
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/WeatherTests"
+          mkdir -p "$DIR/Sources/Heater" "$DIR/Tests/HeaterTests"
+          cp Heater/WeatherClient.swift Heater/WeatherStore.swift "$DIR/Sources/Heater/"
+          cp HeaterTests/Weather*Tests.swift "$DIR/Tests/HeaterTests/"
+          cd "$DIR"
+          cat > Package.swift <<'SWIFT'
+          // swift-tools-version: 5.10
+          import PackageDescription
+          let package = Package(name: "WeatherData", platforms: [.macOS(.v14)], targets: [
+              .target(name: "Heater"), .testTarget(name: "HeaterTests", dependencies: ["Heater"])
+          ])
+          SWIFT
+          cat > Sources/Heater/PhoneWeatherLocation.swift <<'SWIFT'
+          @MainActor final class PhoneWeatherLocation: WeatherLocating {
+              func currentPlace() async throws -> WeatherPlace {
+                  fatalError("The macOS suite must always inject a simulated location")
+              }
+          }
+          SWIFT
+          swift test
+  screens:
+    runs-on: xcode-27
+    timeout-minutes: 43
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Generate project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          git clone https://github.com/yonaskolb/XcodeGen.git "$RUNNER_TEMP/XcodeGen"
+          git -C "$RUNNER_TEMP/XcodeGen" checkout 21ac9944b0ab546a07422dbed86f33dd2ebd76f8
+          swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --product xcodegen
+          "$RUNNER_TEMP/XcodeGen/.build/release/xcodegen" generate
+      - name: Build for the simulator
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -jobs 3 -scheme Heater -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Boot iPhone
+        timeout-minutes: 13
+        run: |
+          set -euo pipefail
+          RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c 'import json,sys; print(next(x["identifier"] for x in json.load(sys.stdin)["runtimes"] if "iOS-27-" in x["identifier"] and x["isAvailable"]))')
+          ID=$(xcrun simctl create "Weather-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$RUNTIME" || xcrun simctl create "Weather-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$RUNTIME")
+          echo "SIMULATOR_ID=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
+      - name: Capture weather screens with the example from the design
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p Weather
+          ID="$SIMULATOR_ID"
+          function weather_screen() {
+            name="$1"
+            shift
+            xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios -ui-test-device -ui-mock-api -ui-weather-preview -AppleLanguages '(ru)' -AppleLocale ru_RU "$@"
+            sleep 14
+            xcrun simctl io "$ID" screenshot "Weather/$name.png"
+          }
+          weather_screen Dashboard
+          weather_screen Settings -ui-weather-sheet
+          weather_screen LargerText -UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: weather-simulator
+          path: Weather/*.png
+          if-no-files-found: error
+      - name: Check the two destinations and the whole device card
+        timeout-minutes: 18
+        run: |
+          xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -parallel-testing-enabled NO -only-testing:HeaterUITests/WeatherTests -only-testing:HeaterUITests/MaintenanceTests/testDeviceCardOpensFromGapAndPadding CODE_SIGNING_ALLOWED=NO
+      - name: Clean up the temporary simulator
+        if: always() && env.SIMULATOR_ID != ''
+        run: |
+          xcrun simctl shutdown "$SIMULATOR_ID" || true
+          xcrun simctl delete "$SIMULATOR_ID" || true

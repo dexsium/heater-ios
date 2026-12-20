@@ -21,6 +21,11 @@ import Combine
             .task(id: appPhase == .active ? store.devices.map(\.id) : []) {
                 if appPhase == .active { await store.downloads.run(store) }
             }
+            .onChange(of: store.devices.map(\.id)) { previous, current in
+                for removed in Set(previous).subtracting(current) {
+                    WeatherStore.removeSavedPlace(for: removed)
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 Task { await pushes.syncAll(store) }
             }.preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
@@ -36,6 +41,9 @@ struct DeviceList: View {
     @EnvironmentObject var store: HeaterStore
     @State private var adding = false
     @State private var showingDemo = false
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var previewWeather = false
+    #endif
     @State private var restoring = false
     @State private var restoreMessage: String?
     @State private var visible = true
@@ -101,6 +109,12 @@ struct DeviceList: View {
                     #endif
                 }
                 .onDisappear { visible = false }
+                #if DEBUG && targetEnvironment(simulator)
+                .onAppear { previewWeather = WeatherSample.preview && !store.devices.isEmpty }
+                .navigationDestination(isPresented: $previewWeather) {
+                    if let first = store.devices.first { Dashboard(deviceID: first.id) }
+                }
+                #endif
                 .sheet(isPresented: $adding) { SetupView() }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
                 .alert("Восстановление устройств", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
@@ -213,9 +227,15 @@ struct Dashboard: View {
     @State private var showFaultGuide = false
     @State private var showClimate = false
     @State private var showHistory = false
+    @State private var showWeather = false
+    @StateObject private var weather: WeatherStore
     @State private var climateDisabledUntil = Date.distantPast
     @State private var heartbeat = Date()
     let deviceID: UUID
+    init(deviceID: UUID) {
+        self.deviceID = deviceID
+        _weather = StateObject(wrappedValue: WeatherStore.forDashboard(deviceID))
+    }
     var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
         Group {
@@ -261,7 +281,8 @@ struct Dashboard: View {
                             if let progress = store.commandProgress {
                                 ProgressView(progress).font(.subheadline).accessibilityIdentifier("commandProgress")
                             }
-                        }, power: { power(device, layout) }
+                        }, power: { power(device, layout) },
+                        weather: weather.dashboardWeather, onWeather: { showWeather = true }
                     )
                 }
                 .refreshable {
@@ -278,6 +299,21 @@ struct Dashboard: View {
                     .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
                 // A sheet keeps the dashboard's single status poll alive while reading the guide.
                 .sheet(isPresented: $showClimate) { ClimateControlView(device: device) }
+                .sheet(isPresented: $showWeather) { WeatherSettings(weather: weather) }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    #if DEBUG && targetEnvironment(simulator)
+                    if WeatherSample.preview {
+                        await weather.selectCity(WeatherSample.city)
+                        if ProcessInfo.processInfo.arguments.contains("-ui-weather-sheet") {
+                            try? await Task.sleep(for: .seconds(1))
+                            if !Task.isCancelled { showWeather = true }
+                        }
+                        return
+                    }
+                    #endif
+                    await weather.runWhileVisible()
+                }
                 .sheet(isPresented: $showFaultGuide) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         let reading = store.moduleOnline ? store.status : nil

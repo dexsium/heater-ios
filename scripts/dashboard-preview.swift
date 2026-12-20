@@ -17,33 +17,48 @@ import SwiftUI
         try sample("NoSensor", CGSize(width: 375, height: 647), missing: true)
         try sample("Frost", CGSize(width: 430, height: 839), degrees: -5)
         try sample("Cold", CGSize(width: 390, height: 763), cold: true)
+        let omsk = DashboardWeather(temperature: "−17 °C", place: "Омск",
+                                    symbol: "cloud.snow", condition: "Снег")
+        try sample("WeatherOmsk", CGSize(width: 426, height: 830), running: true, manual: true,
+                   missing: true, weather: omsk)
+        try sample("WeatherLargeText", CGSize(width: 430, height: 839), running: true, manual: true,
+                   missing: true, weather: omsk, textSize: .xxxLarge)
+        try sample("WeatherCompact", CGSize(width: 375, height: 647), degrees: -5,
+                   recording: "Запись V1 · 02:59", weather: DashboardWeather(
+                    temperature: "−17 °C", place: "Петропавловск-Камчатский",
+                    symbol: "cloud.snow", condition: "Снег", stale: true))
+        try sample("WeatherChoose", CGSize(width: 393, height: 759), weather: DashboardWeather())
+        try sample("WeatherUnavailable", CGSize(width: 393, height: 759), weather: DashboardWeather(place: "Омск"))
     }
 
     @MainActor static func sample(_ name: String, _ size: CGSize, running: Bool = false,
                                   manual: Bool = false, missing: Bool = false, cold: Bool = false, degrees: Double = 10,
-                                  recording: String? = nil) throws {
+                                  recording: String? = nil, weather: DashboardWeather? = nil,
+                                  textSize: DynamicTypeSize = .large) throws {
         let layout = DashboardLayout(size: size, recording: recording != nil)
+        let reference = weather != nil && running && manual
         let sensor = ControllerClimate(temperature: cold ? -18.5 : degrees, humidity: cold ? 89.6 : 46, ageMs: 0)
-        let climate = DashboardClimate(controller: missing ? nil : sensor, room: cold || missing ? -12 : 0)
+        let climate = DashboardClimate(controller: missing ? nil : sensor, room: reference ? 16 : (cold || missing ? -12 : 0))
         let controls = DashboardAdjustment(
             layout: layout, automatic: running ? !manual : nil, standby: !running,
-            value: running ? (manual ? "H3" : "24 °C") : "—",
-            enabled: running, decrease: running, increase: running, choose: { _ in }, change: { _ in }
+            value: reference ? "H6" : (running ? (manual ? "H3" : "24 °C") : "—"),
+            enabled: running, decrease: running, increase: running && !reference, choose: { _ in }, change: { _ in }
         )
         let grid = DashboardGrid(layout: layout, pump: running ? .fuel : .standby,
                                  fan: running ? .running : .standby, glowPlug: .standby, purge: .standby)
         let view = DashboardPanel(
             layout: layout, deviceName: "Демо", state: running ? "Работает" : "В режиме ожидания",
-            online: true, local: false, climate: climate, exchanger: running ? "226 °C" : nil,
-            controls: controls, grid: grid, voltage: running ? "12,6 В" : "13,0 В",
+            online: true, local: false, climate: climate, exchanger: reference ? "230 °C" : (running ? "226 °C" : nil),
+            controls: controls, grid: grid, voltage: reference ? "12,0 В" : (running ? "12,6 В" : "13,0 В"),
             fault: .clear, openFaultGuide: {}, back: {}, settings: {}, openHistory: {},
             recordingText: recording, notice: { EmptyView() },
             power: {
                 Button(running ? "Остановить отопитель" : "Запустить отопитель") {}
                     .buttonStyle(DashboardPowerStyle(layout: layout, stop: running))
-            }
+            }, weather: weather
         )
         .frame(width: size.width, height: size.height).environment(\.colorScheme, .dark)
+        .environment(\.dynamicTypeSize, textSize)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         guard let image = renderer.cgImage,
