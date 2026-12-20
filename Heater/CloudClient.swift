@@ -176,10 +176,10 @@ final class CloudClient {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/activity", method: "GET", body: nil)
     }
 
-    func schedule(deviceID: String, kind: String, at: Date?, revision: Int) async throws -> HeaterActivity {
-        let body = try JSONSerialization.data(withJSONObject: ["kind": kind, "at": Int(at?.timeIntervalSince1970 ?? 0),
-                                                               "revision": revision, "confirmed": true] as [String: Any])
-        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/schedule", method: "POST", body: body)
+    func schedule(deviceID: String, body: Data?) async throws -> ScheduleSnapshot {
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/schedule",
+                          method: body == nil ? "GET" : "POST", body: body,
+                          query: [URLQueryItem(name: "v", value: "2")])
     }
 
     func notices(deviceID: String, installation: String, token: String, kinds: [String], name: String) async throws -> CloudPowerResponse {
@@ -278,7 +278,7 @@ final class CloudClient {
         guard let response = response as? HTTPURLResponse else { throw Failure.response }
         if response.statusCode == 404 { throw Failure.notFound }
         if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
-        if path.hasSuffix("/adjustment") || path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat") || path.hasSuffix("/fuel"), response.statusCode == 409 { throw Failure.conflict }
+        if path.hasSuffix("/adjustment") || path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat") || path.hasSuffix("/fuel") || path.hasSuffix("/schedule"), response.statusCode == 409 { throw Failure.conflict }
         let limit = path.hasSuffix("/measurements") ? 524_288 :
             path.contains("/v1-recordings/") ? 1_500_000 :
             (["/activity", "/schedule", "/diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)

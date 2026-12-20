@@ -51,73 +51,25 @@ struct ActivityView: View {
     @EnvironmentObject private var store: HeaterStore
     @Environment(\.scenePhase) private var scene
     let device: SavedDevice
-    let scheduling: Bool
     @State private var activity: HeaterActivity?
-    @State private var time = Date.now.addingTimeInterval(3600)
-    @State private var minutes = 30
     @State private var editing = false
     @State private var warning: String?
-    @State private var confirm: String?
-    @State private var chosen: Date?
     var body: some View {
         HeaterList {
             if let warning { Text(warning).foregroundStyle(.orange) }
             if let activity {
-                if scheduling { schedule(activity) } else { history(activity) }
+                history(activity)
             } else if warning == nil { ProgressView("Получаем данные") }
         }
-        .navigationTitle(scheduling ? "Таймер и расписание" : "История")
+        .navigationTitle("История")
         .task(id: scene) {
             guard scene == .active else { return }
             repeat {
                 await load()
-                if scheduling { return }
                 try? await Task.sleep(for: .seconds(10))
             } while !Task.isCancelled
         }
         .refreshable { await load() }
-        .confirmationDialog("Подтвердите действие для «\(device.name)»",
-            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-            titleVisibility: .visible, presenting: confirm) { kind in
-                Button(chosen == nil ? "Отменить задание" : (kind == "start" ? "Запланировать запуск" : "Поставить таймер"),
-                       role: .destructive) {
-                    let date = chosen
-                    Task { await load(kind, at: date) }
-                }
-                Button("Назад", role: .cancel) {}
-            } message: { _ in
-                if let chosen {
-                    Text("Время на iPhone \(chosen.formatted(date: .abbreviated, time: .shortened)). Потребуется связь с сервером и отопителем. Проверьте условия работы и возможность остановки на месте.")
-                }
-            }
-    }
-    @ViewBuilder private func schedule(_ data: HeaterActivity) -> some View {
-        Section("Активные задания") {
-            if data.jobs.isEmpty { Text("Заданий нет").foregroundStyle(.secondary) }
-            ForEach(data.jobs) { job in
-                LabeledContent(job.kind == "start" ? "Запуск" : "Остановка") {
-                    Text(Date(timeIntervalSince1970: Double(job.at)), format: .dateTime.day().month().hour().minute())
-                }
-                Button("Отменить задание", role: .destructive) { chosen = nil; confirm = job.kind }.disabled(editing)
-            }
-        }
-        if data.jobs.isEmpty {
-            Section("Таймер остановки") {
-                Stepper("Через \(minutes) мин", value: $minutes, in: 5...720, step: 5)
-                Button("Настроить остановку") {
-                    chosen = Date.now.addingTimeInterval(Double(minutes * 60))
-                    confirm = "stop"
-                }.disabled(editing || store.status?.state != "RUNNING" || store.status?.fresh != true)
-            }
-            Section("Разовый запуск") {
-                DatePicker("Местное время", selection: $time, in: Date.now...Date.now.addingTimeInterval(604800))
-                Button("Настроить запуск") { chosen = time; confirm = "start" }
-                    .disabled(editing || store.status?.state != "OFF" || store.status?.fresh != true || time.timeIntervalSinceNow < 60)
-            }
-        }
-        Section {
-            Text("Задание хранится на сервере. Телефон можно закрыть. При потере связи или смене режима задание может быть пропущено. Повторной отправки не будет. Таймер не гарантирует остановку.").font(.footnote)
-        }
     }
     @ViewBuilder private func runtime(_ data: HeaterActivity) -> some View {
         Section("Моточасы") {
@@ -232,19 +184,16 @@ struct ActivityView: View {
             } else { Text("Пока нет показаний").foregroundStyle(.secondary) }
         }
     }
-    @MainActor private func load(_ kind: String? = nil, at: Date? = nil) async {
+    @MainActor private func load() async {
         guard !editing else { return }
         editing = true
         defer { editing = false }
         do {
             guard let (client, id) = try store.cloudClient(for: device) else { throw URLError(.cannotConnectToHost) }
-            if let kind, let revision = activity?.revision {
-                activity = try await client.schedule(deviceID: id, kind: kind, at: at, revision: revision)
-            } else { activity = try await client.activity(deviceID: id) }
+            activity = try await client.activity(deviceID: id)
             warning = nil
         } catch {
-            warning = kind == nil ? "Нет ответа сервера. Потяните вниз для обновления." :
-                "Изменение не подтверждено. Обновите список заданий и проверьте состояние отопителя."
+            if !Task.isCancelled { warning = "Нет ответа сервера. Потяните вниз для обновления." }
         }
     }
 }

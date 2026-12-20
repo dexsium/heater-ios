@@ -45,7 +45,7 @@ jobs:
           swift test
   screens:
     runs-on: xcode-27
-    timeout-minutes: 43
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -73,7 +73,7 @@ jobs:
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
       - name: Capture weather screens with the example from the design
-        timeout-minutes: 10
+        timeout-minutes: 17
         run: |
           set -euo pipefail
           mkdir -p Weather
@@ -82,8 +82,20 @@ jobs:
             name="$1"
             shift
             xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios -ui-test-device -ui-mock-api -ui-weather-preview -AppleLanguages '(ru)' -AppleLocale ru_RU "$@"
-            sleep 14
-            xcrun simctl io "$ID" screenshot "Weather/$name.png"
+            # A cold simulator can still be showing an empty launch screen.
+            # Wait for content and allow the navigation/sheet animation to settle.
+            for attempt in {1..24}; do
+              sleep 6
+              xcrun simctl io "$ID" screenshot "$RUNNER_TEMP/current.png"
+              if (( $(stat -f%z "$RUNNER_TEMP/current.png") > 130000 )); then
+                sleep 8
+                xcrun simctl io "$ID" screenshot "Weather/$name.png"
+                test "$(stat -f%z "Weather/$name.png")" -gt 130000
+                return
+              fi
+            done
+            echo "No rendered content on $name" >&2
+            return 1
           }
           weather_screen Dashboard
           weather_screen Settings -ui-weather-sheet

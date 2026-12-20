@@ -35,8 +35,8 @@ struct SettingsHomeView: View {
                     NavigationLink { DiagnosticsView(deviceID: deviceID) } label: { Label("Диагностика", systemImage: "waveform.path.ecg") }
                     if device.cloudDeviceID != nil {
                         NavigationLink { FuelView(device: device) } label: { Label("Топливо", systemImage: "fuelpump.fill") }
-                        NavigationLink { ActivityView(device: device, scheduling: false) } label: { Label("История и графики", systemImage: "chart.xyaxis.line") }
-                        NavigationLink { ActivityView(device: device, scheduling: true) } label: { Label("Таймер и расписание", systemImage: "clock") }
+                        NavigationLink { ActivityView(device: device) } label: { Label("История и графики", systemImage: "chart.xyaxis.line") }
+                        NavigationLink { ScheduleView(device: device) } label: { Label("Таймер и расписание", systemImage: "clock") }
                     }
                     NavigationLink { NotificationSettingsView(deviceID: deviceID) } label: { Label("Уведомления", systemImage: "bell") }
                     NavigationLink { ServiceView(deviceID: deviceID) } label: { Label("Обслуживание", systemImage: "wrench") }
