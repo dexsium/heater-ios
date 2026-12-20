@@ -94,7 +94,7 @@ struct FirmwareBadge: View {
                 }
                 .foregroundStyle(glow)
                 .padding(.horizontal, 14).frame(minHeight: 44)
-                .background(glow.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+                .background { HeaterCardSurface() }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -187,7 +187,7 @@ struct FirmwareScreen: View {
     @State private var offerChanged = false
 
     var body: some View {
-        List {
+        HeaterList {
             if demo { Text("ДЕМО · Обновление имитируется").foregroundStyle(glow) }
             if pending || (info?.confirmedInstallation == true && info?.newer == nil) {
                 FirmwareProgressPanel(info: info, pending: pending, restart: restart, disconnected: error != nil)
@@ -269,7 +269,6 @@ struct FirmwareScreen: View {
                 }
             }
         }
-        .heaterPageBackground()
         .navigationTitle("Обновление прошивки")
         .navigationBarTitleDisplayMode(.inline)
         .alert("Обновить пульт?", isPresented: $confirm, presenting: proposed) { release in

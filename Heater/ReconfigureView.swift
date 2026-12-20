@@ -22,7 +22,7 @@ struct ReconfigureView: View {
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
 
     var body: some View {
-        Form {
+        HeaterForm {
             if !sent {
                 Section("Доступные сети 2,4 ГГц") {
                     if let device {
@@ -82,7 +82,6 @@ struct ReconfigureView: View {
             }
         }
         .disabled(sending)
-        .heaterPageBackground()
         .navigationTitle("Сменить сеть")
         .onChange(of: ssid) { _, _ in password = ""; issue = nil }
         .onChange(of: scenePhase) { _, phase in

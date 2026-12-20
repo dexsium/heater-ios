@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var confirmReboot = false
     var index: Int? { store.devices.firstIndex { $0.id == deviceID } }
     var body: some View {
-        List {
+        HeaterList {
             if let index {
                 Section("Устройство") {
                     TextField("Название", text: $store.devices[index].name)
@@ -37,7 +37,7 @@ struct SettingsView: View {
                     Button("Удалить устройство", role: .destructive) { confirmDelete = true }
                 }
             }
-        }.heaterPageBackground().navigationTitle("Настройки")
+        }.navigationTitle("Настройки")
         .confirmationDialog("Удалить устройство из приложения? Настройки ESP32 сохранятся.", isPresented: $confirmDelete) {
             Button("Удалить", role: .destructive) { store.devices.removeAll { $0.id == deviceID }; dismiss() }
         }

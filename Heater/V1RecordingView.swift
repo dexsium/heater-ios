@@ -243,6 +243,9 @@ private struct V1RecordingDetailView: View {
                                 HStack(spacing: 6) {
                                     Text(row.offset).foregroundStyle(DashboardLayout.hint)
                                     Spacer(minLength: 0)
+                                    if row.isExtra {
+                                        Image(systemName: "plus.circle").accessibilityLabel("Дополнительный ответ")
+                                    }
                                     Text(row.bytes).textSelection(.enabled)
                                 }.font(.system(.subheadline, design: .monospaced)).lineLimit(1)
                                     .minimumScaleFactor(0.7).padding(.vertical, 4)
@@ -277,6 +280,10 @@ private struct V1RecordingDetailView: View {
             Text(session.date.formatted(date: .abbreviated, time: .standard) + " · \(session.seconds / 60) мин")
                 .foregroundStyle(DashboardLayout.hint)
             Text("Сохранено \(session.received) · Пропущено \(session.lost)")
+            if let extra = session.extraReceived {
+                Label("Из них дополнительных ответов — \(extra)", systemImage: "plus.circle")
+                    .font(.subheadline).foregroundStyle(DashboardLayout.hint)
+            }
             if session.lost > 0 || session.state == "interrupted" {
                 Text("Запись неполная. Показаны только ответы, полученные сервером.")
                     .foregroundStyle(DashboardLayout.orange).font(.subheadline)
@@ -292,6 +299,8 @@ private struct V1RecordingDetailView: View {
                 ShareLink(item: V1CSV(value: detail), preview: SharePreview("Ответы V1.csv")) {
                     Label("Поделиться CSV", systemImage: "square.and.arrow.up").frame(minHeight: 44)
                 }.foregroundStyle(DashboardLayout.orange)
+                Text("В CSV входят только принятые ответы без отправленных команд.")
+                    .font(.footnote).foregroundStyle(DashboardLayout.hint)
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background { DashboardGlass(layout: layout) }

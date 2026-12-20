@@ -27,7 +27,7 @@ struct FuelEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            HeaterForm {
                 switch draft.mode {
                 case .rates: calibration
                 case .tank: tank
@@ -36,7 +36,6 @@ struct FuelEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .disabled(saving || conflict)
-            .heaterPageBackground()
             .navigationTitle(draft.mode.rawValue)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

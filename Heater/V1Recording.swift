@@ -38,6 +38,8 @@ struct V1Recording: Decodable, Identifiable {
     let id, at, seconds, elapsed, received, lost, updated: Int
     let tag: V1RecordingTag
     let state: String
+    var build: Int? = nil
+    var extraReceived: Int? = nil
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
     var active: Bool { ["pending", "recording", "uploading"].contains(state) }
     var title: String {
@@ -131,6 +133,8 @@ struct V1RecordingDetail: Decodable {
     struct Frame: Decodable {
         let ms: Int
         let raw: String
+        private let page: UInt16
+        var isExtra: Bool { !(0x3000...0x3BFF).contains(page) }
         var bytes: String { FaultJournal.Entry.bytes(raw) ?? "—" }
         var offset: String { String(format: "%02d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000) }
 
@@ -138,23 +142,36 @@ struct V1RecordingDetail: Decodable {
             var pair = try decoder.unkeyedContainer()
             ms = try pair.decode(Int.self)
             raw = try pair.decode(String.self)
-            guard pair.isAtEnd, (0..<300000).contains(ms), FaultJournal.Entry.bytes(raw) != nil,
-                  let type = UInt8(raw.prefix(2), radix: 16), (0x30...0x3b).contains(type) else {
+            guard pair.isAtEnd, (0..<300000).contains(ms), raw.utf8.count == 10,
+                  raw.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+                  let page = UInt16(raw.prefix(4), radix: 16) else {
                 throw DecodingError.dataCorruptedError(in: pair, debugDescription: "Invalid V1 reply")
             }
+            self.page = page
+        }
+
+        fileprivate func accepted(by build: Int) -> Bool {
+            if !isExtra || build >= 38 { return true }
+            return build == 37 && ((0x3C00...0x3FFF).contains(page) || (0xB000...0xBFFF).contains(page)
+                || page == 0x803C || page == 0x003C)
         }
     }
 
     let session: V1Recording
     let rows: [Frame]
+    // The server separates RX from transmissions. Even identical bytes can
+    // occur in both directions, so only decode the ordered RX array.
     private enum CodingKeys: CodingKey { case session, rows }
 
     init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: CodingKeys.self)
         session = try data.decode(V1Recording.self, forKey: .session)
         rows = try data.decode([Frame].self, forKey: .rows)
+        let build = session.build ?? 0
         guard ["pending", "recording", "uploading", "interrupted", "partial", "complete"].contains(session.state),
               [60, 180, 300].contains(session.seconds), rows.count == session.received,
+              rows.allSatisfy({ $0.accepted(by: build) }),
+              rows.lazy.filter(\.isExtra).count == (session.extraReceived ?? 0),
               (0...session.seconds * 1000).contains(session.elapsed), session.lost >= 0,
               (rows.last?.ms ?? 0) <= session.elapsed, (rows.last?.ms ?? 0) < session.seconds * 1000,
               zip(rows, rows.dropFirst()).allSatisfy({ $0.0.ms <= $0.1.ms }) else {

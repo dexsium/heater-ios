@@ -28,7 +28,6 @@ import Combine
 }
 
 private let amber = Color(red: 1, green: 0.70, blue: 0.41)
-private let panel = Color(white: 0.12)
 
 struct DeviceList: View {
     private static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
@@ -170,7 +169,7 @@ private struct DeviceRow: View {
             Spacer()
             if let value = status?.roomTemperature { Text("\(value)°C").foregroundStyle(amber) }
             Image(systemName: "chevron.right").foregroundStyle(.secondary)
-        }.padding().background(panel, in: RoundedRectangle(cornerRadius: 18))
+        }.padding().background { HeaterCardSurface() }
         .task(id: enabled) {
             guard enabled else { return }
             while !Task.isCancelled {

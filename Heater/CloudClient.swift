@@ -136,8 +136,11 @@ final class CloudClient {
         guard response.result == "sent_unconfirmed" else { throw Failure.response }
     }
 
+    private static let recordingQuery = [URLQueryItem(name: "extended", value: "1")]
+
     func recordings(deviceID: String) async throws -> V1Recordings {
-        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings", method: "GET", body: nil)
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings",
+                          method: "GET", body: nil, query: Self.recordingQuery)
     }
 
     func startRecording(deviceID: String, seconds: Int, tag: V1RecordingTag) async throws -> V1Recordings {
@@ -146,14 +149,14 @@ final class CloudClient {
         let body = try JSONSerialization.data(withJSONObject: ["attempt": attempt, "seconds": seconds,
                                                                 "tag": tag.rawValue] as [String: Any])
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings",
-                                 method: "POST", body: body)
+                                 method: "POST", body: body, query: Self.recordingQuery)
     }
 
     func recording(deviceID: String, id: Int, tag: V1RecordingTag? = nil) async throws -> V1RecordingDetail {
         guard id > 0 else { throw Failure.invalidDevice }
         let body = try tag.map { try JSONEncoder().encode(["tag": $0]) }
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings/\(id)",
-                                 method: tag == nil ? "GET" : "POST", body: body)
+                                 method: tag == nil ? "GET" : "POST", body: body, query: Self.recordingQuery)
     }
 
     func diagnostics(deviceID: String, update: [String: Int]? = nil) async throws -> FaultJournal {

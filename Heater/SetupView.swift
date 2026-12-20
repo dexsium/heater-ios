@@ -131,7 +131,11 @@ struct SetupView: View {
                     }
                     if working { ProgressView("Ожидание ответа…") }
                     if let error { Text(error).foregroundStyle(.orange) }
-                }.padding().disabled(working && step != 8)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background { HeaterCardSurface() }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .disabled(working && step != 8)
             }.heaterPageBackground().navigationTitle("Добавить устройство").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Отмена") { pairingTask?.cancel(); dismiss() } }

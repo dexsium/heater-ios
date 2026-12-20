@@ -86,7 +86,6 @@ struct DemoView: View {
     @State private var demoUpdateStarted: Date?
     @State private var confirmReset = false
     private let accent = Color(red: 1, green: 0.70, blue: 0.41)
-    private let card = Color(white: 0.12)
 
     init() {
         var initial = DemoPage.off
@@ -169,9 +168,11 @@ struct DemoView: View {
             }
             .sheet(isPresented: $showPages) {
                 NavigationStack {
-                    List(DemoPage.allCases) { item in
-                        Button(item.title) { page = item; showPages = false }
-                    }.heaterPageBackground().navigationTitle("Экраны демо")
+                    HeaterList {
+                        ForEach(DemoPage.allCases) { item in
+                            Button(item.title) { page = item; showPages = false }
+                        }
+                    }.navigationTitle("Экраны демо")
                         .toolbar { Button("Готово") { showPages = false } }
                 }.preferredColorScheme(.dark)
             }
@@ -290,10 +291,10 @@ struct DemoView: View {
         Button(action: perform) { HStack { if title == "Остановить отопитель" { Image(systemName: "stop") }; Text(title) }.font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(destructive ? .white : .black).background(destructive ? Color(red: 0.54, green: 0.22, blue: 0.18) : accent, in: RoundedRectangle(cornerRadius: 14)) }
     }
     private func row(_ title: String, _ value: String, symbol: String = "circle") -> some View {
-        HStack { Image(systemName: symbol).foregroundStyle(accent).frame(width: 28); Text(title); Spacer(); Text(value).foregroundStyle(.secondary) }.padding().frame(minHeight: 54).background(card, in: RoundedRectangle(cornerRadius: 14))
+        HStack { Image(systemName: symbol).foregroundStyle(accent).frame(width: 28); Text(title); Spacer(); Text(value).foregroundStyle(.secondary) }.padding().frame(minHeight: 54).background { HeaterCardSurface() }
     }
     private func nextRow(_ title: String, _ symbol: String, _ next: DemoPage) -> some View {
-        Button { page = next } label: { HStack { Image(systemName: symbol).foregroundStyle(accent).frame(width: 28); Text(title); Spacer(); Image(systemName: "chevron.right") }.padding().frame(minHeight: 54).background(card, in: RoundedRectangle(cornerRadius: 14)) }.buttonStyle(.plain)
+        Button { page = next } label: { HStack { Image(systemName: symbol).foregroundStyle(accent).frame(width: 28); Text(title); Spacer(); Image(systemName: "chevron.right") }.padding().frame(minHeight: 54).background { HeaterCardSurface() } }.buttonStyle(.plain)
     }
     @ViewBuilder private var pageContent: some View {
         switch page {
@@ -309,7 +310,7 @@ struct DemoView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Сеть Wi‑Fi"); TextField("Название сети", text: $ssid).textFieldStyle(.roundedBorder)
                 Text("Пароль сети"); SecureField("Пароль", text: $password).textFieldStyle(.roundedBorder)
-            }.padding().background(card, in: RoundedRectangle(cornerRadius: 16))
+            }.padding().background { HeaterCardSurface() }
             if page == .wifiError { Text("Не удалось подключиться к Wi‑Fi").foregroundStyle(.red) }
             if page == .wifiError { action("Попробовать снова") { page = .connecting } }
             if page == .wifi { Button("Показать ошибку подключения") { page = .wifiError } }
@@ -376,7 +377,7 @@ struct DemoView: View {
             row("Последний ответ", "Только что", symbol: "clock")
             row("Ошибки", "Нет", symbol: "exclamationmark.triangle")
         case .notifications:
-            VStack { Toggle("Запуск подтверждён", isOn: $startNotice); Divider(); Toggle("Ошибка отопителя", isOn: $errorNotice); Divider(); Toggle("Потеря связи", isOn: $connectionNotice) }.tint(accent).padding().background(card, in: RoundedRectangle(cornerRadius: 16))
+            VStack { Toggle("Запуск подтверждён", isOn: $startNotice); Divider(); Toggle("Ошибка отопителя", isOn: $errorNotice); Divider(); Toggle("Потеря связи", isOn: $connectionNotice) }.tint(accent).padding().background { HeaterCardSurface() }
             Text("Демонстрация не отправляет уведомления. Фоновые уведомления требуют отдельной настройки.").font(.footnote).foregroundStyle(.secondary)
         case .service:
             demoFirmwareLink
@@ -426,7 +427,7 @@ struct DemoView: View {
             else { Image(systemName: symbol).font(.system(size: 52)).foregroundStyle(accent) }
             Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             if !detail.isEmpty { Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-        }.frame(maxWidth: .infinity, minHeight: 210).padding().background(card, in: RoundedRectangle(cornerRadius: 20))
+        }.frame(maxWidth: .infinity, minHeight: 210).padding().background { HeaterCardSurface() }
     }
     private var dockedTitle: String? {
         switch page {

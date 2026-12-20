@@ -15,11 +15,6 @@ private enum HistoryStyle {
         f.dateFormat = format
         return f.string(from: value)
     }
-    static func card(_ radius: CGFloat = 20) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
-        return shape.fill(Color(red: 0.067, green: 0.133, blue: 0.224).opacity(0.93))
-            .overlay(shape.strokeBorder(line, lineWidth: 1))
-    }
 }
 
 private extension SensorMetric {
@@ -113,7 +108,7 @@ struct MeasurementHistoryView: View {
                         Text("Проверяем записи за этот день…").foregroundStyle(HistoryStyle.muted)
                     } else {
                         Text(sync?.issue == nil ? "Нет измерений за этот день" : "На iPhone нет записей за этот день")
-                            .frame(maxWidth: .infinity).padding(24).background { HistoryStyle.card() }
+                            .frame(maxWidth: .infinity).padding(24).background { HeaterCardSurface() }
                             .accessibilityIdentifier("historyEmpty")
                     }
                 } else if problem == nil { ProgressView().tint(HistoryStyle.blue).padding() }
@@ -170,8 +165,7 @@ struct MeasurementHistoryView: View {
         Button(action: action) {
             Image(systemName: forward ? "chevron.right" : "chevron.left")
                 .font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44)
-                .background(Color(red: 0.078, green: 0.153, blue: 0.255), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(HistoryStyle.line))
+                .background { HeaterCardSurface() }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.3)
             .accessibilityLabel(Text(label)).accessibilityIdentifier(id)
@@ -186,7 +180,7 @@ struct MeasurementHistoryView: View {
                     .font(.caption).foregroundStyle(HistoryStyle.muted)
             }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
             arrow("Следующий день", id: "nextDay", forward: true, enabled: !isToday) { move(1) }
-        }.padding(.vertical, 8).padding(.horizontal, 10).background { HistoryStyle.card() }
+        }.padding(.vertical, 8).padding(.horizontal, 10).background { HeaterCardSurface() }
     }
     private func move(_ step: Int) {
         guard let date = calendar.date(byAdding: .day, value: step, to: day.start), date <= today else { return }
@@ -224,7 +218,7 @@ struct MeasurementHistoryView: View {
             if stacked { Divider().overlay(HistoryStyle.line) }
             else { Rectangle().fill(HistoryStyle.line).frame(width: 1) }
             reading("Влажность", .humidity, item.humidity)
-        }.fixedSize(horizontal: false, vertical: true).padding(14).background { HistoryStyle.card() }
+        }.fixedSize(horizontal: false, vertical: true).padding(14).background { HeaterCardSurface() }
             .accessibilityElement(children: .ignore).accessibilityIdentifier("historyReading")
             .accessibilityLabel("Показания в \(time)")
             .accessibilityValue(Text(time + ", " + SensorMetric.temperature.text(item.temperature) + ", "
@@ -319,7 +313,7 @@ private struct HistoryGraph: View {
                 let next = index + (direction == .increment ? 1 : -1)
                 if data.rows.indices.contains(next) { select(data.rows[next].time) }
             }
-        }.padding(14).background { HistoryStyle.card() }
+        }.padding(14).background { HeaterCardSurface() }
     }
     private var heading: some View { Text(metric.title).font(.callout.bold()).foregroundStyle(metric.color) }
     private var limits: some View { Text(range).font(.caption2).monospacedDigit().foregroundStyle(HistoryStyle.muted) }

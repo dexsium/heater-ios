@@ -8,7 +8,7 @@ struct SettingsHomeView: View {
     let deviceID: UUID
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
-        List {
+        HeaterList {
             if let device {
                 Section {
                     VStack(spacing: 10) {
@@ -42,7 +42,7 @@ struct SettingsHomeView: View {
                     NavigationLink { ServiceView(deviceID: deviceID) } label: { Label("Обслуживание", systemImage: "wrench") }
                 }
             } else { Text("Устройство удалено") }
-        }.heaterPageBackground().navigationTitle("Настройки")
+        }.navigationTitle("Настройки")
             .sheet(isPresented: $showClimateControl) {
                 if let device { ClimateControlView(device: device) }
             }
@@ -65,7 +65,7 @@ private struct DeviceDetailsView: View {
     @State private var version: String?
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
-        Form {
+        HeaterForm {
             Section("Имя устройства") { TextField("Название", text: $draft) }
             Section {
                 LabeledContent("Имя модуля", value: device?.moduleName ?? "Нет данных")
@@ -78,7 +78,7 @@ private struct DeviceDetailsView: View {
                 store.devices[index].name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                 dismiss()
             }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.heaterPageBackground().navigationTitle("Устройство").task {
+        }.navigationTitle("Устройство").task {
             guard let device else { return }
             draft = device.name
             if let (client, id) = try? store.cloudClient(for: device),
@@ -99,7 +99,7 @@ private struct ConnectionDetailsView: View {
     @State private var local: ModuleWiFi.Target?
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
-        List {
+        HeaterList {
             if let local {
                 LabeledContent("Модуль", value: local.info.wifiMode == "STA" ? "В домашней сети" : "Точка Diesel-Pilot")
                 if let connected = local.info.cloudConnected, device?.cloudDeviceID != nil {
@@ -130,7 +130,7 @@ private struct ConnectionDetailsView: View {
             }
             NavigationLink("Изменить адрес") { AddressChangeView(deviceID: deviceID) }
             NavigationLink("Сменить сеть") { ReconfigureView(deviceID: deviceID) }
-        }.heaterPageBackground().navigationTitle("Подключение")
+        }.navigationTitle("Подключение")
             .task(id: scenePhase) {
                 guard scenePhase == .active, let device else { return }
                 local = nil
@@ -148,7 +148,7 @@ private struct RadioDetailsView: View {
     @State private var message: String?
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
-        Form {
+        HeaterForm {
             Section {
                 NavigationLink { RemoteMeterView(deviceID: deviceID) } label: {
                     Label("Проверить брелок", systemImage: "waveform")
@@ -173,7 +173,7 @@ private struct RadioDetailsView: View {
                 }
             }
             DeviceRadioReadings(deviceID: deviceID)
-        }.heaterPageBackground().navigationTitle("Радиосвязь")
+        }.navigationTitle("Радиосвязь")
             .onDisappear { pairingTask?.cancel() }
     }
     private func pair() async {
@@ -196,7 +196,7 @@ private struct DiagnosticsView: View {
     @State private var showRecordings = false
     @EnvironmentObject private var store: HeaterStore
     var body: some View {
-        List {
+        HeaterList {
             if let status = store.status, status.version == "V1" {
                 LabeledContent("Отопитель", value: status.fresh ? status.russianState : "Нет ответа")
                 Text(status.v1Detail).font(.footnote).foregroundStyle(.secondary)
@@ -221,7 +221,7 @@ private struct DiagnosticsView: View {
             }
             ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
             DeviceRadioReadings(deviceID: deviceID)
-        }.heaterPageBackground().navigationTitle("Диагностика")
+        }.navigationTitle("Диагностика")
         .sheet(isPresented: $showRecordings) {
             V1RecordingView(device: store.devices.first { $0.id == deviceID }, demo: false)
         }
@@ -236,7 +236,7 @@ private struct NotificationSettingsView: View {
     @State private var inbox: [String: Bool] = [:]
     @State private var warning: String?
     var body: some View {
-        Form {
+        HeaterForm {
             Section("В приложении") {
                 ForEach(NoticeKind.allCases, id: \.rawValue) { kind in
                     Toggle(kind.title, isOn: Binding(get: { inbox[kind.rawValue] ?? kind.enabled(deviceID) }, set: { enabled in
@@ -266,7 +266,7 @@ private struct NotificationSettingsView: View {
                 } else { Text("Локальные уведомления работают при открытом приложении.").font(.footnote) }
                 if let warning { Text(warning).foregroundStyle(.orange) }
             }
-        }.heaterPageBackground().navigationTitle("Уведомления")
+        }.navigationTitle("Уведомления")
         .onChange(of: choices) { _, _ in
             if let device = store.devices.first(where: { $0.id == deviceID }), device.cloudDeviceID != nil {
                 Task { await pushes.sync(device, store: store) }
@@ -297,7 +297,7 @@ private struct ServiceView: View {
     @State private var message: String?
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
-        List {
+        HeaterList {
             DeviceFirmwareLink(deviceID: deviceID).disabled(working)
             Group {
                 Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
@@ -327,7 +327,7 @@ private struct ServiceView: View {
                 if working { ProgressView("Подождите…") }
                 if let message { Text(message).foregroundStyle(.orange) }
             }.disabled(updates.pending(deviceID))
-        }.heaterPageBackground().navigationTitle("Обслуживание")
+        }.navigationTitle("Обслуживание")
             .interactiveDismissDisabled(working)
             .navigationBarBackButtonHidden(working)
             .alert("Сбросить «\(device?.name ?? "Отопитель")»?", isPresented: $confirmReset) {

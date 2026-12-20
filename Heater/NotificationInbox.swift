@@ -140,14 +140,20 @@ struct InboxBell: View {
     @ObservedObject private var inbox = NotificationInbox.shared
     var body: some View {
         Button { inbox.showing = true } label: {
-            Image(systemName: inbox.unread > 0 ? "bell.badge.fill" : "bell")
+            Image(systemName: inbox.unread > 0 ? "bell.fill" : "bell")
+                .frame(width: 44, height: 44)
                 .overlay(alignment: .topTrailing) {
                     if inbox.unread > 0 {
                         Text(inbox.unread > 99 ? "99+" : String(inbox.unread))
-                            .font(.caption2.bold()).padding(4).foregroundStyle(.white)
-                            .background(.red, in: Capsule()).offset(x: 10, y: -11)
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(.red, in: Circle())
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
                     }
-                }.frame(width: 44, height: 44)
+                }.contentShape(Rectangle())
         }.accessibilityLabel("Уведомления").accessibilityValue("Новых \(inbox.unread)").accessibilityIdentifier("inboxBell")
     }
 }
@@ -182,7 +188,9 @@ struct InboxOverlay: ViewModifier {
                         }.buttonStyle(.plain)
                         Button { inbox.banner = nil } label: { Image(systemName: "xmark.circle.fill").frame(width: 36, height: 44) }
                             .accessibilityLabel("Скрыть")
-                    }.padding(12).background(.thickMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    }.padding(12).background {
+                        HeaterCardSurface().background(DashboardBackdrop.top, in: RoundedRectangle(cornerRadius: 14))
+                    }
                         .padding(.horizontal).shadow(radius: 8)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .task(id: banner.id) {
@@ -194,7 +202,7 @@ struct InboxOverlay: ViewModifier {
             .animation(.easeOut(duration: 0.22), value: inbox.banner?.id)
             .sheet(isPresented: $inbox.showing) {
                 NavigationStack {
-                    List {
+                    HeaterList {
                         if !inbox.failed.isEmpty {
                             Label("Показаны сохранённые события. Потяните вниз для синхронизации.", systemImage: "wifi.slash")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -219,7 +227,7 @@ struct InboxOverlay: ViewModifier {
                                 }.padding(.vertical, 5)
                             }.buttonStyle(.plain)
                         }
-                    }.heaterPageBackground().navigationTitle("Уведомления")
+                    }.navigationTitle("Уведомления")
                         .task { inbox.banner = nil; await inbox.sync(store) }
                         .refreshable { await inbox.sync(store) }
                         .toolbar {

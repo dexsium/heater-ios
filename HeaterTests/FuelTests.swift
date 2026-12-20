@@ -32,6 +32,22 @@ final class FuelTests: XCTestCase {
         XCTAssertEqual(hours.starts, 3)
     }
 
+    func testHoursCountEachPhaseOnceWithoutChangingFuelBuckets() throws {
+        let data = Data("""
+            {"seconds":90,"revision":0,"points":[],"events":[],"jobs":[],
+             "hours":{"legacy":30,"running":60,"starts":1,"gaps":1,"stored":true,
+             "at":1800000000,"journalSeconds":120,"awaitingStatus":true,
+             "milliseconds":{"H1":20500,"H2":40000,"START":10500,"WARM":18000,"PURGE":34000}}}
+            """.utf8)
+        let hours = try XCTUnwrap(JSONDecoder().decode(HeaterActivity.self, from: data).hours)
+        XCTAssertEqual(hours.measuredMilliseconds, 123000)
+        XCTAssertEqual(hours.cycleSeconds, 273)
+        XCTAssertEqual(hours.running, 60)
+        XCTAssertEqual(hours.duration("WARM"), "18 с")
+        XCTAssertEqual(hours.duration("PURGE"), "34 с")
+        XCTAssertEqual(HeaterActivity.Hours.clock(3724), "1 ч 02 мин 04 с")
+    }
+
     func testMeasuredRateAndRussianDecimalInput() {
         XCTAssertEqual(FuelNumbers.measuredRate(ml: "125", minutes: "30"), 250)
         XCTAssertEqual(FuelNumbers.measuredRate(ml: "52,5", minutes: "10.5"), 300)

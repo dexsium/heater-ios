@@ -75,8 +75,7 @@ struct FuelView: View {
         VStack(alignment: .leading, spacing: 13, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(17)
-            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 22))
-            .overlay { RoundedRectangle(cornerRadius: 22).stroke(DashboardLayout.edge.opacity(0.65), lineWidth: 1) }
+            .background { HeaterCardSurface() }
     }
 
     private func note(_ text: String) -> some View {

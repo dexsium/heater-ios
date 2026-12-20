@@ -47,7 +47,7 @@ struct RemoteMeterView: View {
     private let accent = Color(red: 1, green: 0.70, blue: 0.41)
 
     var body: some View {
-        List {
+        HeaterList {
             Section {
                 VStack(spacing: 16) {
                     Image(systemName: "waveform")
@@ -88,7 +88,6 @@ struct RemoteMeterView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .heaterPageBackground()
         .navigationTitle("Проверить брелок")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { task?.cancel() }

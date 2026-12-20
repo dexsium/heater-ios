@@ -20,8 +20,22 @@ struct HeaterActivity: Decodable {
     struct Hours: Decodable {
         let legacy, running, starts, gaps, at: Int
         let stored: Bool
+        let journalSeconds: Int?
+        let awaitingStatus: Bool?
         let milliseconds: [String: Int]
         var preparation: Int { ((milliseconds["START"] ?? 0) + (milliseconds["WARM"] ?? 0)) / 1000 }
+        // Sum the disjoint phases before rounding. Neither the archived estimate
+        // nor time from earlier firmware belongs to a specific power level.
+        var measuredMilliseconds: Int {
+            let levels = (FuelReport.levels + ["AUTO", "UNKNOWN"]).reduce(0) { $0 + (milliseconds[$1] ?? 0) }
+            let active = levels / 1000 == running ? levels : running * 1000
+            return ["START", "WARM", "PURGE"].reduce(active) { $0 + (milliseconds[$1] ?? 0) }
+        }
+        var cycleSeconds: Int { legacy + measuredMilliseconds / 1000 + (journalSeconds ?? 0) }
+        static func clock(_ seconds: Int) -> String {
+            if seconds < 3600 { return FuelNumbers.duration(Double(seconds)) }
+            return String(format: "%d ч %02d мин %02d с", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        }
         func duration(_ name: String) -> String {
             FuelNumbers.duration(Double(milliseconds[name] ?? 0) / 1000)
         }
@@ -46,13 +60,12 @@ struct ActivityView: View {
     @State private var confirm: String?
     @State private var chosen: Date?
     var body: some View {
-        List {
+        HeaterList {
             if let warning { Text(warning).foregroundStyle(.orange) }
             if let activity {
                 if scheduling { schedule(activity) } else { history(activity) }
             } else if warning == nil { ProgressView("Получаем данные") }
         }
-        .heaterPageBackground()
         .navigationTitle(scheduling ? "Таймер и расписание" : "История")
         .task(id: scene) {
             guard scene == .active else { return }
@@ -109,16 +122,31 @@ struct ActivityView: View {
     @ViewBuilder private func runtime(_ data: HeaterActivity) -> some View {
         Section("Моточасы") {
             VStack(alignment: .leading, spacing: 6) {
-                Text(FuelNumbers.duration(Double(data.seconds)))
+                Text(HeaterActivity.Hours.clock(data.hours?.cycleSeconds ?? data.seconds))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .monospacedDigit()
-                Text("Подтверждённая работа").font(.subheadline).foregroundStyle(.secondary)
+                    .minimumScaleFactor(0.72)
+                Text(data.hours == nil ? "Подтверждённая работа" : "От запуска до режима ожидания")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if data.hours?.awaitingStatus == true {
+                    Label("Ждём свежий статус. Показано последнее сохранённое время.", systemImage: "clock")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
             }
             if let hours = data.hours {
                 LabeledContent("Запуски с прошивки 31", value: String(hours.starts))
                 if hours.legacy > 0 {
                     LabeledContent("До перехода на счётчик пульта", value: FuelNumbers.duration(Double(hours.legacy)))
-                    LabeledContent("По счётчику пульта", value: FuelNumbers.duration(Double(hours.running)))
+                }
+                if hours.legacy > 0 || (hours.journalSeconds ?? 0) > 0 {
+                    LabeledContent("По счётчику пульта", value: HeaterActivity.Hours.clock(hours.measuredMilliseconds / 1000))
+                }
+                if let credit = hours.journalSeconds, credit > 0 {
+                    VStack(alignment: .leading, spacing: 5) {
+                        LabeledContent("По журналу · оценка", value: HeaterActivity.Hours.clock(credit))
+                        Text("Включено в моточасы один раз. Не распределяется по этапам, мощности и расходу топлива.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 HStack {
                     Label("Синхронизация", systemImage: "arrow.triangle.2.circlepath")
@@ -131,7 +159,7 @@ struct ActivityView: View {
                         .font(.footnote).foregroundStyle(.orange)
                 }
                 if hours.gaps > 0 {
-                    Text("Перерывов радиосвязи во время работы · \(hours.gaps). Пропущенные интервалы исключены.")
+                    Text("Пропущенных интервалов за всё время · \(hours.gaps). Сюда входят и пропуски старых прошивок.")
                         .font(.footnote).foregroundStyle(.orange)
                 }
             } else {
@@ -155,17 +183,24 @@ struct ActivityView: View {
                 Text("Разбивка доступна с прошивки 31. В штатном AUTO пульт получает заданную температуру. При работе нашего климат-контроля учитываются подтверждённые ступени H1–H6.")
             }
             Section {
-                LabeledContent("Запуск", value: hours.duration("START"))
-                LabeledContent("Прогрев", value: hours.duration("WARM"))
-                LabeledContent("Продувка", value: hours.duration("PURGE"))
-                LabeledContent("Работа с запуском и прогревом", value: FuelNumbers.duration(Double(hours.running + hours.preparation)))
-            } header: { Text("Прочие этапы") } footer: {
-                Text("Основные моточасы включают только режим «Работает». Время остальных этапов измеряется отдельно с прошивки 31.")
+                phaseRow("Запуск", hours.milliseconds["START"] ?? 0, hours, .orange)
+                phaseRow("Прогрев", hours.milliseconds["WARM"] ?? 0, hours, .yellow)
+                phaseRow("Работа", hours.running * 1000, hours, .mint)
+                phaseRow("Продувка", hours.milliseconds["PURGE"] ?? 0, hours, .cyan)
+            } header: { Text("Время по этапам") } footer: {
+                Text("Каждый этап входит в моточасы один раз. Ожидание не учитывается. Разбивка ведётся с прошивки 31.")
             }
         }
         Section {
             NavigationLink { FuelView(device: device) } label: { Label("Топливо", systemImage: "fuelpump.fill") }
         }
+    }
+    private func phaseRow(_ title: String, _ ms: Int, _ hours: HeaterActivity.Hours, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LabeledContent(title, value: ms > 0 && ms < 1000 ? "< 1 с" : HeaterActivity.Hours.clock(ms / 1000))
+            ProgressView(value: Double(ms), total: Double(max(1, hours.measuredMilliseconds)))
+                .tint(color).accessibilityHidden(true)
+        }.padding(.vertical, 3)
     }
     @ViewBuilder private func history(_ data: HeaterActivity) -> some View {
         runtime(data)

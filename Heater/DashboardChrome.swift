@@ -71,10 +71,12 @@ extension View {
 struct DashboardGlass: View {
     let layout: DashboardLayout
     var inset = false
+    var groupedRow = false
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: inset ? 25 * layout.x : layout.radius, style: .continuous)
+        let radius = inset ? 25 * layout.x : layout.radius
+        let shape = RoundedRectangle(cornerRadius: groupedRow ? 0 : radius, style: .continuous)
         let tint = Color(red: 0.76, green: 0.90, blue: 0.96)
         ZStack {
             if opaque {
@@ -98,6 +100,49 @@ struct DashboardGlass: View {
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
+
+// Use the same glass as V1 recordings. Only the background measures itself,
+// so a large accessibility font can still determine the height of a card.
+struct HeaterCardSurface: View {
+    var groupedRow = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            DashboardGlass(layout: DashboardLayout(size: proxy.size), groupedRow: groupedRow)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+#if os(iOS)
+// Inset groups clip the outer corners. Keep the rows square inside each group
+// so the backdrop never peeks through between two neighbouring controls.
+private extension View {
+    func heaterGroupedRows() -> some View {
+        listRowBackground(HeaterCardSurface(groupedRow: true))
+            .listRowSeparatorTint(DashboardLayout.rule.opacity(0.40))
+    }
+}
+
+struct HeaterList<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        List { content.heaterGroupedRows() }
+            .listStyle(.insetGrouped)
+            .heaterPageBackground()
+    }
+}
+
+struct HeaterForm<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        Form { content.heaterGroupedRows() }
+            .formStyle(.grouped)
+            .heaterPageBackground()
+    }
+}
+#endif
 
 struct DashboardHeader: View {
     let layout: DashboardLayout

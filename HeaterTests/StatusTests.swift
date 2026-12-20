@@ -1,6 +1,29 @@
 import XCTest
 @testable import Heater
 
+private final class RecordingArchiveStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let path = "/v1/devices/test/v1-recordings"
+        guard let url = request.url, url.query == "extended=1",
+              url.path == path || url.path == path + "/7" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let tag = request.httpMethod == "POST" ? "running" : "standby"
+        let session = #"{"id":7,"at":1000,"seconds":60,"elapsed":60000,"received":1,"lost":0,"tag":"\#(tag)","updated":61000,"state":"complete","build":37,"extraReceived":1}"#
+        let body = url.path == path
+            ? #"{"availability":"ready","now":61000,"sessions":[\#(session)]}"#
+            : #"{"session":\#(session),"rows":[[12,"803C010203"]]}"#
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 final class StatusTests: XCTestCase {
     private func adjustmentSample(_ level: Int, seq: Int, age: Int = 0) -> String {
         #"{"online":true,"commandPending":false,"state":"RUNNING","version":"V1","mode":"MANUAL","powerLevel":\#(level),"radioValid":true,"radioAgeMs":30,"radioSeq":\#(seq),"v1Control":true,"v1AgeMs":{"control":\#(age)},"errorName":"NORMAL"}"#
@@ -98,6 +121,62 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(index.active?.remaining, "05:00")
         XCTAssertFalse(V1Recordings(availability: "offline", now: 0, sessions: []).canStart)
         XCTAssertTrue(V1Recordings(availability: "ready", now: 0, sessions: []).canStart)
+    }
+
+    func testAllRecordingRequestsAskForExtendedReplies() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RecordingArchiveStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = try CloudClient(baseURL: XCTUnwrap(URL(string: "https://heater.example")),
+                                     ownerToken: String(repeating: "x", count: 48), session: session)
+        let index = try await client.recordings(deviceID: "test")
+        let started = try await client.startRecording(deviceID: "test", seconds: 60, tag: .running)
+        let detail = try await client.recording(deviceID: "test", id: 7)
+        let marked = try await client.recording(deviceID: "test", id: 7, tag: .running)
+        XCTAssertEqual(index.sessions.first?.build, 37)
+        XCTAssertEqual(index.sessions.first?.tag, .standby)
+        XCTAssertEqual(started.sessions.first?.tag, .running)
+        XCTAssertEqual(started.sessions.first?.extraReceived, 1)
+        XCTAssertEqual(detail.session.tag, .standby)
+        XCTAssertEqual(marked.session.tag, .running)
+        XCTAssertEqual(detail.rows.first?.raw, "803C010203")
+        XCTAssertEqual(marked.rows.first?.raw, detail.rows.first?.raw)
+    }
+
+    func testRecordingReplyFamiliesAndDirectionByBuild() throws {
+        func decode(_ code: String, build: Int?, extras: Int = 1) throws -> V1RecordingDetail {
+            let version = build.map { "," + #""build":\#($0)"# } ?? ""
+            let json = #"{"session":{"id":72191,"at":1000,"seconds":60,"elapsed":60000,"received":2,"lost":0,"tag":"running","updated":61000,"state":"complete","extraReceived":\#(extras)\#(version)},"rows":[[12,"312C01100F"],[12,"\#(code)"]],"transmissions":[[8,"2900000000"],[12,"2BAA800000"]],"adjustments":[{"action":"down"}]}"#
+            return try JSONDecoder().decode(V1RecordingDetail.self, from: Data(json.utf8))
+        }
+        for code in ["3C00000000", "3FFFFFFFFF", "B000000000", "BFFFFFFFFF", "803C112233", "003C445566"] {
+            XCTAssertThrowsError(try decode(code, build: nil))
+            XCTAssertThrowsError(try decode(code, build: 36))
+            let detail = try decode(code, build: 37)
+            XCTAssertEqual(detail.rows.map(\.raw), ["312C01100F", code])
+            XCTAssertEqual(detail.rows.map(\.isExtra), [false, true])
+            XCTAssertEqual(detail.session.received, 2)
+            XCTAssertEqual(detail.session.extraReceived, 1)
+            XCTAssertTrue(detail.csv.contains("2,12,\(detail.rows[1].bytes),running"))
+        }
+        for code in ["0000000000", "003D112233", "803B112233", "4000000000", "AFFFFFFFFF",
+                     "C000000000", "FFFFFFFFFF", "2900000000"] {
+            XCTAssertThrowsError(try decode(code, build: 37))
+            XCTAssertNoThrow(try decode(code, build: 38))
+        }
+        XCTAssertThrowsError(try decode("3100068E0F", build: 38, extras: 1))
+        XCTAssertThrowsError(try decode("803C112233", build: 37, extras: 0))
+        for malformed in ["RFF00000000", "FF000000", "FF0000000G", "FF00000000AA", "FF00000１"] {
+            XCTAssertThrowsError(try decode(malformed, build: 38))
+        }
+        // One incoming echo also occurs in TX. Only the received copy belongs in the CSV.
+        let echo = try decode("2900000000", build: 38)
+        XCTAssertEqual(echo.rows.map(\.ms), [12, 12])
+        XCTAssertEqual(echo.csv.components(separatedBy: "29 00 00 00 00").count, 2)
+        XCTAssertFalse(echo.csv.contains("2B AA 80 00 00"))
+        XCTAssertFalse(echo.csv.contains("down"))
+        XCTAssertFalse(echo.csv.contains("72191"))
     }
 
     func testV1CountdownOnlyEndsWhenServerFinishes() {

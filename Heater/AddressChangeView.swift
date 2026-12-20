@@ -10,7 +10,7 @@ struct AddressChangeView: View {
     @State private var checking = false
     @State private var message: String?
     var body: some View {
-        Form {
+        HeaterForm {
             Section("Новый адрес") {
                 TextField("IP или имя .local", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Проверить модуль") { Task { await check() } }.disabled(checking || address.isEmpty)
@@ -37,7 +37,7 @@ struct AddressChangeView: View {
                     }
                 }
             }
-        }.heaterPageBackground().navigationTitle("Адрес модуля").onChange(of: address) { _, _ in checked = false }
+        }.navigationTitle("Адрес модуля").onChange(of: address) { _, _ in checked = false }
             .onDisappear { discovery.stop() }
     }
     private func check() async {
