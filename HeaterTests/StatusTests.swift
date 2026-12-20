@@ -58,6 +58,59 @@ final class StatusTests: XCTestCase {
         XCTAssertTrue(V1Recordings(availability: "ready", now: 0, sessions: []).canStart)
     }
 
+    func testV1CountdownOnlyEndsWhenServerFinishes() {
+        let start = ContinuousClock.now
+        for duration in [60, 180, 300] {
+            var timer = V1RecordingCountdown()
+            func report(_ state: String, _ elapsed: Int, _ stamp: Int, lag: Int = 0) -> V1Recordings {
+                let entry = V1Recording(id: 17, at: 1000, seconds: duration, elapsed: elapsed, received: 0,
+                                        lost: 0, updated: stamp - lag, tag: .running, state: state)
+                return V1Recordings(availability: "busy", now: stamp, sessions: [entry])
+            }
+            XCTAssertNil(timer.label(at: start))
+            timer.accept(report("pending", 0, 1000), at: start)
+            XCTAssertEqual(timer.label(at: start), "Запись V1 · ждём пульт")
+            XCTAssertEqual(timer.remaining(at: start.advanced(by: .seconds(3))), duration)
+            timer.accept(report("recording", 1000, 3000, lag: 1000), at: start)
+            XCTAssertEqual(timer.remaining(at: start), duration - 2)
+            XCTAssertEqual(timer.timeText(at: start), String(format: "%02d:58", duration / 60 - 1))
+            let later = start.advanced(by: .seconds(11))
+            XCTAssertEqual(timer.remaining(at: later), duration - 13)
+            timer.accept(report("recording", 1000, 3100), at: later)
+            XCTAssertEqual(timer.remaining(at: later), duration - 13)
+            let end = start.advanced(by: .seconds(duration))
+            XCTAssertEqual(timer.remaining(at: end), 0)
+            XCTAssertNotNil(timer.label(at: end))
+            timer.accept(report("uploading", duration * 1000, 400000), at: end)
+            XCTAssertEqual(timer.label(at: end), "Сохраняем запись V1…")
+            timer.accept(report("complete", duration * 1000, 400100), at: end)
+            XCTAssertNil(timer.label(at: end))
+            timer.accept(report("recording", 10000, 30000), at: end)
+            XCTAssertNil(timer.label(at: end))
+        }
+    }
+
+    func testV1CountdownReattachAndInterrupt() {
+        let now = ContinuousClock.now
+        var timer = V1RecordingCountdown()
+        var item = V1Recording(id: 2, at: 1000, seconds: 180, elapsed: 89100, received: 23,
+                               lost: 0, updated: 90200, tag: .other, state: "recording")
+        timer.accept(V1Recordings(availability: "ready", now: 91200, sessions: [item]), at: now)
+        XCTAssertEqual(timer.label(at: now), "Запись V1 · 01:30")
+        XCTAssertEqual(timer.label(at: now.advanced(by: .seconds(5))), "Запись V1 · 01:25")
+        for state in ["partial", "interrupted"] {
+            let ended = V1Recording(id: item.id, at: item.at, seconds: item.seconds, elapsed: item.elapsed,
+                                    received: 23, lost: 1, updated: 92000, tag: .other, state: state)
+            var copy = timer
+            copy.accept(V1Recordings(availability: "ready", now: 92000, sessions: [ended]), at: now)
+            XCTAssertNil(copy.label(at: now))
+        }
+        item = V1Recording(id: 3, at: 95000, seconds: 300, elapsed: 0, received: 0,
+                           lost: 0, updated: 95000, tag: .other, state: "recording")
+        timer.accept(V1Recordings(availability: "busy", now: 95000, sessions: [item]), at: now)
+        XCTAssertEqual(timer.timeText(at: now), "05:00")
+    }
+
     func testV1JournalKeepsPanelLabelSeparateFromRecognition() throws {
         let packet = #"{"nominal":12,"entries":[{"id":42,"at":1230,"last":1231,"kind":"unknown","version":"V1","build":29,"hits":2,"raw":"3100658E0E","prior":"3100068E0F","following":"3100068E0E","panel":12,"device":"not-exported"}]}"#
         let journal = try JSONDecoder().decode(FaultJournal.self, from: Data(packet.utf8))

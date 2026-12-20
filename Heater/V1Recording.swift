@@ -57,6 +57,76 @@ struct V1Recording: Decodable, Identifiable {
     }
 }
 
+// The server and iPhone may have different wall clocks. Project the last
+// confirmed elapsed time onto a continuous clock, including time asleep.
+struct V1RecordingCountdown {
+    private(set) var serverTime = -1
+    private(set) var current: V1Recording?
+    private var deadline: ContinuousClock.Instant?
+    private var lastUpdate: ContinuousClock.Instant?
+
+    mutating func accept(_ report: V1Recordings, at instant: ContinuousClock.Instant = .now) {
+        guard report.now >= 0, report.now >= serverTime else { return }
+        if let session = report.active {
+            guard [60, 180, 300].contains(session.seconds),
+                  (0...session.seconds * 1000).contains(session.elapsed),
+                  session.updated >= 0 else { return }
+            let same = current?.id == session.id && current?.at == session.at
+            if same, let old = current, (session.elapsed < old.elapsed ||
+                (session.state == "pending" && old.state != "pending") ||
+                (old.state == "uploading" && session.state != "uploading")) { return }
+            if session.state == "pending" {
+                deadline = nil
+            } else {
+                let total = session.seconds * 1000
+                let age = min(total, max(0, report.now - session.updated))
+                let left = session.state == "uploading" ? 0 : max(0, total - session.elapsed - age)
+                let end = instant.advanced(by: .milliseconds(left))
+                // Retransmitting an older packet must never extend this timer.
+                deadline = same ? min(deadline ?? end, end) : end
+            }
+            lastUpdate = instant.advanced(by: .milliseconds(-min(60000, max(0, report.now - session.updated))))
+            current = session
+        } else {
+            current = nil
+            deadline = nil
+            lastUpdate = nil
+        }
+        serverTime = report.now
+    }
+
+    func remaining(at instant: ContinuousClock.Instant = .now) -> Int {
+        guard let current else { return 0 }
+        guard let deadline else { return current.seconds }
+        let parts = max(Duration.zero, instant.duration(to: deadline)).components
+        return min(current.seconds, Int(parts.seconds) + (parts.attoseconds > 0 ? 1 : 0))
+    }
+    func timeText(at instant: ContinuousClock.Instant = .now) -> String {
+        let left = remaining(at: instant)
+        return String(format: "%02d:%02d", left / 60, left % 60)
+    }
+    func label(at instant: ContinuousClock.Instant = .now) -> String? {
+        guard let current else { return nil }
+        let delayed = lastUpdate.map { $0.duration(to: instant) > .seconds(10) } ?? false
+        if current.state == "pending" { return "Запись V1 · ждём пульт" }
+        if remaining(at: instant) == 0 {
+            return delayed ? "Запись V1 · ждём сервер" : "Сохраняем запись V1…"
+        }
+        return "Запись V1 · \(timeText(at: instant))"
+    }
+}
+
+struct V1RecordingKey: Hashable {
+    let localID: UUID
+    let cloudID, server: String
+    init?(_ device: SavedDevice) {
+        guard let id = device.cloudDeviceID, let base = device.cloudBaseURL else { return nil }
+        localID = device.id
+        cloudID = id
+        server = CloudDefaults.migrated(base)
+    }
+}
+
 struct V1RecordingDetail: Decodable {
     struct Frame: Decodable {
         let ms: Int

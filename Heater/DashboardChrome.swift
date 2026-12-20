@@ -14,7 +14,8 @@ struct DashboardLayout {
                                      startPoint: .top, endPoint: .bottom)
     var inset: CGFloat { 25 * x }
     var radius: CGFloat { 31 * x }
-    init(size: CGSize) {
+    static let recordingHeight: CGFloat = 28
+    init(size: CGSize, recording: Bool = false) {
         let scale = min(0.64, max(0.35, size.width / 899))
         x = scale
         header = max(44, 90 * scale)
@@ -22,7 +23,7 @@ struct DashboardLayout {
         bottom = max(12, 44 * scale)
         controls = max(116, 278 * scale)
         // Status 73 + sensors 510 + heading 114 + icons 242 + footer 119 + CTA gap 24.
-        let free = size.height - header - action - bottom - controls - 2
+        let free = size.height - header - action - bottom - controls - 2 - (recording ? Self.recordingHeight : 0)
         let fit = min(free / 1082, (free - 44) / 963)
         y = max(max(0.34, scale * 0.84), min(scale * 1.15, fit))
     }

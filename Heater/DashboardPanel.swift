@@ -20,12 +20,28 @@ struct DashboardPanel<Notice: View, Power: View>: View {
     var screens: (() -> Void)? = nil
     var attach: (() -> Void)? = nil
     var openHistory: (() -> Void)? = nil
+    var recordingText: String? = nil
     @ViewBuilder let notice: () -> Notice
     @ViewBuilder let power: () -> Power
 
     var body: some View {
         VStack(spacing: 0) {
             DashboardHeader(layout: layout, deviceName: deviceName, back: back, settings: settings, screens: screens)
+            if let recordingText {
+                HStack(spacing: 7) {
+                    Circle().fill(Color(red: 1, green: 0.36, blue: 0.38))
+                        .frame(width: 7, height: 7).accessibilityHidden(true)
+                    Text(recordingText)
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .background(.blue.opacity(0.16), in: Capsule())
+                .overlay(Capsule().stroke(DashboardLayout.edge, lineWidth: 0.7))
+                .frame(height: DashboardLayout.recordingHeight)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("v1RecordingCountdown")
+            }
             AdaptiveVerticalScroll {
                 VStack(spacing: 0) {
                     notice()

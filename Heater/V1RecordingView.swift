@@ -145,15 +145,24 @@ struct V1RecordingView: View {
             let delayed = now - item.updated > 10000 || message != nil
             Label(delayed ? "Ждём связи с пультом" : item.title, systemImage: delayed ? "wifi.slash" : "waveform")
                 .font(.headline).foregroundStyle(DashboardLayout.orange)
-            HStack {
-                Text(item.tag.title)
-                Spacer()
-                Text(item.remaining).font(.title.bold().monospacedDigit())
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let timer = device.flatMap { store.recordingTimer(for: $0) }
+                let same = timer?.current?.id == item.id
+                let instant = ContinuousClock.now
+                let left = same ? (timer?.remaining(at: instant) ?? item.seconds) : item.seconds
+                VStack(spacing: 10) {
+                    HStack {
+                        Text(item.tag.title)
+                        Spacer()
+                        Text(same ? (timer?.timeText(at: instant) ?? item.remaining) : item.remaining)
+                            .font(.title.bold().monospacedDigit())
+                    }
+                    ProgressView(value: Double(max(0, item.seconds - left)), total: Double(max(1, item.seconds)))
+                        .tint(DashboardLayout.orange)
+                }
             }
-            ProgressView(value: Double(item.elapsed), total: Double(item.seconds * 1000))
-                .tint(DashboardLayout.orange)
             Text("На сервере \(item.received) · Пропущено \(item.lost)")
-            Text("Показан последний подтверждённый прогресс. После начала записи экран можно закрыть. Пульт остановит запись по таймеру.")
+            Text("После начала записи можно вернуться на главный экран. Там будет видно, сколько времени осталось. Пульт завершит запись по таймеру.")
                 .font(.footnote).foregroundStyle(DashboardLayout.hint)
             Text("При потере интернета пульт держит до 1 024 ответов в памяти. До завершения передачи не перезагружайте пульт.")
                 .font(.footnote).foregroundStyle(DashboardLayout.hint)
@@ -180,6 +189,7 @@ struct V1RecordingView: View {
                 next = try await client.recordings(deviceID: key)
             }
             guard ticket == latest, !Task.isCancelled else { return }
+            store.showRecording(next, for: device)
             report = next
             message = nil
         } catch {

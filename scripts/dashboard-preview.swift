@@ -7,6 +7,8 @@ import SwiftUI
         _ = NSApplication.shared
         try FileManager.default.createDirectory(atPath: "Preview", withIntermediateDirectories: true)
         try sample("Portrait", CGSize(width: 443.5, height: 798))
+        try sample("Recording", CGSize(width: 430, height: 839), running: true, recording: "Запись V1 · 02:59")
+        try sample("RecordingCompact", CGSize(width: 375, height: 647), recording: "Сохраняем запись V1…")
         try sample("Standby", CGSize(width: 430, height: 839))
         try sample("Comfort", CGSize(width: 430, height: 839), degrees: 22)
         try sample("Warm", CGSize(width: 430, height: 839), degrees: 30)
@@ -18,8 +20,9 @@ import SwiftUI
     }
 
     @MainActor static func sample(_ name: String, _ size: CGSize, running: Bool = false,
-                                  manual: Bool = false, missing: Bool = false, cold: Bool = false, degrees: Double = 10) throws {
-        let layout = DashboardLayout(size: size)
+                                  manual: Bool = false, missing: Bool = false, cold: Bool = false, degrees: Double = 10,
+                                  recording: String? = nil) throws {
+        let layout = DashboardLayout(size: size, recording: recording != nil)
         let sensor = ControllerClimate(temperature: cold ? -18.5 : degrees, humidity: cold ? 89.6 : 46, ageMs: 0)
         let climate = DashboardClimate(controller: missing ? nil : sensor, room: cold || missing ? -12 : 0)
         let controls = DashboardAdjustment(

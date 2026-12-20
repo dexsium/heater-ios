@@ -222,7 +222,8 @@ struct Dashboard: View {
             if let device {
                 GeometryReader { proxy in
                     let _ = heartbeat
-                    let layout = DashboardLayout(size: proxy.size)
+                    let recording = store.recordingTimer(for: device)?.label()
+                    let layout = DashboardLayout(size: proxy.size, recording: recording != nil)
                     let status = store.moduleOnline ? store.status : nil
                     let indicators = HeaterIndicators(status)
                     DashboardPanel(
@@ -238,7 +239,7 @@ struct Dashboard: View {
                         fault: HeaterFaultState(status: status),
                         openFaultGuide: { showFaultGuide = true },
                         back: { dismiss() }, settings: { showSettings = true }, attach: attachTestSensor,
-                        openHistory: { showHistory = true },
+                        openHistory: { showHistory = true }, recordingText: recording,
                         notice: {
                             FirmwareBadge(deviceID: deviceID)
                             if let control = status?.climateControl, control.enabled || [6,7,8,10,11,12,13].contains(control.reason) {
@@ -286,6 +287,10 @@ struct Dashboard: View {
                     .presentationDetents([.large])
                 }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
+                .task(id: scenePhase == .active ? V1RecordingKey(device) : nil) {
+                    guard scenePhase == .active else { return }
+                    await store.monitorRecording(device)
+                }
                 .onAppear { store.activate(deviceID) }
                 .onDisappear { store.deselect(deviceID) }
                 .task(id: scenePhase) {

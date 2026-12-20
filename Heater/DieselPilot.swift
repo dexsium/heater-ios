@@ -173,6 +173,37 @@ struct DieselPilotAPI: HeaterAPI {
         if screenID == device.id { localRoute = route.lan != nil }
         return route.status
     }
+    @Published private var recordingTimers: [V1RecordingKey: V1RecordingCountdown] = [:]
+
+    func recordingTimer(for device: SavedDevice) -> V1RecordingCountdown? {
+        guard let key = V1RecordingKey(device) else { return nil }
+        return recordingTimers[key]
+    }
+    func showRecording(_ report: V1Recordings, for device: SavedDevice) {
+        guard let key = V1RecordingKey(device) else { return }
+        var timer = recordingTimers[key] ?? V1RecordingCountdown()
+        timer.accept(report)
+        recordingTimers[key] = timer
+    }
+    func monitorRecording(_ device: SavedDevice) async {
+        guard let key = V1RecordingKey(device) else { return }
+        while !Task.isCancelled {
+            guard devices.contains(where: { V1RecordingKey($0) == key }) else { return }
+            do {
+                guard let (client, id) = try cloudClient(for: device) else { return }
+                let report = try await client.recordings(deviceID: id)
+                guard !Task.isCancelled else { return }
+                showRecording(report, for: device)
+            } catch {
+                // A missed GET is never evidence that recording has finished.
+                if Task.isCancelled { return }
+            }
+            let timer = recordingTimers[key]
+            let nearEnd = (timer?.remaining() ?? 0) <= 3 || timer?.current?.state == "pending"
+            let pause = timer?.current == nil ? 30 : (nearEnd ? 1 : 3)
+            do { try await Task.sleep(for: .seconds(pause)) } catch { return }
+        }
+    }
     let measurements = MeasurementStore()
     let downloads = MeasurementDownloads()
     func commandRoute(_ device: SavedDevice) async throws -> CommandRoute {
