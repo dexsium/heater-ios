@@ -2,6 +2,48 @@ import XCTest
 @testable import Heater
 
 final class StatusTests: XCTestCase {
+    private func adjustmentSample(_ level: Int, seq: Int, age: Int = 0) -> String {
+        #"{"online":true,"commandPending":false,"state":"RUNNING","version":"V1","mode":"MANUAL","powerLevel":\#(level),"radioValid":true,"radioAgeMs":30,"radioSeq":\#(seq),"v1Control":true,"v1AgeMs":{"control":\#(age)},"errorName":"NORMAL"}"#
+    }
+
+    func testAdjustmentWaitIncludesAllExpectedFieldsAndRefusesExpiredSettings() throws {
+        func body(_ raw: String) throws -> [String: Any] {
+            let reading = try JSONDecoder().decode(HeaterStatus.self, from: Data(raw.utf8))
+            let data = try CloudClient.adjustmentBody(commandID: UUID(), action: "up", targetMode: nil, expected: reading)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let v1 = try body(adjustmentSample(5, seq: 100))
+        XCTAssertEqual(v1["expected_mode"] as? String, "MANUAL")
+        XCTAssertEqual(v1["expected_version"] as? String, "V1")
+        XCTAssertEqual(v1["expected_value"] as? Int, 5)
+        XCTAssertEqual(v1["wait_ms"] as? Int, 2200)
+        XCTAssertThrowsError(try body(adjustmentSample(5, seq: 100, age: 30_000))) { error in
+            guard case CloudClient.Failure.conflict = error else { return XCTFail("Expected a conflict") }
+        }
+        let v2 = try body(#"{"state":"RUNNING","version":"V2","mode":"AUTO","setpoint":23,"radioValid":true,"radioAgeMs":10}"#)
+        XCTAssertNil(v2["wait_ms"])
+        XCTAssertEqual(v2["expected_value"] as? Int, 23)
+    }
+
+    func testEmbeddedV1ConfirmationRequiresFreshOnlineExactStepAndNewFrame() throws {
+        let old = try JSONDecoder().decode(HeaterStatus.self, from: Data(adjustmentSample(5, seq: 100).utf8))
+        func check(_ sample: String, result: String = "sent_unconfirmed") throws -> HeaterStatus? {
+            let raw = #"{"result":"\#(result)","status":\#(sample)}"#
+            let response = try JSONDecoder().decode(CloudPowerResponse.self, from: Data(raw.utf8))
+            return response.confirmedV1Adjustment("up", from: old, desiredMode: nil, sentSetting: 5)
+        }
+        let fresh = adjustmentSample(6, seq: 101)
+        XCTAssertEqual(try check(fresh)?.powerLevel, 6)
+        XCTAssertNil(try check(fresh, result: "reject"))
+        XCTAssertNil(try check(adjustmentSample(6, seq: 100)))
+        XCTAssertNil(try check(adjustmentSample(5, seq: 101)))
+        XCTAssertNil(try check(adjustmentSample(6, seq: 101, age: 30_000)))
+        XCTAssertNil(try check(fresh.replacingOccurrences(of: #""online":true"#, with: #""online":false"#)))
+        XCTAssertNil(try check(fresh.replacingOccurrences(of: #""commandPending":false"#, with: #""commandPending":true"#)))
+        let legacy = try JSONDecoder().decode(CloudPowerResponse.self, from: Data(#"{"result":"sent_unconfirmed"}"#.utf8))
+        XCTAssertNil(legacy.confirmedV1Adjustment("up", from: old, desiredMode: nil, sentSetting: 5))
+    }
+
     func testFaultGuideUsesNamesForLocalAndCloudReports() throws {
         let fields = ["UNDERVOLTAGE", "OVERVOLTAGE", "SPARK PLUG", "OIL PUMP", "OVERHEAT",
                       "MOTOR", "DISCONNECT", "EXTINGUISHED", "SENSOR", "IGNITION"]

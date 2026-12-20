@@ -23,6 +23,17 @@ struct CloudDeviceRegistration: Codable {
 
 struct CloudPowerResponse: Decodable {
     let result: String
+    var status: CloudDeviceStatus? = nil
+
+    func confirmedV1Adjustment(_ action: String, from before: HeaterStatus, desiredMode: String?,
+                               sentSetting: Double) -> HeaterStatus? {
+        guard result == "sent_unconfirmed", ["up", "down", "mode"].contains(action),
+              before.version == "V1", before.radioSeq != nil,
+              let status, status.commandPending != true, let next = try? status.onlineReading(),
+              next.confirms(action, from: before, desiredMode: desiredMode, sentSetting: sentSetting)
+        else { return nil }
+        return next
+    }
 }
 
 private struct CloudAccount: Decodable {
@@ -187,18 +198,27 @@ final class CloudClient {
     }
 
     func requestAdjustment(deviceID: String, commandID: UUID, action: String, targetMode: String? = nil, expected: HeaterStatus? = nil) async throws -> CloudPowerResponse {
+        let body = try Self.adjustmentBody(commandID: commandID, action: action, targetMode: targetMode, expected: expected)
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/adjustment", method: "POST", body: body)
+    }
+
+    static func adjustmentBody(commandID: UUID, action: String, targetMode: String?, expected: HeaterStatus?) throws -> Data {
         guard ["up", "down", "mode"].contains(action), action != "mode" || ["AUTO", "MANUAL"].contains(targetMode ?? "") else {
             throw Failure.response
         }
         var object: [String: Any] = ["command_id": commandID.uuidString, "action": action]
         if let targetMode { object["target_mode"] = targetMode }
-        if let expected, let mode = expected.mode, let number = expected.adjustment {
+        if let expected {
+            // A setting may expire between the tap and serialization. Never drop
+            // the server's compare-and-set guard on a command that supplied one.
+            guard let version = expected.version, let mode = expected.mode,
+                  let number = expected.adjustment else { throw Failure.conflict }
             object["expected_mode"] = mode
             object["expected_value"] = number
-            object["expected_version"] = expected.version
+            object["expected_version"] = version
+            if version == "V1" { object["wait_ms"] = 2200 }
         }
-        let body = try JSONSerialization.data(withJSONObject: object)
-        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/adjustment", method: "POST", body: body)
+        return try JSONSerialization.data(withJSONObject: object)
     }
 
     func reconcile(deviceID: String, expectedState: String) async throws -> CloudPowerResponse {
