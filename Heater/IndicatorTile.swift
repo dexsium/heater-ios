@@ -54,6 +54,12 @@ struct DashboardGrid: View {
                 .font(.system(size: 26 * scale)).multilineTextAlignment(.center)
                 .lineLimit(title.contains(" ") ? 2 : 1).minimumScaleFactor(0.75)
                 .fixedSize(horizontal: false, vertical: true)
+            if case let .measured(value) = reading {
+                Text(verbatim: value)
+                    .font(.system(size: 22 * scale, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.cyan)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
         }.frame(minWidth: 0, maxWidth: .infinity)
             .opacity(reading == .noData ? 0.61 : 1)
             .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: title))

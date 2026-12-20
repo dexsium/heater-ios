@@ -2,6 +2,40 @@ import XCTest
 @testable import Heater
 
 final class FirmwareTests: XCTestCase {
+    func testControllerArchiveProgressAndFailures() throws {
+        let data = Data(#"{"online":true,"shtQueue":[24,0,1]}"#.utf8)
+        let remote = try JSONDecoder().decode(CloudDeviceStatus.self, from: data).onlineReading()
+        XCTAssertEqual(remote.archiveStatus?.blocks, 24)
+        XCTAssertNil(SHTArchiveStatus([0,0,1])?.note)
+        XCTAssertNotNil(SHTArchiveStatus([0,1,0])?.note)
+        XCTAssertNil(SHTArchiveStatus([1201,0,1]))
+        XCTAssertNil(SHTArchiveStatus([1]))
+    }
+
+    func testPulseReadingsRemainIndependentFromV1AndExpire() throws {
+        let payload = #"{"online":true,"version":"V1","radioValid":true,"radioAgeMs":10,"state":"RUNNING","v1Page":44,"mode":"MANUAL","powerLevel":4,"pulses":{"pump":[250,100],"fan":[3000,20]}}"#
+        let data = Data(payload.utf8)
+        let local = try JSONDecoder().decode(HeaterStatus.self, from: data)
+        let cloud = try JSONDecoder().decode(CloudDeviceStatus.self, from: data).onlineReading()
+        for status in [local, cloud] {
+            let panel = HeaterIndicators(status)
+            XCTAssertEqual(panel.pump, .measured("2,50 Гц"))
+            XCTAssertEqual(panel.fan, .measured("3000 об/мин"))
+            XCTAssertNil(status.pumpFrequencyText)
+            XCTAssertEqual(status.powerLevel, 4)
+            XCTAssertNil(status.pulses?.pumpText(after: 6.9))
+            XCTAssertNil(status.pulses?.fanText(after: 4.98))
+        }
+        let invalid = ComponentPulses(pump: [0,0], fan: [1234,-1])
+        XCTAssertNil(invalid.pumpText(after: 0))
+        XCTAssertNil(invalid.fanText(after: 0))
+        let stale = payload.replacingOccurrences(of: "250,100", with: "250,7000")
+            .replacingOccurrences(of: "3000,20", with: "3000,5000")
+        let indicators = HeaterIndicators(try JSONDecoder().decode(HeaterStatus.self, from: Data(stale.utf8)))
+        XCTAssertEqual(indicators.pump, .fuel)
+        XCTAssertEqual(indicators.fan, .running)
+    }
+
     func testRecoveryIsOfferedOnlyForAnUnconfirmedCommand() throws {
         let json = #"{"installed":{"version":"1.8.3","build":24},"latest":{"version":"1.8.4","build":25},"phase":"installed","reason":"busy","canInstall":false,"progress":0}"#
         var info = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))

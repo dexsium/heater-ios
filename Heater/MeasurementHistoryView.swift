@@ -50,6 +50,7 @@ struct MeasurementHistoryView: View {
     @State private var selection: Date?
     @State private var problem: String?
     @State private var refresh = 0
+    @State private var queue: SHTArchiveStatus?
     private var day: DateInterval { calendar.dateInterval(of: .day, for: chosen ?? today)! }
     private var isToday: Bool { calendar.isDate(day.start, inSameDayAs: today) }
     private var demo: Bool { if case .demo = source { return true }; return false }
@@ -79,6 +80,12 @@ struct MeasurementHistoryView: View {
                     Color.clear.frame(width: 44, height: 1)
                 }.frame(minHeight: 48).padding(.bottom, 8)
                 dateBar.padding(.bottom, 2)
+                if linked, let note = queue?.note {
+                    Label(note, systemImage: "externaldrive.badge.icloud")
+                        .font(.footnote).foregroundStyle(HistoryStyle.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("controllerArchive")
+                }
                 if let issue = sync?.issue {
                     HStack {
                         Text(issue).frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +145,13 @@ struct MeasurementHistoryView: View {
                     let status = try await store.readStatus(for: device)
                     if Task.isCancelled { return }
                     store.observe(device: device, status: status)
+                    let draining = (queue?.blocks ?? 0) > 0
+                    queue = status.archiveStatus
+                    if draining && (queue?.blocks == 0 || refresh.isMultiple(of: 5)) {
+                        await syncNow()
+                    }
                 } catch {
+                    queue = nil
                     if Task.isCancelled { return }
                     store.observe(device: device, status: nil)
                 }
