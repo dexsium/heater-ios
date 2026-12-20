@@ -43,6 +43,7 @@ struct DeviceList: View {
     @State private var showingDemo = false
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewWeather = false
+    @State private var previewSettings = false
     #endif
     @State private var restoring = false
     @State private var restoreMessage: String?
@@ -110,7 +111,13 @@ struct DeviceList: View {
                 }
                 .onDisappear { visible = false }
                 #if DEBUG && targetEnvironment(simulator)
-                .onAppear { previewWeather = WeatherSample.preview && !store.devices.isEmpty }
+                .onAppear {
+                    previewWeather = WeatherSample.preview && !store.devices.isEmpty
+                    previewSettings = SettingsHomeView.preview && !store.devices.isEmpty
+                }
+                .navigationDestination(isPresented: $previewSettings) {
+                    if let first = store.devices.first { SettingsHomeView(deviceID: first.id) }
+                }
                 .navigationDestination(isPresented: $previewWeather) {
                     if let first = store.devices.first { Dashboard(deviceID: first.id) }
                 }

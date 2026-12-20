@@ -5,6 +5,9 @@ on:
     branches: [work/secure-wifi-setup]
     paths:
       - 'Heater/*Weather*.swift'
+      - 'Heater/SettingsHomeView.swift'
+      - 'Heater/SettingsConnection.swift'
+      - 'HeaterUITests/SettingsTileTests.swift'
       - 'Heater/ControllerClimateView.swift'
       - 'Heater/DashboardChrome.swift'
       - 'HeaterTests/Weather*.swift'
@@ -45,7 +48,7 @@ jobs:
           swift test
   screens:
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 66
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -72,16 +75,16 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
-      - name: Capture weather screens with the example from the design
-        timeout-minutes: 17
+      - name: Capture app screens with simulated devices
+        timeout-minutes: 24
         run: |
           set -euo pipefail
           mkdir -p Weather
           ID="$SIMULATOR_ID"
-          function weather_screen() {
+          function capture_screen() {
             name="$1"
             shift
-            xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios -ui-test-device -ui-mock-api -ui-weather-preview -AppleLanguages '(ru)' -AppleLocale ru_RU "$@"
+            xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios -ui-test-device -ui-mock-api -AppleLanguages '(ru)' -AppleLocale ru_RU "$@"
             # A cold simulator can still be showing an empty launch screen.
             # Wait for content and allow the navigation/sheet animation to settle.
             for attempt in {1..24}; do
@@ -97,20 +100,25 @@ jobs:
             echo "No rendered content on $name" >&2
             return 1
           }
-          weather_screen Dashboard
-          weather_screen Settings -ui-weather-sheet
-          weather_screen LargerText -UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL
+          capture_screen Connection -ui-settings-preview
+          capture_screen NoAnswer -ui-settings-preview -ui-mock-stale
+          capture_screen Offline -ui-settings-preview -ui-mock-offline
+          capture_screen Accessibility -ui-settings-preview -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+          capture_screen Dashboard -ui-weather-preview
+          capture_screen Settings -ui-weather-preview -ui-weather-sheet
+          capture_screen LargerText -ui-weather-preview -UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: weather-simulator
           path: Weather/*.png
           if-no-files-found: error
-      - name: Check the two destinations and the whole device card
-        timeout-minutes: 18
+      - name: Check settings navigation, the two weather destinations and the whole device card
+        timeout-minutes: 24
         run: |
-          xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -parallel-testing-enabled NO -only-testing:HeaterUITests/WeatherTests -only-testing:HeaterUITests/MaintenanceTests/testDeviceCardOpensFromGapAndPadding CODE_SIGNING_ALLOWED=NO
+          xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -parallel-testing-enabled NO -only-testing:HeaterUITests/SettingsTileTests -only-testing:HeaterUITests/WeatherTests -only-testing:HeaterUITests/MaintenanceTests/testDeviceCardOpensFromGapAndPadding CODE_SIGNING_ALLOWED=NO
       - name: Clean up the temporary simulator
+        timeout-minutes: 3
         if: always() && env.SIMULATOR_ID != ''
         run: |
           xcrun simctl shutdown "$SIMULATOR_ID" || true

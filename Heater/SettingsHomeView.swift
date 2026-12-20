@@ -1,8 +1,91 @@
 import SwiftUI
 import UserNotifications
 
+private struct SettingsConnectionCard: View {
+    let status: SettingsConnection.Display
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .callout) private var tileMinimum: CGFloat = 126
+    private let amber = Color(red: 1, green: 0.70, blue: 0.41)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Пульт отопителя")
+                .font(.title3.weight(.semibold))
+                .padding(.horizontal, 10)
+                .accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .horizontal) {
+                if textSize < .accessibility1 {
+                    HStack(spacing: 7) {
+                        tile(module: true).frame(minWidth: tileMinimum)
+                        tile(module: false).frame(minWidth: tileMinimum)
+                    }
+                }
+                VStack(spacing: 8) {
+                    tile(module: true)
+                    tile(module: false)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tile(module: Bool) -> some View {
+        let name = module ? "Связь с ESP32" : "Отопитель"
+        let value = module ? status.module : status.heater
+        return VStack(spacing: 0) {
+            Group {
+                if module {
+                    Image(systemName: "cpu").font(.system(size: 36, weight: .regular)).foregroundStyle(amber)
+                } else {
+                    HeaterGlyph().frame(width: 54, height: 54).offset(y: 2)
+                }
+            }.frame(width: 56, height: 54).accessibilityHidden(true)
+            Text(name).font(.callout.weight(.medium)).padding(.top, 4)
+            HStack(spacing: 7) {
+                Circle().fill(dot(value)).frame(width: 9, height: 9)
+                Text(value).font(.subheadline)
+            }.padding(.top, 7)
+        }
+        .foregroundStyle(.white)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 5).padding(.vertical, 17)
+        .frame(maxWidth: .infinity, minHeight: 139)
+        .background(Color(red: 0.057, green: 0.113, blue: 0.177),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(Text(verbatim: value))
+        .accessibilityIdentifier(module ? "settingsModuleTile" : "settingsHeaterTile")
+    }
+
+    private func dot(_ value: String) -> Color {
+        switch value {
+        case "Есть связь", "Отвечает": return .green
+        case "Нет связи": return .red
+        case "Нет ответа": return amber
+        default: return .gray
+        }
+    }
+}
+
 struct SettingsHomeView: View {
     @State private var showClimateControl = false
+    @State private var connection = SettingsConnection()
+    @State private var currentReading: HeaterStatus?
+    #if DEBUG && targetEnvironment(simulator)
+    static var preview: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return ["-ui-mock-api", "-ui-test-device", "-ui-settings-preview"].allSatisfy { args.contains($0) }
+    }
+    #endif
+
+    private var showsServerRows: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.preview { return true }
+        #endif
+        return device?.cloudDeviceID != nil
+    }
     @EnvironmentObject private var store: HeaterStore
     @Environment(\.scenePhase) private var scenePhase
     let deviceID: UUID
@@ -11,12 +94,11 @@ struct SettingsHomeView: View {
         HeaterList {
             if let device {
                 Section {
-                    VStack(spacing: 10) {
-                        HeaterGlyph().frame(width: 75, height: 75)
-                        Text(device.name).font(.headline)
-                        Label(store.moduleOnline ? "Связь с ESP32 · Есть" : (store.connectionIssue?.label ?? "Связь с ESP32 · Нет"), systemImage: "circle.fill").foregroundStyle(store.moduleOnline ? Color.green : Color.secondary)
-                        Label(store.status?.fresh == true ? "Отопитель · Отвечает" : "Отопитель · Нет ответа", systemImage: "circle.fill").foregroundStyle(store.status?.fresh == true ? Color.green : Color.secondary)
-                    }.frame(maxWidth: .infinity).padding()
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        SettingsConnectionCard(status: connection.display(at: ProcessInfo.processInfo.systemUptime))
+                    }
+                    .listRowInsets(EdgeInsets(top: 14, leading: 10, bottom: 11, trailing: 10))
+                    .listRowBackground(Color(red: 0.097, green: 0.163, blue: 0.227))
                 }
                 Section {
                     NavigationLink { DeviceDetailsView(deviceID: deviceID) } label: { Label("Устройство", systemImage: "cpu") }
@@ -25,7 +107,7 @@ struct SettingsHomeView: View {
                         HStack {
                             Label("Климат-контроль", systemImage: "thermometer.medium")
                             Spacer()
-                            if store.moduleOnline, let climate = store.status?.climateControl {
+                            if let climate = currentReading?.climateControl {
                                 Text(climate.enabled ? "\(climate.target) °C" : "Выкл.").foregroundStyle(.secondary)
                             }
                             Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
@@ -33,7 +115,7 @@ struct SettingsHomeView: View {
                     }.accessibilityIdentifier("climateControlLink")
                     NavigationLink { RadioDetailsView(deviceID: deviceID) } label: { Label("Радиосвязь", systemImage: "link") }
                     NavigationLink { DiagnosticsView(deviceID: deviceID) } label: { Label("Диагностика", systemImage: "waveform.path.ecg") }
-                    if device.cloudDeviceID != nil {
+                    if showsServerRows {
                         NavigationLink { FuelView(device: device) } label: { Label("Топливо", systemImage: "fuelpump.fill") }
                         NavigationLink { ActivityView(device: device) } label: { Label("История и графики", systemImage: "chart.xyaxis.line") }
                         NavigationLink { ScheduleView(device: device) } label: { Label("Таймер и расписание", systemImage: "clock") }
@@ -43,15 +125,29 @@ struct SettingsHomeView: View {
                 }
             } else { Text("Устройство удалено") }
         }.navigationTitle("Настройки")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showClimateControl) {
                 if let device { ClimateControlView(device: device) }
             }
             .task(id: scenePhase) {
+                connection = SettingsConnection()
+                currentReading = nil
                 guard scenePhase == .active else { return }
-                while !Task.isCancelled {
-                    guard let device else { return }
-                    await store.refresh(device)
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                // Navigation deselects the dashboard. Read the selected device
+                // directly without changing its command route or reusing another tile.
+                while !Task.isCancelled, let selected = device {
+                    do {
+                        let reading = try await store.readStatus(for: selected)
+                        guard !Task.isCancelled, device?.id == selected.id else { return }
+                        connection.receive(reading, at: ProcessInfo.processInfo.systemUptime)
+                        currentReading = reading
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        connection.failed()
+                        currentReading = nil
+                    }
+                    do { try await Task.sleep(for: .seconds(SettingsConnection.pollInterval)) }
+                    catch { return }
                 }
             }
     }

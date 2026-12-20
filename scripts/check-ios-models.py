@@ -44,12 +44,13 @@ let package = Package(name: "Heater", targets: [
             read('FirmwareTracker', '    private var polling:', close=True),
             read('RemoteMeterView', '\n}\n', close=True),
             read('HeaterNotifications', '@MainActor final class HeaterNotifications'),
+            read('SettingsConnection'),
             read('ScheduleModel', 'extension ScheduleModel {'),
             read('ActivityView', 'struct ActivityView:'),
             read('NotificationInbox', '    func sync(', close=True),
         ]
         (src / 'Models.swift').write_text('\n'.join(models), encoding='utf-8')
-        for filename in ('ScheduleTests.swift', 'FirmwareTests.swift', 'FuelTests.swift', 'InboxTests.swift', 'MeasurementHistoryTests.swift'):
+        for filename in ('SettingsConnectionTests.swift', 'ScheduleTests.swift', 'FirmwareTests.swift', 'FuelTests.swift', 'InboxTests.swift', 'MeasurementHistoryTests.swift'):
             suite = (root / 'HeaterTests' / filename).read_text(encoding='utf-8')
             # Linux XCTest discovers actor-isolated functions via its async wrapper.
             suite = re.sub(r'(@MainActor func test\w+\(\)) throws', r'\1 async throws', suite)

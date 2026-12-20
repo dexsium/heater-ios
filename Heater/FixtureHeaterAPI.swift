@@ -26,6 +26,10 @@ actor FixtureHeaterAPI: HeaterAPI {
         statusCount += 1
         let arguments = ProcessInfo.processInfo.arguments
         #if targetEnvironment(simulator)
+        if arguments.contains("-ui-settings-preview") && arguments.contains("-ui-mock-stale") {
+            let json = #"{"state":"UNKNOWN","version":"V1","radioValid":false,"radioAgeMs":30100}"#
+            return try JSONDecoder().decode(HeaterStatus.self, from: Data(json.utf8))
+        }
         if WeatherSample.preview {
             let json = #"{"state":"RUNNING","version":"V1","radioValid":true,"radioAgeMs":100,"mode":"MANUAL","ambient":16,"case":230,"voltage":12.0,"v1Page":44,"powerLevel":6,"v1Control":true,"v1AgeMs":{"control":60,"ambient":70,"heat":30,"voltage":120},"errorName":"NORMAL"}"#
             return try JSONDecoder().decode(HeaterStatus.self, from: Data(json.utf8))
