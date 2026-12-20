@@ -82,6 +82,7 @@ struct ReconfigureView: View {
             }
         }
         .disabled(sending)
+        .heaterPageBackground()
         .navigationTitle("Сменить сеть")
         .onChange(of: ssid) { _, _ in password = ""; issue = nil }
         .onChange(of: scenePhase) { _, phase in

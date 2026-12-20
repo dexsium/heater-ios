@@ -113,10 +113,9 @@ struct DemoView: View {
                     demoContent
                 }
             }
-            .background(Color.black)
             .safeAreaInset(edge: .bottom) {
                 if let title = dockedTitle {
-                    action(title) { advanceDocked() }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
+                    action(title) { advanceDocked() }.padding(.horizontal).padding(.bottom, 8).background(DashboardBackdrop.bottom)
                 }
             }
             .navigationDestination(isPresented: $showHistory) { MeasurementHistoryView(source: .demo) }
@@ -172,7 +171,7 @@ struct DemoView: View {
                 NavigationStack {
                     List(DemoPage.allCases) { item in
                         Button(item.title) { page = item; showPages = false }
-                    }.navigationTitle("Экраны демо")
+                    }.heaterPageBackground().navigationTitle("Экраны демо")
                         .toolbar { Button("Готово") { showPages = false } }
                 }.preferredColorScheme(.dark)
             }
@@ -213,6 +212,7 @@ struct DemoView: View {
                     pageContent
                 }.padding(.horizontal, 12).padding(.vertical, 6)
             }
+            .heaterPageBackground()
         }
     }
 

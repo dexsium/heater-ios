@@ -120,13 +120,7 @@ struct MeasurementHistoryView: View {
             }.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 28)
         }
         .foregroundStyle(HistoryStyle.text)
-        .background {
-            GeometryReader { proxy in
-                RadialGradient(colors: [Color(red: 0.09, green: 0.204, blue: 0.345),
-                    Color(red: 0.047, green: 0.098, blue: 0.173), Color(red: 0.031, green: 0.059, blue: 0.11)],
-                    center: UnitPoint(x: 0.12, y: 0), startRadius: 0, endRadius: proxy.size.height)
-            }.ignoresSafeArea()
-        }
+        .heaterPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
         .task(id: day) { await load(day) }

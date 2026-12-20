@@ -44,7 +44,7 @@ struct DashboardPanel<Notice: View, Power: View>: View {
                 .padding(.top, 24 * layout.y).padding(.bottom, layout.bottom)
         }
         .foregroundStyle(.white)
-        .background { DashboardBackdrop().ignoresSafeArea() }
+        .heaterPageBackground()
     }
 }
 

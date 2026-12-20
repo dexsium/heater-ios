@@ -1,7 +1,31 @@
 import XCTest
 @testable import Heater
 
+private final class RejectedAdjustment: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 final class CloudClientTests: XCTestCase {
+    func testExplicitAdjustmentRejectionIsNotUncertainDelivery() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RejectedAdjustment.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = try CloudClient(baseURL: URL(string: "https://heater.example")!,
+                                     ownerToken: String(repeating: "x", count: 48), session: session)
+        do {
+            _ = try await client.requestAdjustment(deviceID: "test", commandID: UUID(), action: "down")
+            XCTFail("Unexpected success")
+        } catch CloudClient.Failure.conflict { }
+    }
+
     func testCloudMovePreservesEnrollmentAndLeavesOtherServersAlone() {
         let old = CloudDefaults.legacyAddress
         var devices = [SavedDevice(name: "Гараж", host: "192.0.2.1", cloudDeviceID: "one", cloudBaseURL: old, moduleID: "0123456789AB"),

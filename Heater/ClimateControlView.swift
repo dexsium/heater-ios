@@ -72,7 +72,7 @@ struct ClimateControlView: View {
                             .font(.footnote).foregroundStyle(DashboardLayout.hint)
                     }.padding(16)
                 }
-            }.foregroundStyle(.white).background { DashboardBackdrop().ignoresSafeArea() }
+            }.foregroundStyle(.white).heaterPageBackground()
         }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(saving)

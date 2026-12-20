@@ -83,7 +83,7 @@ struct V1RecordingView: View {
                     }.frame(maxWidth: 560).padding(.horizontal, 14).padding(.bottom, 32)
                         .frame(maxWidth: .infinity)
                 }.refreshable { await fetch() }
-            }.foregroundStyle(.white).background { DashboardBackdrop().ignoresSafeArea() }
+            }.foregroundStyle(.white).heaterPageBackground()
         }
         .preferredColorScheme(.dark)
         .sheet(item: $selected, onDismiss: { Task { await fetch() } }) { session in
@@ -246,7 +246,7 @@ private struct V1RecordingDetailView: View {
                     }.frame(maxWidth: 560).padding(.horizontal, 16).padding(.bottom, 36)
                         .frame(maxWidth: .infinity)
                 }.refreshable { await load() }
-            }.foregroundStyle(.white).background { DashboardBackdrop().ignoresSafeArea() }
+            }.foregroundStyle(.white).heaterPageBackground()
         }
         .preferredColorScheme(.dark)
         .task(id: scene) {

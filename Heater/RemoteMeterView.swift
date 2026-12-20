@@ -88,6 +88,7 @@ struct RemoteMeterView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .heaterPageBackground()
         .navigationTitle("Проверить брелок")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { task?.cancel() }

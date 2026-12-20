@@ -28,7 +28,7 @@ struct FuelView: View {
                 }
             }.padding(16)
         }
-        .background { DashboardBackdrop().ignoresSafeArea() }
+        .heaterPageBackground()
         .preferredColorScheme(.dark)
         .navigationTitle("Топливо")
         .navigationBarTitleDisplayMode(.inline)

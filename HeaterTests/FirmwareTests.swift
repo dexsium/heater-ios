@@ -61,6 +61,16 @@ final class FirmwareTests: XCTestCase {
         XCTAssertEqual(ready.offer?.build, 25)
     }
 
+    func testPreviousFailureIsVisibleWhenUpdateIsOfferedAgain() {
+        let info = FirmwareInfo(installed: .init(version: "1.13.0", build: 33),
+                                latest: .init(version: "1.14.0", build: 34), phase: "failed",
+                                reason: nil, canInstall: false, progress: 0, failure: "unsafe",
+                                canInstallRunning: true)
+        XCTAssertEqual(info.offer?.build, 34)
+        XCTAssertEqual(info.message, FirmwareInfo.problem("unsafe"))
+        XCTAssertFalse(info.confirmedInstallation)
+    }
+
     func testLiveInstallIsExplicitAndBoundToAnOffer() throws {
         let json = #"{"installed":{"version":"1.8.0","build":21},"latest":{"version":"1.8.1","build":22},"phase":"idle","canInstall":false,"canInstallRunning":true,"progress":0}"#
         let offer = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))

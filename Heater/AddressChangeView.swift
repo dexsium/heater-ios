@@ -37,7 +37,7 @@ struct AddressChangeView: View {
                     }
                 }
             }
-        }.navigationTitle("Адрес модуля").onChange(of: address) { _, _ in checked = false }
+        }.heaterPageBackground().navigationTitle("Адрес модуля").onChange(of: address) { _, _ in checked = false }
             .onDisappear { discovery.stop() }
     }
     private func check() async {

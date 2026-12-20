@@ -137,7 +137,7 @@ struct FaultGuideView: View {
                 }
             }
             .foregroundStyle(.white)
-            .background { DashboardBackdrop().ignoresSafeArea() }
+            .heaterPageBackground()
         }
         .preferredColorScheme(.dark)
         .presentationDragIndicator(.hidden)

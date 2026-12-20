@@ -37,7 +37,7 @@ struct SettingsView: View {
                     Button("Удалить устройство", role: .destructive) { confirmDelete = true }
                 }
             }
-        }.navigationTitle("Настройки")
+        }.heaterPageBackground().navigationTitle("Настройки")
         .confirmationDialog("Удалить устройство из приложения? Настройки ESP32 сохранятся.", isPresented: $confirmDelete) {
             Button("Удалить", role: .destructive) { store.devices.removeAll { $0.id == deviceID }; dismiss() }
         }

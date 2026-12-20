@@ -116,7 +116,13 @@ struct DieselPilotAPI: HeaterAPI {
     @Published var connectionIssue: DeviceConnectionIssue?
     @Published var busy = false
     @Published var message: String?
-    private var polling = false
+    private var activePoll: (device: SavedDevice, task: Task<CommandRoute, Error>)?
+    private var polling: Bool { activePoll != nil }
+
+    private func sameRoute(_ a: SavedDevice, _ b: SavedDevice) -> Bool {
+        a.id == b.id && a.host == b.host && a.moduleID == b.moduleID &&
+        a.cloudDeviceID == b.cloudDeviceID && a.cloudBaseURL == b.cloudBaseURL
+    }
     private var statusRequests: [String: Task<HeaterStatus, Error>] = [:]
     private let notifications = HeaterNotifications()
     let api: any HeaterAPI
@@ -188,10 +194,7 @@ struct DieselPilotAPI: HeaterAPI {
             return CommandRoute(status: reading)
         }
         do {
-            let reading = try await cloudReading(for: device)
-            guard let (client, id) = try cloudClient(for: device) else { throw DeviceConnectionIssue.enrollment }
-            if reading.radioSeq != nil { LANSession.prepare(client, id: id) }
-            return CommandRoute(status: reading, cloud: (client, id))
+            return try await cloudRoute(for: device)
         } catch let issue as DeviceConnectionIssue {
             switch issue {
             case .offline, .server:
@@ -203,12 +206,13 @@ struct DieselPilotAPI: HeaterAPI {
             throw issue
         }
     }
-    private func cloudReading(for device: SavedDevice) async throws -> HeaterStatus {
-        guard device.cloudDeviceID != nil else { return try await readStatus(host: device.host) }
+    private func cloudRoute(for device: SavedDevice) async throws -> CommandRoute {
         do {
             guard let (client, id) = try cloudClient(for: device) else { throw DeviceConnectionIssue.enrollment }
             let response = try await client.status(deviceID: id)
-            return try response.onlineReading()
+            let reading = try response.onlineReading()
+            if reading.radioSeq != nil { LANSession.prepare(client, id: id) }
+            return CommandRoute(status: reading, cloud: (client, id))
         } catch let issue as DeviceConnectionIssue { throw issue }
         catch CloudClient.Failure.notFound { throw DeviceConnectionIssue.enrollment }
         catch CloudClient.Failure.invalidToken { throw DeviceConnectionIssue.ownerKey }
@@ -235,16 +239,21 @@ struct DieselPilotAPI: HeaterAPI {
     }
     func refresh(_ device: SavedDevice) async {
         guard !polling, !busy else { return }
-        polling = true
-        defer { polling = false }
+        let task = Task { try await commandRoute(device) }
+        activePoll = (device, task)
+        defer { activePoll = nil }
         do {
-            let current = try await readStatus(for: device)
-            guard !Task.isCancelled else { return }
+            let route = try await withTaskCancellationHandler(operation: {
+                try await task.value
+            }, onCancel: { task.cancel() })
+            guard !Task.isCancelled, screenID == nil || screenID == device.id else { return }
+            let current = route.status
+            if screenID == device.id { localRoute = route.lan != nil }
             connectionIssue = nil
             status = current; moduleOnline = true
             observe(device: device, status: current)
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, screenID == nil || screenID == device.id else { return }
             connectionIssue = error as? DeviceConnectionIssue
             status = nil; moduleOnline = false
             observe(device: device, status: nil)
@@ -277,8 +286,13 @@ struct DieselPilotAPI: HeaterAPI {
         let start = ProcessInfo.processInfo.systemUptime
         func stillSelected() -> Bool {
             (screenID == nil || screenID == device.id) && (!liveDevice || devices.contains {
-                $0.id == device.id && $0.host == device.host && $0.cloudDeviceID == device.cloudDeviceID
+                sameRoute($0, device)
             })
+        }
+        // Join only a live read from this exact route. Never reuse a cached status,
+        // a different device's LAN challenge, or a background read for power.
+        let checking = activePoll.flatMap { poll in
+            value != "power" && sameRoute(poll.device, device) ? poll.task : nil
         }
         while polling && ProcessInfo.processInfo.systemUptime - start < 4 {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
@@ -286,8 +300,14 @@ struct DieselPilotAPI: HeaterAPI {
         guard !Task.isCancelled, stillSelected() else { return }
         guard !polling else { message = "Проверка связи затянулась. Команда не отправлена."; return }
         let route: CommandRoute
-        do { route = try await commandRoute(device) }
-        catch {
+        do {
+            if let checking {
+                guard !checking.isCancelled else { return }
+                route = try await checking.value
+            } else {
+                route = try await commandRoute(device)
+            }
+        } catch {
             guard stillSelected() else { return }
             status = nil; moduleOnline = false
             message = "Не удалось прочитать состояние. Команда не отправлена."
@@ -313,6 +333,11 @@ struct DieselPilotAPI: HeaterAPI {
                 guard ["AUTO","MANUAL"].contains(desiredMode ?? ""), desiredMode != current.mode else { return }
             } else if !current.allowsStep(value == "up") { message = "Достигнут предел настройки."; return }
         }
+        let sentSetting = current.adjustment
+        if value != "power" && sentSetting == nil {
+            message = "Настройка устарела. Команда не отправлена."
+            return
+        }
         commandProgress = "Отправляем команду"
         do {
             let id = UUID()
@@ -334,19 +359,40 @@ struct DieselPilotAPI: HeaterAPI {
             } else {
                 _ = try await api.request(host: device.host, path: "/api/cmd", query: [URLQueryItem(name: "c", value: value)], timeout: 5)
             }
+        } catch CloudClient.Failure.conflict {
+            if stillSelected() { message = "Сервер отклонил регулировку. Проверьте режим и текущую настройку." }
+            return
+        } catch CloudClient.Failure.notFound {
+            if stillSelected() { message = "Сервер не нашёл пульт. Проверьте привязку устройства." }
+            return
+        } catch let error as URLError where error.code == .userAuthenticationRequired && route.cloud != nil {
+            if stillSelected() { message = "Сервер отклонил доступ. Проверьте подключение к удалённому управлению." }
+            return
         } catch {
             // Delivery may have succeeded. Do not retry or change the write route.
         }
-        commandProgress = "Ждём подтверждения отопителя"
+        guard stillSelected(), !Task.isCancelled else { return }
+        let fast = value != "power" && current.version == "V1"
+        if fast, value != "mode", let sentSetting {
+            let targetValue = Int(sentSetting) + (value == "up" ? 1 : -1)
+            let text = current.mode == "AUTO" ? "\(targetValue) °C" : "H\(targetValue)"
+            commandProgress = "Ждём подтверждения \(text)"
+        } else {
+            commandProgress = "Ждём подтверждения отопителя"
+        }
         let deadline = ProcessInfo.processInfo.systemUptime + 16
-        for _ in 0..<10 {
-            do { try await Task.sleep(nanoseconds: confirmationDelay) } catch { return }
+        // Read only. Cover both fast V1 reply slots and keep the longer fallback
+        // window for earlier firmware. The dashboard still uses actual telemetry.
+        let early: [UInt64] = fast ? [550_000_000, 450_000_000, 700_000_000] : []
+        for index in 0..<(fast ? 12 : 10) {
+            let pause = index < early.count ? min(early[index], confirmationDelay) : confirmationDelay
+            do { try await Task.sleep(nanoseconds: pause) } catch { return }
             guard stillSelected(), !Task.isCancelled else { return }
             if let next = try? await readStatus(for: device) {
                 guard stillSelected(), !Task.isCancelled else { return }
                 status = next; moduleOnline = true
                 observe(device: device, status: next)
-                if next.confirms(value, from: current, desiredMode: desiredMode) { return }
+                if next.confirms(value, from: current, desiredMode: desiredMode, sentSetting: sentSetting) { return }
             }
             else if stillSelected() && !Task.isCancelled {
                 status = nil

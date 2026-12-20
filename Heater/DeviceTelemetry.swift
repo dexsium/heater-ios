@@ -226,7 +226,7 @@ struct HeaterStatus: Decodable, Equatable {
         if version != "V1" { return true }
         return up ? adjustment < (mode == "AUTO" ? 35 : 6) : adjustment > (mode == "AUTO" ? 8 : 1)
     }
-    func confirms(_ action: String, from old: HeaterStatus, desiredMode: String?) -> Bool {
+    func confirms(_ action: String, from old: HeaterStatus, desiredMode: String?, sentSetting: Double? = nil) -> Bool {
         guard fresh, version == old.version else { return false }
         if let before = old.radioSeq {
             guard let seq = radioSeq, seq > before else { return false }
@@ -235,9 +235,11 @@ struct HeaterStatus: Decodable, Equatable {
             return old.state == "OFF" ? ["STARTUP","WARMING","WARM WAIT","PRE-RUN","RUNNING"].contains(state)
                 : ["SHUTDOWN","SHUTTING","COOLING","OFF"].contains(state)
         }
-        guard let before = old.adjustment, let after = adjustment else { return false }
+        // Freeze the validated starting value at TX. Only the new sample must
+        // still be fresh when the heater answers.
+        guard let before = sentSetting ?? old.adjustment, let after = adjustment else { return false }
         if action == "mode" { return mode == desiredMode && mode != old.mode }
-        guard mode == old.mode else { return false }
+        guard action == "up" || action == "down", mode == old.mode else { return false }
         if version == "V1" { return after == before + (action == "up" ? 1 : -1) }
         return action == "up" ? after > before : after < before
     }

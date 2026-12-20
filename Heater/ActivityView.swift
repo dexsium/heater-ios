@@ -52,6 +52,7 @@ struct ActivityView: View {
                 if scheduling { schedule(activity) } else { history(activity) }
             } else if warning == nil { ProgressView("Получаем данные") }
         }
+        .heaterPageBackground()
         .navigationTitle(scheduling ? "Таймер и расписание" : "История")
         .task(id: scene) {
             guard scene == .active else { return }

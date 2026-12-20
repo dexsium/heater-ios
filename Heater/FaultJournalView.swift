@@ -69,7 +69,7 @@ struct FaultJournalView: View {
                     .frame(maxWidth: .infinity)
                 }.refreshable { await fetch() }
             }.foregroundStyle(.white)
-                .background { DashboardBackdrop().ignoresSafeArea() }
+                .heaterPageBackground()
         }
         .preferredColorScheme(.dark)
         .task(id: scene) {

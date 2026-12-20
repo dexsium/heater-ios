@@ -42,7 +42,7 @@ struct SettingsHomeView: View {
                     NavigationLink { ServiceView(deviceID: deviceID) } label: { Label("Обслуживание", systemImage: "wrench") }
                 }
             } else { Text("Устройство удалено") }
-        }.navigationTitle("Настройки")
+        }.heaterPageBackground().navigationTitle("Настройки")
             .sheet(isPresented: $showClimateControl) {
                 if let device { ClimateControlView(device: device) }
             }
@@ -78,7 +78,7 @@ private struct DeviceDetailsView: View {
                 store.devices[index].name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                 dismiss()
             }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.navigationTitle("Устройство").task {
+        }.heaterPageBackground().navigationTitle("Устройство").task {
             guard let device else { return }
             draft = device.name
             if let (client, id) = try? store.cloudClient(for: device),
@@ -130,7 +130,7 @@ private struct ConnectionDetailsView: View {
             }
             NavigationLink("Изменить адрес") { AddressChangeView(deviceID: deviceID) }
             NavigationLink("Сменить сеть") { ReconfigureView(deviceID: deviceID) }
-        }.navigationTitle("Подключение")
+        }.heaterPageBackground().navigationTitle("Подключение")
             .task(id: scenePhase) {
                 guard scenePhase == .active, let device else { return }
                 local = nil
@@ -173,7 +173,7 @@ private struct RadioDetailsView: View {
                 }
             }
             DeviceRadioReadings(deviceID: deviceID)
-        }.navigationTitle("Радиосвязь")
+        }.heaterPageBackground().navigationTitle("Радиосвязь")
             .onDisappear { pairingTask?.cancel() }
     }
     private func pair() async {
@@ -221,7 +221,7 @@ private struct DiagnosticsView: View {
             }
             ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
             DeviceRadioReadings(deviceID: deviceID)
-        }.navigationTitle("Диагностика")
+        }.heaterPageBackground().navigationTitle("Диагностика")
         .sheet(isPresented: $showRecordings) {
             V1RecordingView(device: store.devices.first { $0.id == deviceID }, demo: false)
         }
@@ -266,7 +266,7 @@ private struct NotificationSettingsView: View {
                 } else { Text("Локальные уведомления работают при открытом приложении.").font(.footnote) }
                 if let warning { Text(warning).foregroundStyle(.orange) }
             }
-        }.navigationTitle("Уведомления")
+        }.heaterPageBackground().navigationTitle("Уведомления")
         .onChange(of: choices) { _, _ in
             if let device = store.devices.first(where: { $0.id == deviceID }), device.cloudDeviceID != nil {
                 Task { await pushes.sync(device, store: store) }
@@ -327,7 +327,7 @@ private struct ServiceView: View {
                 if working { ProgressView("Подождите…") }
                 if let message { Text(message).foregroundStyle(.orange) }
             }.disabled(updates.pending(deviceID))
-        }.navigationTitle("Обслуживание")
+        }.heaterPageBackground().navigationTitle("Обслуживание")
             .interactiveDismissDisabled(working)
             .navigationBarBackButtonHidden(working)
             .alert("Сбросить «\(device?.name ?? "Отопитель")»?", isPresented: $confirmReset) {

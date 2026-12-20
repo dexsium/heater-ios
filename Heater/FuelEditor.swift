@@ -36,6 +36,7 @@ struct FuelEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .disabled(saving || conflict)
+            .heaterPageBackground()
             .navigationTitle(draft.mode.rawValue)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

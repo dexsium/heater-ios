@@ -29,23 +29,18 @@ struct DashboardLayout {
 }
 
 struct DashboardBackdrop: View {
+    static let top = Color(red: 0.055, green: 0.104, blue: 0.175)
+    static let bottom = Color(red: 0.018, green: 0.048, blue: 0.09)
+
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.055, green: 0.104, blue: 0.175),
+            LinearGradient(colors: [Self.top,
                 Color(red: 0.022, green: 0.059, blue: 0.105), Color(red: 0.036, green: 0.092, blue: 0.153),
-                Color(red: 0.018, green: 0.048, blue: 0.09)], startPoint: .top, endPoint: .bottom)
+                Self.bottom], startPoint: .top, endPoint: .bottom)
             Canvas { context, size in
                 context.scaleBy(x: size.width / 899, y: size.height / 1748)
-                var wave = Path()
-                wave.move(to: CGPoint(x: 0, y: 385))
-                wave.addCurve(to: CGPoint(x: 320, y: 0), control1: CGPoint(x: 230, y: 185),
-                              control2: CGPoint(x: 170, y: 212))
-                wave.addLine(to: .zero)
-                wave.addLine(to: CGPoint(x: 0, y: 385))
                 let glow = Gradient(colors: [Color.blue.opacity(0.014), Color.blue.opacity(0.075),
                                              Color(red: 0.25, green: 0.41, blue: 0.71).opacity(0.49)])
-                context.fill(wave, with: .linearGradient(glow, startPoint: .zero, endPoint: CGPoint(x: 320, y: 64)))
-                context.stroke(wave, with: .color(.blue.opacity(0.28)), lineWidth: 1)
                 var plume = Path()
                 plume.move(to: CGPoint(x: 280, y: 744))
                 plume.addCurve(to: CGPoint(x: 640, y: 635), control1: CGPoint(x: 491, y: 724),
@@ -59,6 +54,16 @@ struct DashboardBackdrop: View {
                                                           endPoint: CGPoint(x: 606, y: 616)))
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func heaterPageBackground() -> some View {
+        self.scrollContentBackground(.hidden)
+            .background { DashboardBackdrop().ignoresSafeArea() }
+            #if os(iOS)
+            .toolbarBackground(DashboardBackdrop.top, for: .navigationBar)
+            #endif
     }
 }
 

@@ -132,7 +132,7 @@ struct SetupView: View {
                     if working { ProgressView("Ожидание ответа…") }
                     if let error { Text(error).foregroundStyle(.orange) }
                 }.padding().disabled(working && step != 8)
-            }.background(Color.black).navigationTitle("Добавить устройство").navigationBarTitleDisplayMode(.inline)
+            }.heaterPageBackground().navigationTitle("Добавить устройство").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Отмена") { pairingTask?.cancel(); dismiss() } }
                     if step != 0 && !working {

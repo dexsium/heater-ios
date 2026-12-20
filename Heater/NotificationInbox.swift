@@ -219,7 +219,7 @@ struct InboxOverlay: ViewModifier {
                                 }.padding(.vertical, 5)
                             }.buttonStyle(.plain)
                         }
-                    }.navigationTitle("Уведомления")
+                    }.heaterPageBackground().navigationTitle("Уведомления")
                         .task { inbox.banner = nil; await inbox.sync(store) }
                         .refreshable { await inbox.sync(store) }
                         .toolbar {

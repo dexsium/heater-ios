@@ -61,7 +61,7 @@ private struct FirmwareOverlay: View {
                 Spacer()
                 Button("Свернуть") { updates.resumedID = nil }.buttonStyle(ActionStyle()).padding()
             }
-            .background(Color.black.ignoresSafeArea())
+            .heaterPageBackground()
         }
     }
 }
@@ -143,7 +143,8 @@ struct FirmwareDevicePage: View {
                     }
                 }
         } else {
-            Text("Устройство удалено")
+            Text("Устройство удалено").frame(maxWidth: .infinity, maxHeight: .infinity)
+                .heaterPageBackground()
         }
     }
 }
@@ -250,6 +251,7 @@ struct FirmwareScreen: View {
                     : "Во время обновления не отключайте питание. Пульт проверит подпись и перезапустится. Wi-Fi и привязка сохранятся.")
             }
         }
+        .heaterPageBackground()
         .navigationTitle("Обновление прошивки")
         .navigationBarTitleDisplayMode(.inline)
         .alert("Обновить пульт?", isPresented: $confirm, presenting: proposed) { release in
@@ -406,7 +408,7 @@ private struct FirmwareResult: View {
             Spacer()
             Button("Понятно", action: dismiss).buttonStyle(ActionStyle()).padding()
         }
-        .background(Color.black.ignoresSafeArea())
+        .heaterPageBackground()
         .onAppear { withAnimation(.spring(duration: 0.45)) { presented = true } }
     }
 }

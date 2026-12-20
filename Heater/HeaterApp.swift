@@ -59,7 +59,7 @@ struct DeviceList: View {
                         }
                     }
                 }.padding()
-            }.background(Color.black).navigationTitle("Мои устройства")
+            }.heaterPageBackground().navigationTitle("Мои устройства")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { InboxBell() }
                     ToolbarItem(placement: .topBarTrailing) {
@@ -89,7 +89,7 @@ struct DeviceList: View {
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("appVersion")
-                    }.padding(.horizontal).padding(.bottom, 8).background(Color.black)
+                    }.padding(.horizontal).padding(.bottom, 8).background(DashboardBackdrop.bottom)
                 }
                 .onAppear {
                     visible = true
@@ -301,8 +301,11 @@ struct Dashboard: View {
                         try? await Task.sleep(for: .seconds(3))
                     }
                 }
-            } else { Text("Устройство удалено").onAppear { dismiss() } }
-        }.background(Color.black).alert("Внимание", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("Понятно") { store.message = nil } } message: { Text(store.message ?? "") }
+            } else {
+                Text("Устройство удалено").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .heaterPageBackground().onAppear { dismiss() }
+            }
+        }.alert("Внимание", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("Понятно") { store.message = nil } } message: { Text(store.message ?? "") }
     }
     private var transitionMessage: String {
         guard store.moduleOnline, let status = store.status, status.fresh else { return "Нет подтверждённых данных о состоянии" }

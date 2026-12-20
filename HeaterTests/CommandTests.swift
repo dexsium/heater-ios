@@ -5,6 +5,7 @@ private actor FakeAPI: HeaterAPI {
     let response: HeaterStatus
     var commands = 0
     var statusReads = 0
+    var readsAtSend = 0
     let loseResponse: Bool
     let delay: UInt64
     let failStatus: Bool
@@ -20,6 +21,7 @@ private actor FakeAPI: HeaterAPI {
     func status(host: String) async throws -> HeaterStatus { statusReads += 1; if pauseFirstRead && statusReads == 1 { try await Task.sleep(for: .milliseconds(200)) }; if failStatus { throw URLError(.notConnectedToInternet) }; return response }
     func request(host: String, path: String, query: [URLQueryItem], timeout: TimeInterval) async throws -> Data {
         commands += 1
+        readsAtSend = statusReads
         if delay > 0 { try await Task.sleep(nanoseconds: delay) }
         if loseResponse { throw URLError(.timedOut) }
         return Data("OK".utf8)
@@ -57,6 +59,42 @@ final class CommandTests: XCTestCase {
         XCTAssertFalse(try sample(1, 6).allowsStep(false))
         XCTAssertNil(try sample(4, 6, age: 30000).adjustment)
     }
+    @MainActor func testAdjustmentJoinsOnlyItsOwnInFlightRead() async throws {
+        for changeDevice in [false, true] {
+            let api = try FakeAPI(#"{"state":"RUNNING","version":"V1","radioValid":true,"radioAgeMs":2,"v1AgeMs":{"control":10},"mode":"MANUAL","powerLevel":2,"v1Control":true,"errorName":"NORMAL"}"#)
+            let store = HeaterStore(api: api)
+            store.confirmationDelay = 1_000_000
+            let current = SavedDevice(name: "Тест", host: "192.0.2.1")
+            var other = current
+            if changeDevice { other.id = UUID() }
+            await api.delayPoll()
+            let poll = Task { await store.refresh(other) }
+            while await api.reads() == 0 { await Task.yield() }
+            await store.command("up", device: current)
+            await poll.value
+            let reads = await api.readsAtSend
+            let commands = await api.count()
+            XCTAssertEqual(reads, changeDevice ? 2 : 1)
+            XCTAssertEqual(commands, 1)
+            XCTAssertNotNil(store.message) // Same H2 repeated, never a positive confirmation.
+        }
+    }
+
+    func testSentSettingSurvivesWaitButNewReadingMustBeFresh() throws {
+        func reading(_ level: Int, _ seq: Int, _ age: Int) throws -> HeaterStatus {
+            let json = #"{"online":true,"state":"RUNNING","radioValid":true,"radioAgeMs":1,"version":"V1","errorName":"NORMAL","mode":"MANUAL","powerLevel":\#(level),"radioSeq":\#(seq),"v1Control":true,"v1AgeMs":{"control":\#(age)}}"#
+            return try JSONDecoder().decode(CloudDeviceStatus.self, from: Data(json.utf8)).onlineReading()
+        }
+        let sent = try reading(4, 120, 100).adjustment
+        let old = try reading(4, 120, 30000)
+        let next = try reading(3, 121, 0)
+        XCTAssertNil(old.adjustment)
+        XCTAssertTrue(next.confirms("down", from: old, desiredMode: nil, sentSetting: sent))
+        XCTAssertFalse(try reading(3, 120, 0).confirms("down", from: old, desiredMode: nil, sentSetting: sent))
+        XCTAssertFalse(try reading(3, 121, 30000).confirms("down", from: old, desiredMode: nil, sentSetting: sent))
+        XCTAssertFalse(try reading(2, 121, 0).confirms("down", from: old, desiredMode: nil, sentSetting: sent))
+    }
+
     @MainActor func testPullWaitsForBusyThenReadsOnlyOnce() async throws {
         let api = try FakeAPI(#"{"state":"OFF","version":"V2","radioValid":true,"radioAgeMs":30,"case":81}"#)
         let store = HeaterStore(api: api)
