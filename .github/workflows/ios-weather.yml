@@ -66,6 +66,7 @@ jobs:
           set -euo pipefail
           xcodebuild build-for-testing -jobs 3 -scheme Heater -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
       - name: Boot iPhone
+        id: boot
         timeout-minutes: 13
         run: |
           set -euo pipefail
@@ -75,11 +76,12 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
-      - name: Capture app screens with simulated devices
-        timeout-minutes: 24
+      - name: Capture connection states and Dynamic Type
+        timeout-minutes: 14
         run: |
           set -euo pipefail
-          mkdir -p Weather
+          mkdir -p Screens
+          cat > "$RUNNER_TEMP/capture-ios.sh" <<'SCRIPT'
           ID="$SIMULATOR_ID"
           function capture_screen() {
             name="$1"
@@ -92,28 +94,48 @@ jobs:
               xcrun simctl io "$ID" screenshot "$RUNNER_TEMP/current.png"
               if (( $(stat -f%z "$RUNNER_TEMP/current.png") > 130000 )); then
                 sleep 8
-                xcrun simctl io "$ID" screenshot "Weather/$name.png"
-                test "$(stat -f%z "Weather/$name.png")" -gt 130000
+                xcrun simctl io "$ID" screenshot "Screens/$name.png"
+                test "$(stat -f%z "Screens/$name.png")" -gt 130000
                 return
               fi
             done
             echo "No rendered content on $name" >&2
             return 1
           }
+          SCRIPT
+          source "$RUNNER_TEMP/capture-ios.sh"
           capture_screen Connection -ui-settings-preview
           capture_screen NoAnswer -ui-settings-preview -ui-mock-stale
           capture_screen Offline -ui-settings-preview -ui-mock-offline
           capture_screen Accessibility -ui-settings-preview -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && steps.boot.outcome == 'success'
+        timeout-minutes: 4
+        with:
+          name: settings-simulator
+          path: Screens/*.png
+          if-no-files-found: error
+      - name: Capture dashboard and weather sheet
+        if: "!cancelled() && steps.boot.outcome == 'success'"
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/capture-ios.sh"
           capture_screen Dashboard -ui-weather-preview
           capture_screen Settings -ui-weather-preview -ui-weather-sheet
           capture_screen LargerText -ui-weather-preview -UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && steps.boot.outcome == 'success'
+        timeout-minutes: 4
         with:
           name: weather-simulator
-          path: Weather/*.png
+          path: |
+            Screens/Dashboard.png
+            Screens/Settings.png
+            Screens/LargerText.png
           if-no-files-found: error
       - name: Check settings navigation, the two weather destinations and the whole device card
+        if: "!cancelled() && steps.boot.outcome == 'success'"
         timeout-minutes: 24
         run: |
           xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -parallel-testing-enabled NO -only-testing:HeaterUITests/SettingsTileTests -only-testing:HeaterUITests/WeatherTests -only-testing:HeaterUITests/MaintenanceTests/testDeviceCardOpensFromGapAndPadding CODE_SIGNING_ALLOWED=NO
