@@ -151,6 +151,13 @@ final class CloudClient {
                                  method: update == nil ? "GET" : "POST", body: data)
     }
 
+    func fuel(deviceID: String, change: FuelChange? = nil) async throws -> FuelReport {
+        let data = try change.map { try JSONEncoder().encode($0) }
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/fuel",
+                                 method: change == nil ? "GET" : "POST", body: data,
+                                 query: FuelReport.calendarQuery())
+    }
+
     func activity(deviceID: String) async throws -> HeaterActivity {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/activity", method: "GET", body: nil)
     }
@@ -243,7 +250,7 @@ final class CloudClient {
         guard let response = response as? HTTPURLResponse else { throw Failure.response }
         if response.statusCode == 404 { throw Failure.notFound }
         if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
-        if path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat"), response.statusCode == 409 { throw Failure.conflict }
+        if path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat") || path.hasSuffix("/fuel"), response.statusCode == 409 { throw Failure.conflict }
         let limit = path.hasSuffix("/measurements") ? 524_288 :
             path.contains("/v1-recordings/") ? 1_500_000 :
             (["/activity", "/schedule", "/diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)

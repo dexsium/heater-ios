@@ -2,7 +2,7 @@ import Foundation
 import UserNotifications
 
 enum NoticeKind: String, CaseIterable, Codable {
-    case started, stopping, stopped, error, lost, restored, lowVoltage, schedule
+    case started, stopping, stopped, error, lost, restored, lowVoltage, lowFuel, schedule
     var title: String {
         switch self {
         case .started: return "Запуск подтверждён"
@@ -12,6 +12,7 @@ enum NoticeKind: String, CaseIterable, Codable {
         case .lost: return "Потеря связи"
         case .restored: return "Связь восстановлена"
         case .lowVoltage: return "Напряжение питания"
+        case .lowFuel: return "Мало топлива"
         case .schedule: return "Таймер и расписание"
         }
     }

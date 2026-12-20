@@ -14,6 +14,7 @@ extension NoticeKind {
         if text.hasPrefix("Ошибка отопителя") { return .error }
         if text.hasPrefix("Нет свежего ответа") { return .lost }
         if text == "Связь восстановлена" { return .restored }
+        if text.hasPrefix("Мало топлива") { return .lowFuel }
         if text.hasPrefix("Питание ниже") { return .lowVoltage }
         if text.contains(" · ") || text.hasPrefix("Задание") || text.hasPrefix("Запланирован") || text.hasPrefix("Таймер") { return .schedule }
         return nil
@@ -27,6 +28,7 @@ extension NoticeKind {
         case .lost: return "wifi.slash"
         case .restored: return "wifi"
         case .lowVoltage: return "battery.25"
+        case .lowFuel: return "fuelpump.fill"
         case .schedule: return "clock"
         }
     }
