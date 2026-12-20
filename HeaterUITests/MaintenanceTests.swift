@@ -10,6 +10,31 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(app.frame.contains(version.frame))
     }
 
+    func testDeviceCardOpensFromGapAndPadding() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-device", "-ui-mock-api"]
+        app.launch()
+        let name = app.staticTexts["Тестовый отопитель"]
+        let temperature = app.staticTexts["9°C"]
+        let settings = app.buttons["Настройки"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        XCTAssertTrue(temperature.waitForExistence(timeout: 10))
+
+        // Target the empty space, not the centre of either text element.
+        let gap = temperature.frame.minX - name.frame.maxX
+        XCTAssertGreaterThan(gap, 0)
+        name.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: gap / 2, dy: 0)).tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        app.buttons["Назад"].tap()
+
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: -7)).tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+    }
+
     func testNoticeBellOpensAndDismisses() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-device", "-ui-mock-api"]

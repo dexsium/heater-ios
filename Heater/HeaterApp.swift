@@ -170,6 +170,7 @@ private struct DeviceRow: View {
             if let value = status?.roomTemperature { Text("\(value)°C").foregroundStyle(amber) }
             Image(systemName: "chevron.right").foregroundStyle(.secondary)
         }.padding().background { HeaterCardSurface() }
+        .contentShape(Rectangle())
         .task(id: enabled) {
             guard enabled else { return }
             while !Task.isCancelled {
