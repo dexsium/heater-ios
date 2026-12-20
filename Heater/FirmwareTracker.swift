@@ -57,6 +57,7 @@ struct FirmwareNotice: Codable, Identifiable {
     @Published var resumedID: UUID?
     private var firstRead = Set<UUID>()
     private var reads = Set<UUID>()
+    private var lastSubmission: [UUID: String] = [:]
     private var checked: [UUID: Date] = [:]
 
     init(defaults: UserDefaults = .standard) {
@@ -188,13 +189,15 @@ struct FirmwareNotice: Codable, Identifiable {
         guard !submitting.contains(id), reads.insert(id).inserted else { return }
         defer { reads.remove(id) }
         let previous = journal.watches[id]?.attempt
+        let submission = lastSubmission[id]
         do {
             let state = try await query(device, store: store, build: nil, attempt: nil)
-            guard previous == journal.watches[id]?.attempt, !submitting.contains(id),
+            guard submission == lastSubmission[id], previous == journal.watches[id]?.attempt, !submitting.contains(id),
                   store.devices.contains(where: { $0.id == id }) else { return }
             receive(state, for: id)
         } catch {
-            guard !Task.isCancelled, !submitting.contains(id), previous == journal.watches[id]?.attempt else { return }
+            guard !Task.isCancelled, !submitting.contains(id), submission == lastSubmission[id],
+                  previous == journal.watches[id]?.attempt else { return }
             checked[id] = Date()
             errors[id] = describe(error, pending: pending(id))
         }
@@ -220,9 +223,16 @@ struct FirmwareNotice: Codable, Identifiable {
 
     func install(_ release: FirmwareInfo.Release, on device: SavedDevice, store: HeaterStore, live: Bool = false) async {
         let id = device.id
-        guard !pending(id), states[id]?.offer == release, live == (states[id]?.canInstallRunning == true), submitting.insert(id).inserted else { return }
+        guard !pending(id), !submitting.contains(id) else { return }
+        guard errors[id] == nil, states[id]?.offer == release, live == (states[id]?.canInstallRunning == true) else {
+            errors[id] = "Условия установки изменились. Проверьте состояние пульта."
+            checked[id] = nil
+            return
+        }
+        submitting.insert(id)
         defer { submitting.remove(id) }
         let attempt = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        lastSubmission[id] = attempt
         journal.watches[id] = FirmwareWatch(attempt: attempt, target: release, started: Date(), accepted: false)
         errors[id] = nil
         save()
@@ -231,7 +241,15 @@ struct FirmwareNotice: Codable, Identifiable {
             receive(info, for: id)
         } catch CloudClient.Failure.conflict {
             finish(id, attempt: attempt, target: release, failure: "conflict")
+            // Do not offer a rejected snapshot again until a new GET succeeds.
+            states[id] = nil
             checked[id] = nil
+            do {
+                let current = try await query(device, store: store, build: nil, attempt: nil)
+                receive(current, for: id)
+            } catch {
+                errors[id] = describe(error, pending: false)
+            }
         } catch CloudClient.Failure.notFound {
             finish(id, attempt: attempt, target: release, failure: "not_found")
         } catch let error as URLError where error.code == .userAuthenticationRequired {
@@ -249,8 +267,10 @@ struct FirmwareNotice: Codable, Identifiable {
         if let urlError = error as? URLError, urlError.code == .userAuthenticationRequired {
             return FirmwareInfo.problem("authentication")
         }
-        return pending ? "Связь с сервером прервалась. Проверим ход установки при подключении."
-                       : "Нет ответа от сервера. Проверьте интернет и повторите проверку."
+        if error is DecodingError { return "Не удалось прочитать ответ сервера об обновлении." }
+        if case CloudClient.Failure.response = error { return "Сервер не подтвердил состояние обновления. Проверка продолжится автоматически." }
+        return pending ? "Ждём ответ сервера о ходе установки. Повторно запускать обновление не нужно."
+                       : "Сервер пока не ответил. Проверка продолжится автоматически."
     }
 
     #if DEBUG
@@ -298,7 +318,7 @@ struct FirmwareNotice: Codable, Identifiable {
             throw URLError(.userAuthenticationRequired)
         }
         var info = try await client.firmware(deviceID: identifier, install: build, attempt: attempt, live: live)
-        if build == nil, info.newer != nil, info.reason == "busy", !info.installing {
+        if build == nil, info.newer != nil, info.reason == "busy", info.commandPending == nil, !info.installing {
             let status = try? await client.status(deviceID: identifier)
             info.commandPending = status?.commandPending
         }

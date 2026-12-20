@@ -122,8 +122,9 @@ struct FirmwareDevicePage: View {
 
     var body: some View {
         if let device = store.devices.first(where: { $0.id == deviceID }) {
+            let state = updates.states[deviceID]
             let waiting = scenePhase == .active && !updates.pending(deviceID) &&
-                updates.errors[deviceID] == nil && updates.states[deviceID]?.waitingForReadiness == true
+                (updates.errors[deviceID] != nil || state?.waitingForReadiness == true || state?.newer != nil)
             FirmwareScreen(name: device.name, demo: false, info: updates.states[deviceID],
                            error: updates.errors[deviceID], pending: updates.pending(deviceID),
                            restart: updates.restart(deviceID), sending: updates.submittingCommand(deviceID),
@@ -135,10 +136,10 @@ struct FirmwareDevicePage: View {
                 }
                 .task(id: waiting) {
                     guard waiting else { return }
-                    // ESP32 reports readiness every three seconds. Only poll
-                    // while this page is visible and a newer build is blocked.
+                    // Follow the ESP32 reporting interval even if the connection
+                    // drops or an available offer changes while the alert is open.
                     while !Task.isCancelled {
-                        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                        do { try await Task.sleep(for: .seconds(3)) } catch { return }
                         await updates.refresh(device, store: store)
                     }
                 }
@@ -183,11 +184,12 @@ struct FirmwareScreen: View {
     @State private var checking = false
     @State private var restoring = false
     @State private var recoveryMessage: String?
+    @State private var offerChanged = false
 
     var body: some View {
         List {
             if demo { Text("ДЕМО · Обновление имитируется").foregroundStyle(glow) }
-            if pending || (info?.confirmedInstallation == true && info?.newer == nil) || info?.phase == "failed" {
+            if pending || (info?.confirmedInstallation == true && info?.newer == nil) {
                 FirmwareProgressPanel(info: info, pending: pending, restart: restart, disconnected: error != nil)
                     .frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
@@ -198,7 +200,11 @@ struct FirmwareScreen: View {
             Section {
                 if let error { Text(error).foregroundStyle(glow) }
                 else if sending {
-                    ProgressView("Отправляем команду")
+                    if info?.canInstallRunning == true {
+                        ProgressView("Ждём подтверждения режима отопителя…")
+                    } else {
+                        ProgressView("Отправляем команду")
+                    }
                 } else if pending && info?.installing != true {
                     ProgressView("Проверяем состояние установки")
                 } else if let info {
@@ -209,6 +215,10 @@ struct FirmwareScreen: View {
                             .foregroundStyle(.green).font(.subheadline)
                     }
                 } else { ProgressView("Проверяем версию") }
+                if offerChanged && !pending {
+                    Text("Условия установки изменились. Проверьте состояние и подтвердите обновление заново.")
+                        .foregroundStyle(glow)
+                }
                 if !pending, error == nil, !demo, let restore, info?.needsRecovery == true || restoring {
                     if restoring {
                         ProgressView("Сверяем состояние с пультом…")
@@ -231,6 +241,7 @@ struct FirmwareScreen: View {
                     Button(checking ? "Проверяем…" : "Проверить обновления") {
                         Task {
                             checking = true
+                            offerChanged = false
                             recoveryMessage = nil
                             await refresh()
                             checking = false
@@ -240,6 +251,7 @@ struct FirmwareScreen: View {
                 if !pending, info?.newer != nil {
                     Button("Установить обновление") {
                         guard error == nil, !restoring, let release = info?.offer else { return }
+                        offerChanged = false
                         proposedLive = info?.canInstallRunning == true
                         proposed = release
                         confirm = true
@@ -250,6 +262,12 @@ struct FirmwareScreen: View {
                     ? "Можно закрыть приложение. Пульт продолжит установку сам. Не отключайте питание до завершения обновления."
                     : "Во время обновления не отключайте питание. Пульт проверит подпись и перезапустится. Wi-Fi и привязка сохранятся.")
             }
+            if !pending, let failure = info?.previousFailure {
+                Section("Предыдущая попытка") {
+                    if let target = info?.target { Text(target.label).font(.subheadline) }
+                    Text(failure).foregroundStyle(.secondary).accessibilityIdentifier("previousFirmwareFailure")
+                }
+            }
         }
         .heaterPageBackground()
         .navigationTitle("Обновление прошивки")
@@ -258,7 +276,11 @@ struct FirmwareScreen: View {
             Button("Установить") {
                 let live = proposedLive
                 guard error == nil, !pending, !restoring, !checking, !sending,
-                      release == info?.offer, live == (info?.canInstallRunning == true) else { return }
+                      release == info?.offer, live == (info?.canInstallRunning == true) else {
+                    offerChanged = true
+                    Task { await refresh() }
+                    return
+                }
                 Task { await install(release, live) }
             }
             Button("Отмена", role: .cancel) {}
@@ -378,6 +400,7 @@ struct FirmwareDial: View {
 }
 
 private struct FirmwareResult: View {
+    @EnvironmentObject private var updates: FirmwareTracker
     let notice: FirmwareNotice
     let name: String
     let dismiss: () -> Void
@@ -396,6 +419,15 @@ private struct FirmwareResult: View {
                     Text(name).font(.title2.weight(.semibold))
                     Text(notice.target.label).foregroundStyle(glow).font(.headline)
                     if let failure = notice.failure {
+                        if failure == "conflict" {
+                            if let issue = updates.errors[notice.deviceID] {
+                                Text(issue)
+                            } else if let state = updates.states[notice.deviceID] {
+                                Text(state.message)
+                            } else {
+                                ProgressView("Уточняем состояние пульта…")
+                            }
+                        }
                         Text(FirmwareInfo.problem(failure)).foregroundStyle(.secondary)
                     } else {
                         Text("После перезапуска пульт подтвердил новую версию прошивки.").foregroundStyle(.secondary)

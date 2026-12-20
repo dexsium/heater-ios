@@ -264,6 +264,11 @@ final class CloudClient {
         request.httpMethod = method
         request.httpBody = body
         if path.hasSuffix("/status") { request.timeoutInterval = 3 }
+        // A live install may wait up to 16 seconds for a fresh V1 state page.
+        if method == "POST", path.hasSuffix("/firmware") {
+            request.timeoutInterval = 24
+            request.setValue("16", forHTTPHeaderField: "X-Heater-OTA-Wait")
+        }
         request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await session.data(for: request, delegate: CloudNoRedirect())

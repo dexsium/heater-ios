@@ -67,8 +67,50 @@ final class FirmwareTests: XCTestCase {
                                 reason: nil, canInstall: false, progress: 0, failure: "unsafe",
                                 canInstallRunning: true)
         XCTAssertEqual(info.offer?.build, 34)
-        XCTAssertEqual(info.message, FirmwareInfo.problem("unsafe"))
+        XCTAssertEqual(info.previousFailure, FirmwareInfo.problem("unsafe"))
+        XCTAssertTrue(info.message.contains("без выключения"))
         XCTAssertFalse(info.confirmedInstallation)
+    }
+
+    func testReadinessDetailsDistinguishConnectionAndCommandConflicts() throws {
+        let raw = #"{"installed":null,"latest":{"version":"1.16.0","build":36},"phase":"idle","reason":"offline","detail":"report_stale","commandPending":false,"canInstall":false,"progress":0}"#
+        let offline = try JSONDecoder().decode(FirmwareInfo.self, from: Data(raw.utf8))
+        XCTAssertTrue(offline.waitingForReadiness)
+        XCTAssertTrue(offline.message.contains("свежих данных"))
+        XCTAssertFalse(offline.needsRecovery)
+        XCTAssertNil(offline.offer)
+        var busy = FirmwareInfo(installed: .init(version: "1.15.0", build: 35), latest: offline.latest,
+                                phase: "idle", reason: "busy", canInstall: false, progress: 0,
+                                commandPending: true, detail: "command")
+        XCTAssertTrue(busy.needsRecovery)
+        for (cause, phrase) in [("recording", "V1"), ("reset", "сброс"), ("transitional", "продувки"),
+                                 ("radio_stale", "радио"), ("heater_error", "ошибке"), ("module_busy", "занят")] {
+            busy.detail = cause
+            XCTAssertTrue(busy.message.contains(phrase))
+            XCTAssertTrue(busy.waitingForReadiness)
+            XCTAssertFalse(busy.needsRecovery)
+            XCTAssertNil(busy.offer)
+        }
+    }
+
+    func testWaitingForV1PageDoesNotReplaceLivePermission() {
+        var info = FirmwareInfo(installed: .init(version: "1.14.0", build: 34),
+                                latest: .init(version: "1.16.0", build: 36),
+                                phase: "failed", reason: nil, canInstall: false, progress: 0,
+                                failure: "mode_changed", canInstallRunning: true,
+                                commandPending: false, detail: "awaiting_main")
+        XCTAssertEqual(info.offer?.build, 36)
+        XCTAssertTrue(info.message.contains("16 секунд"))
+        for cause in ["radio_stale", "mode_changed", "heater_error", "module_busy"] {
+            info.failure = cause
+            XCTAssertNotEqual(info.previousFailure, FirmwareInfo.problem("unknown"))
+            XCTAssertNotEqual(info.message, info.previousFailure)
+        }
+        info.commandPending = true
+        XCTAssertNil(info.offer)
+        info.commandPending = false
+        info.canInstallRunning = false
+        XCTAssertNil(info.offer)
     }
 
     func testLiveInstallIsExplicitAndBoundToAnOffer() throws {
@@ -140,7 +182,9 @@ final class FirmwareTests: XCTestCase {
                                   attempt: "b", target: release, failure: "disconnected")
         again.receive(failed, for: id)
         XCTAssertEqual(again.notice?.failure, "disconnected")
-        XCTAssertTrue(failed.message.contains("потерял связь"))
+        XCTAssertTrue(failed.previousFailure?.contains("потерял связь") == true)
+        XCTAssertTrue(failed.waitingForReadiness)
+        XCTAssertTrue(failed.message.contains("Сервер пока"))
     }
 
     @MainActor func testRestartSurvivesRelaunchAndRequiresConfirmedBuild() throws {

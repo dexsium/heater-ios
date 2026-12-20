@@ -18,9 +18,9 @@ struct FirmwareInfo: Decodable, Equatable {
     var failure: String? = nil
     var canInstallRunning: Bool? = nil
     var runningTransfer: Bool? = nil
-    // The relay can be busy with either a command or device maintenance.
-    // Only the owner's device status can confirm a pending command.
+    // Older relays return only the broad reason and require a separate status read.
     var commandPending: Bool? = nil
+    var detail: String? = nil
     var newer: Release? {
         guard let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
@@ -35,6 +35,10 @@ struct FirmwareInfo: Decodable, Equatable {
         case "server_restart": return "Во время установки сервер перезапустился. Проверьте установленную версию."
         case "stopped": return "Запись прошивки прервана для остановки отопителя. Проверьте его состояние на главном экране."
         case "unsafe": return "Пульт прервал обновление. Не удалось подтвердить устойчивый режим и свежую радиосвязь. Проверьте установленную версию. Повторите попытку в режиме ожидания после завершения продувки."
+        case "radio_stale": return "Пульт перестал получать свежие ответы отопителя по радио. Обновление прервано."
+        case "mode_changed": return "Режим отопителя изменился во время обновления. Дождитесь устойчивого режима."
+        case "heater_error": return "Отопитель сообщил об ошибке. Проверьте её на экране пульта."
+        case "module_busy": return "Пульт был занят другой операцией. Дождитесь её завершения."
         case "manifest": return "Пульт отклонил подпись или параметры этой прошивки."
         case "storage": return "Не удалось записать прошивку в память пульта."
         case "integrity": return "Образ прошивки не прошёл проверку целостности."
@@ -42,7 +46,7 @@ struct FirmwareInfo: Decodable, Equatable {
         case "activation": return "Пульт не смог выбрать новый раздел для загрузки."
         case "rejected": return "Пульт отклонил прошивку до начала записи."
         case "finalize": return "Пульт не смог завершить проверку или включить новую прошивку."
-        case "conflict": return "Сервер отклонил запуск. Изменилась версия или состояние пульта. Проверьте обновления ещё раз."
+        case "conflict": return "Сервер не начал эту установку. Когда режим отопителя позволит обновление, подтвердите установку вручную ещё раз."
         case "not_found": return "Сервер не нашёл пульт или пока не поддерживает обновления."
         case "authentication": return "Нет доступа к пульту. Проверьте подключение к удалённому управлению."
         case "not_accepted": return "Сервер не подтвердил запуск обновления. Проверьте версию и повторите попытку."
@@ -58,13 +62,19 @@ struct FirmwareInfo: Decodable, Equatable {
     var transferPercent: Int { min(99, max(0, progress)) }
     var installing: Bool { phase == "sending" || phase == "rebooting" }
     var needsRecovery: Bool {
-        newer != nil && !installing && reason == "busy" && commandPending == true
+        newer != nil && !installing && reason == "busy" && commandPending == true &&
+            (detail == nil || detail == "command")
     }
     var waitingForReadiness: Bool {
-        newer != nil && !installing && (reason == "busy" || reason == "unsafe")
+        !installing && (reason == "offline" || reason == "busy" || reason == "unsafe" || detail == "report_stale")
+    }
+    var previousFailure: String? {
+        phase == "failed" ? Self.problem(failure ?? "interrupted") : nil
     }
     var offer: Release? {
-        guard canInstall || canInstallRunning == true, reason == nil, ["idle", "failed", "installed"].contains(phase),
+        guard canInstall || canInstallRunning == true, reason == nil, commandPending != true,
+              detail == nil || (detail == "awaiting_main" && canInstallRunning == true),
+              ["idle", "failed", "installed"].contains(phase),
               let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
     }
@@ -78,10 +88,23 @@ struct FirmwareInfo: Decodable, Equatable {
         if needsRecovery {
             return "Сервер ждёт подтверждения предыдущей команды. Если отопитель уже выключен или работает в штатном режиме, восстановите управление. Приложение сверит состояние без повтора команды."
         }
-        if phase == "failed" { return Self.problem(failure ?? "interrupted") }
+        switch detail {
+        case "command": return "Пульт выполняет команду. Ждём подтверждения."
+        case "recording": return "Идёт запись или отправка ответов V1. Установка станет доступна после завершения."
+        case "reset": return "Идёт сброс настроек пульта. Дождитесь завершения."
+        case "report_stale": return "Сервер ждёт свежих данных пульта. Проверка продолжится автоматически."
+        case "radio_stale": return "Пульт в сети. Ждём свежего ответа отопителя по радио."
+        case "transitional": return "Дождитесь завершения запуска или продувки отопителя."
+        case "heater_error": return "Отопитель сообщил об ошибке. Проверьте её на экране пульта."
+        case "module_busy": return "Пульт пока занят. Готовность проверяется автоматически."
+        case "awaiting_main":
+            return offer == nil ? "Ждём подтверждения режима отопителя по радио."
+                : "Обновление доступно без выключения отопителя. Перед передачей прошивки сервер подождёт до 16 секунд, пока пульт подтвердит режим по радио."
+        default: break
+        }
         if offer != nil, canInstallRunning == true { return "Доступно обновление без выключения отопителя. На время перезапуска пульта управление прервётся." }
         switch reason {
-        case "offline": return "Пульт не в сети. Проверьте питание и подключение к Wi-Fi."
+        case "offline": return "Сервер пока не получает данные пульта. Проверка продолжится автоматически."
         case "usb": return "Для первого обновления нужна прошивка с поддержкой обновлений через интернет. Установите её по USB."
         case "unsafe": return "Нужны свежие данные и устойчивое состояние без ошибок. До сборки 21 обновление возможно только после остановки отопителя."
         case "busy": return "Пульт занят выполнением команды или настройкой. Приложение повторит проверку автоматически."
