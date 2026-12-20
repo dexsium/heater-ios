@@ -113,6 +113,11 @@ final class CloudClient {
         try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
     }
 
+    func measurements(deviceID: String, page: MeasurementRequest) async throws -> MeasurementPage {
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/measurements",
+                          method: "GET", body: nil, query: page.query)
+    }
+
     func configureClimate(deviceID: String, action: String) async throws {
         let body = try JSONEncoder().encode(["action": action])
         let response: CloudPowerResponse = try await request(
@@ -222,9 +227,11 @@ final class CloudClient {
         return value
     }
 
-    private func request<T: Decodable>(path: String, method: String, body: Data?) async throws -> T {
+    private func request<T: Decodable>(path: String, method: String, body: Data?,
+                                       query: [URLQueryItem] = []) async throws -> T {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { throw Failure.invalidURL }
         components.path = path
+        if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else { throw Failure.invalidURL }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
         request.httpMethod = method
@@ -237,7 +244,8 @@ final class CloudClient {
         if response.statusCode == 404 { throw Failure.notFound }
         if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
         if path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat"), response.statusCode == 409 { throw Failure.conflict }
-        let limit = path.contains("/v1-recordings/") ? 1_500_000 :
+        let limit = path.hasSuffix("/measurements") ? 524_288 :
+            path.contains("/v1-recordings/") ? 1_500_000 :
             (["/activity", "/schedule", "/diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
         guard (200..<300).contains(response.statusCode), data.count <= limit else {
             throw Failure.response

@@ -5,6 +5,7 @@ import Combine
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var appDelegate
     @ObservedObject private var pushes = PushDelivery.shared
     @StateObject private var store: HeaterStore
+    @Environment(\.scenePhase) private var appPhase
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-ui-mock-api") {
@@ -17,6 +18,9 @@ import Combine
     var body: some Scene {
         WindowGroup { FirmwareHost().modifier(InboxOverlay()).environmentObject(store)
             .task(id: pushes.token) { await pushes.syncAll(store) }
+            .task(id: appPhase == .active ? store.devices.map(\.id) : []) {
+                if appPhase == .active { await store.downloads.run(store) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 Task { await pushes.syncAll(store) }
             }.preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }

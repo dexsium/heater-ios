@@ -54,6 +54,20 @@ struct MeasurementHistoryView: View {
     private var isToday: Bool { calendar.isDate(day.start, inSameDayAs: today) }
     private var demo: Bool { if case .demo = source { return true }; return false }
 
+    private var linked: Bool {
+        guard case let .device(device, _) = source else { return false }
+        return device.cloudDeviceID != nil && device.cloudBaseURL != nil
+    }
+    private var sync: MeasurementDownloads.Progress? {
+        guard case let .device(device, store) = source else { return nil }
+        return store.downloads.devices[device.id]
+    }
+    @MainActor private func syncNow() async {
+        if case let .device(device, store) = source {
+            await store.downloads.update(device, store: store)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
@@ -65,6 +79,16 @@ struct MeasurementHistoryView: View {
                     Color.clear.frame(width: 44, height: 1)
                 }.frame(minHeight: 48).padding(.bottom, 8)
                 dateBar.padding(.bottom, 2)
+                if let issue = sync?.issue {
+                    HStack {
+                        Text(issue).frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Повторить") { Task { await syncNow() } }
+                            .foregroundStyle(HistoryStyle.blue).frame(minHeight: 44)
+                    }.font(.footnote).foregroundStyle(HistoryStyle.muted).padding(.horizontal, 4)
+                } else if sync?.loading == true {
+                    ProgressView(value: sync?.fraction) { Text("Загружаем историю…").font(.footnote) }
+                        .tint(HistoryStyle.blue).foregroundStyle(HistoryStyle.muted).padding(.horizontal, 4)
+                }
                 if let problem {
                     Text(problem).font(.footnote).foregroundStyle(HistoryStyle.muted)
                 }
@@ -74,11 +98,14 @@ struct MeasurementHistoryView: View {
                         graph(.temperature, data, index)
                         graph(.humidity, data, index)
                         Text(demo ? "Коснитесь графика или проведите по нему пальцем. В демо показаны примеры измерений." :
-                                "Коснитесь графика или проведите по нему пальцем. Здесь сохранены только показания, полученные этим iPhone.")
+                                linked ? "Коснитесь графика или проведите по нему пальцем. История пульта с сервера дополнена показаниями этого iPhone." :
+                                "Коснитесь графика или проведите по нему пальцем. На этом iPhone сохранены локальные показания.")
                             .font(.footnote).foregroundStyle(HistoryStyle.muted)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                    } else if sync?.loading == true {
+                        Text("Проверяем записи за этот день…").foregroundStyle(HistoryStyle.muted)
                     } else {
-                        Text("Нет измерений за этот день")
+                        Text(sync?.issue == nil ? "Нет измерений за этот день" : "На iPhone нет записей за этот день")
                             .frame(maxWidth: .infinity).padding(24).background { HistoryStyle.card() }
                             .accessibilityIdentifier("historyEmpty")
                     }
@@ -96,6 +123,10 @@ struct MeasurementHistoryView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
         .task(id: day) { await load(day) }
+        .task { await syncNow() }
+        .task(id: sync?.revision) {
+            if sync?.revision != nil { await load(day) }
+        }
         .task(id: refresh) { if refresh > 0, isToday { await load(day) } }
         .task(id: phase) {
             guard phase == .active else { return }

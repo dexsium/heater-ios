@@ -111,4 +111,132 @@ final class MeasurementHistoryTests: XCTestCase {
         XCTAssertEqual(day.nearest(date.addingTimeInterval(1900)), 3)
         XCTAssertNil(MeasurementDay([], day: interval).nearest(date))
     }
+
+    private let series = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    private let startMS: Int64 = 1_800_000_000_000
+    private var day: DateInterval {
+        DateInterval(start: Date(timeIntervalSince1970: Double(startMS) / 1000), duration: 86400)
+    }
+
+    func testNewPhoneBackfillThenOnlyNewCloudSamples() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let device = UUID(), second = UUID()
+        let store = MeasurementStore(root: root)
+        var requests = [MeasurementRequest]()
+        let newest = MeasurementPage(series: series, first: 3, latest: 4,
+            rows: [[startMS+6000, -125, 3750], [startMS+9000, 0, 10000]])
+        let first = MeasurementPage(series: series, first: 1, latest: 4,
+            rows: [[startMS, -275, 0], [startMS+3000, -275, 0]])
+        // A LAN sample overlaps the cloud. Another was taken without internet.
+        await store.record(try sensor(-1.25, 37.5, 2500), device: device, received: day.start.addingTimeInterval(8.8))
+        await store.record(try sensor(5, 62, 0), device: device, received: day.start.addingTimeInterval(220))
+        try await store.synchronize(device) { request in
+            requests.append(request)
+            if request == .newest { return newest }
+            guard request == .before(3) else { throw URLError(.badServerResponse) }
+            return first
+        }
+        XCTAssertEqual(requests, [.newest, .before(3)])
+        let reopened = MeasurementStore(root: root)
+        try await reopened.synchronize(device) { request in
+            XCTAssertEqual(request, .after(4))
+            return MeasurementPage(series: self.series, first: 5, latest: 5,
+                                   rows: [[self.startMS+12000, 150, 3840]])
+        }
+        let sample = try await reopened.snapshot(device, day: day)
+        XCTAssertEqual(sample.rows.map(\.temperature), [-2.75, -2.75, -1.25, 0, 1.5, 5])
+        XCTAssertEqual(sample.rows.map(\.humidity), [0, 0, 37.5, 100, 38.4, 62])
+        XCTAssertEqual(sample.rows[2].time, day.start.addingTimeInterval(6))
+        XCTAssertEqual(sample.temperature.points.last?.segment, 2)
+        let missing = try await reopened.load(second, day: day)
+        XCTAssertTrue(missing.isEmpty)
+        try await reopened.synchronize(device) { request in
+            XCTAssertEqual(request, .after(5))
+            return MeasurementPage(series: self.series, first: 0, latest: 5, rows: [])
+        }
+        let again = try await reopened.load(device, day: day)
+        XCTAssertEqual(again, sample.rows)
+    }
+
+    func testInterruptedArchiveResumesWithoutSkippingANewArrival() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let device = UUID()
+        let store = MeasurementStore(root: root)
+        do {
+            try await store.synchronize(device) { request in
+                guard request == .newest else { throw URLError(.networkConnectionLost) }
+                return MeasurementPage(series: self.series, first: 2, latest: 2,
+                                       rows: [[self.startMS+3000, 2000, 4400]])
+            }
+            XCTFail("Interrupted transfer")
+        } catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost) }
+        let reopened = MeasurementStore(root: root)
+        let cached = try await reopened.load(device, day: day)
+        XCTAssertEqual(cached.count, 1)
+        var requests = [MeasurementRequest]()
+        try await reopened.synchronize(device) { request in
+            requests.append(request)
+            switch request {
+            case .after(2):
+                return MeasurementPage(series: self.series, first: 3, latest: 3,
+                                       rows: [[self.startMS+6000, 2100, 4000]])
+            case .before(2):
+                return MeasurementPage(series: self.series, first: 1, latest: 3,
+                                       rows: [[self.startMS, 1900, 4500]])
+            default: throw URLError(.badServerResponse)
+            }
+        }
+        XCTAssertEqual(requests, [.after(2), .before(2)])
+        let combined = try await reopened.load(device, day: day)
+        XCTAssertEqual(combined.map(\.temperature), [19, 20, 21])
+    }
+
+    func testMalformedPageAndReplayNeverAdvanceCursor() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let device = UUID()
+        let store = MeasurementStore(root: root)
+        let encoded = Data(#"{"series":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","first":1,"latest":1,"rows":[[1800000000000,-125,0]]}"#.utf8)
+        let first = try JSONDecoder().decode(MeasurementPage.self, from: encoded)
+        try await store.synchronize(device) { _ in first }
+        for bad in [first, MeasurementPage(series: series, first: 2, latest: 2, rows: [[startMS, 0, -1]]),
+                    MeasurementPage(series: series, first: 3, latest: 3, rows: [[startMS, 0, 0]]),
+                    MeasurementPage(series: series, first: 2, latest: 2, rows: [[]])] {
+            do {
+                try await store.synchronize(device) { request in
+                    XCTAssertEqual(request, .after(1))
+                    return bad
+                }
+                XCTFail("Invalid page")
+            } catch {}
+        }
+        let rows = try await store.load(device, day: day)
+        XCTAssertEqual(rows.map(\.temperature), [-1.25])
+        XCTAssertTrue(MeasurementRequest.newest.query.isEmpty)
+        XCTAssertEqual(MeasurementRequest.after(1).query, [URLQueryItem(name: "after", value: "1")])
+        XCTAssertEqual(MeasurementRequest.before(8).query, [URLQueryItem(name: "before", value: "8")])
+    }
+
+    func testCrossMidnightAndRecreatedCloudArchive() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let device = UUID()
+        let store = MeasurementStore(root: root)
+        await store.record(try sensor(-2, 44, 2200), device: device, received: day.start.addingTimeInterval(1))
+        try await store.synchronize(device) { _ in
+            MeasurementPage(series: self.series, first: 1, latest: 1, rows: [[self.startMS-1100, -200, 4400]])
+        }
+        let updated = String(repeating: "b", count: 32)
+        try await store.synchronize(device) { request in
+            if request == .after(1) { return MeasurementPage(series: updated, first: 0, latest: 1, rows: []) }
+            guard request == .newest else { throw URLError(.badServerResponse) }
+            return MeasurementPage(series: updated, first: 1, latest: 1, rows: [[self.startMS+3000, 500, 5600]])
+        }
+        let old = try await store.load(device, day: DateInterval(start: day.start.addingTimeInterval(-86400), duration: 86400))
+        let new = try await store.load(device, day: day)
+        XCTAssertEqual(old.map(\.temperature), [-2])
+        XCTAssertEqual(new.map(\.temperature), [5])
+    }
 }

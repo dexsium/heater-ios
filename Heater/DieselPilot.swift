@@ -168,6 +168,7 @@ struct DieselPilotAPI: HeaterAPI {
         return route.status
     }
     let measurements = MeasurementStore()
+    let downloads = MeasurementDownloads()
     func commandRoute(_ device: SavedDevice) async throws -> CommandRoute {
         let route = try await resolveRoute(device)
         if let sample = route.status.sht31 {
