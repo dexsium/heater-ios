@@ -36,7 +36,8 @@ import SwiftUI
             layout: layout, deviceName: "Демо", state: running ? "Работает" : "В режиме ожидания",
             online: true, local: false, climate: climate, exchanger: running ? "226 °C" : nil,
             controls: controls, grid: grid, voltage: running ? "12,6 В" : "13,0 В",
-            fault: .clear, openFaultGuide: {}, back: {}, settings: {}, openHistory: {}, notice: { EmptyView() },
+            fault: .clear, openFaultGuide: {}, back: {}, settings: {}, openHistory: {},
+            recordingText: recording, notice: { EmptyView() },
             power: {
                 Button(running ? "Остановить отопитель" : "Запустить отопитель") {}
                     .buttonStyle(DashboardPowerStyle(layout: layout, stop: running))
