@@ -34,27 +34,10 @@ struct DashboardBackdrop: View {
     static let bottom = Color(red: 0.018, green: 0.048, blue: 0.09)
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Self.top,
-                Color(red: 0.022, green: 0.059, blue: 0.105), Color(red: 0.036, green: 0.092, blue: 0.153),
-                Self.bottom], startPoint: .top, endPoint: .bottom)
-            Canvas { context, size in
-                context.scaleBy(x: size.width / 899, y: size.height / 1748)
-                let glow = Gradient(colors: [Color.blue.opacity(0.014), Color.blue.opacity(0.075),
-                                             Color(red: 0.25, green: 0.41, blue: 0.71).opacity(0.49)])
-                var plume = Path()
-                plume.move(to: CGPoint(x: 280, y: 744))
-                plume.addCurve(to: CGPoint(x: 640, y: 635), control1: CGPoint(x: 491, y: 724),
-                               control2: CGPoint(x: 469, y: 660))
-                plume.addCurve(to: CGPoint(x: 899, y: 596), control1: CGPoint(x: 770, y: 618),
-                               control2: CGPoint(x: 830, y: 646))
-                context.stroke(plume, with: .color(.blue.opacity(0.32)), lineWidth: 1.4)
-                plume.addCurve(to: CGPoint(x: 650, y: 759), control1: CGPoint(x: 844, y: 649),
-                               control2: CGPoint(x: 782, y: 655))
-                context.fill(plume, with: .linearGradient(glow, startPoint: CGPoint(x: 625, y: 741),
-                                                          endPoint: CGPoint(x: 606, y: 616)))
-            }
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        LinearGradient(colors: [Self.top,
+            Color(red: 0.022, green: 0.059, blue: 0.105), Color(red: 0.036, green: 0.092, blue: 0.153),
+            Self.bottom], startPoint: .top, endPoint: .bottom)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
