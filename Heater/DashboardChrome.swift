@@ -217,7 +217,7 @@ struct DashboardWeatherButton: View {
 
     private var symbol: String {
         guard weather.temperature != nil else {
-            return weather.place == nil ? "mappin.and.ellipse" : "cloud.slash"
+            return weather.place == nil ? "mappin.and.ellipse" : "exclamationmark.icloud"
         }
         return weather.symbol
     }
@@ -236,11 +236,11 @@ struct DashboardWeatherButton: View {
         let u = layout.x
         let scale: CGFloat = textSize.isAccessibilitySize ? 1.6 : (textSize >= .xxLarge ? 1.3 : 1)
         let compact = diameter < 170
-        let width = min(486 * u, max(118, diameter * 0.765) * scale)
+        let width = min(486 * u, max(125, diameter * 0.765) * scale)
         let icon: CGFloat = compact ? 19 : 49 * u
         let shape = RoundedRectangle(cornerRadius: layout.radius, style: .continuous)
         return Button(action: action) {
-            HStack(spacing: compact ? 7 : 23 * u) {
+            HStack(spacing: compact ? 6 : 19 * u) {
                 Group {
                     if weather.loading {
                         ProgressView().controlSize(.small).tint(.white)
@@ -261,10 +261,11 @@ struct DashboardWeatherButton: View {
                     }
                     Text(verbatim: subtitle)
                         .font(.system(size: max(10, 21 * u) * scale))
+                        .minimumScaleFactor(0.93)
                         .truncationMode(.tail)
                 }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, compact ? 7 : 24 * u).padding(.vertical, 4)
+            .padding(.horizontal, compact ? 7 : 19 * u).padding(.vertical, 4)
             .frame(width: width, alignment: .leading)
             .frame(minHeight: 78 * u)
             .background { DashboardGlass(layout: layout) }

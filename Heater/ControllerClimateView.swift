@@ -30,17 +30,14 @@ struct DashboardClimateView: View {
                                            weather: weather, action: onWeather)
                     if weather.temperature != nil, let source = URL(string: "https://open-meteo.com/") {
                         Link(destination: source) {
-                            HStack(spacing: 3) {
-                                Text("Open-Meteo")
-                                Image(systemName: "arrow.up.right")
-                            }
-                            .font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
-                            .foregroundStyle(DashboardLayout.hint)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+                            Image(systemName: "info.circle")
+                                .font(.subheadline)
+                                .foregroundStyle(DashboardLayout.hint.opacity(0.82))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .padding(.leading, 48 * u)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                         .accessibilityLabel("Источник погоды Open-Meteo")
                         .accessibilityIdentifier("dashboardWeatherSource")
                     }

@@ -65,7 +65,7 @@ struct WeatherReading: Codable, Equatable, Sendable {
         case 95: return ("cloud.bolt.rain.fill", "Гроза")
         case 96, 99: return ("cloud.hail.fill", "Гроза с градом")
         case 97: return ("cloud.bolt.rain.fill", "Сильная гроза")
-        default: return ("questionmark.circle", "Погодные условия неизвестны")
+        default: return ("cloud", "Погодные условия неизвестны")
         }
     }
 }
