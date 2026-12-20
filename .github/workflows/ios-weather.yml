@@ -5,6 +5,8 @@ on:
     branches: [work/secure-wifi-setup]
     paths:
       - 'Heater/*Weather*.swift'
+      - 'Heater/ControllerClimateView.swift'
+      - 'Heater/DashboardChrome.swift'
       - 'HeaterTests/Weather*.swift'
       - 'HeaterUITests/Weather*.swift'
       - '.github/workflows/ios-weather.yml'

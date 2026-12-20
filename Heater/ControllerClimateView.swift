@@ -28,19 +28,6 @@ struct DashboardClimateView: View {
                 GridRow {
                     DashboardWeatherButton(layout: layout, diameter: diameter,
                                            weather: weather, action: onWeather)
-                    if weather.temperature != nil, let source = URL(string: "https://open-meteo.com/") {
-                        Link(destination: source) {
-                            Image(systemName: "info.circle")
-                                .font(.subheadline)
-                                .foregroundStyle(DashboardLayout.hint.opacity(0.82))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .accessibilityLabel("Источник погоды Open-Meteo")
-                        .accessibilityIdentifier("dashboardWeatherSource")
-                    }
                 }
             }
             GridRow {

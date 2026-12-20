@@ -278,6 +278,11 @@ struct DashboardWeatherButton: View {
         .accessibilityValue(Text(verbatim: spokenValue))
         .accessibilityHint("Открыть погоду и выбрать город")
         .accessibilityIdentifier("dashboardWeather")
+        .contextMenu {
+            if weather.temperature != nil, let url = URL(string: "https://open-meteo.com/") {
+                Link("Источник погоды — Open-Meteo", destination: url)
+            }
+        }
     }
 }
 
