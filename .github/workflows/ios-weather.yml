@@ -76,7 +76,17 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
+      - name: Test settings navigation before collecting screenshots
+        timeout-minutes: 12
+        run: |
+          xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -parallel-testing-enabled NO -only-testing:HeaterUITests/SettingsTileTests CODE_SIGNING_ALLOWED=NO
+      - name: Test weather navigation and the whole device card
+        if: "!cancelled() && steps.boot.outcome == 'success'"
+        timeout-minutes: 10
+        run: |
+          xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -parallel-testing-enabled NO -only-testing:HeaterUITests/WeatherTests -only-testing:HeaterUITests/MaintenanceTests/testDeviceCardOpensFromGapAndPadding CODE_SIGNING_ALLOWED=NO
       - name: Capture connection states and Dynamic Type
+        if: "!cancelled() && steps.boot.outcome == 'success'"
         timeout-minutes: 14
         run: |
           set -euo pipefail
@@ -134,11 +144,6 @@ jobs:
             Screens/Settings.png
             Screens/LargerText.png
           if-no-files-found: error
-      - name: Check settings navigation, the two weather destinations and the whole device card
-        if: "!cancelled() && steps.boot.outcome == 'success'"
-        timeout-minutes: 24
-        run: |
-          xcodebuild test-without-building -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -parallel-testing-enabled NO -only-testing:HeaterUITests/SettingsTileTests -only-testing:HeaterUITests/WeatherTests -only-testing:HeaterUITests/MaintenanceTests/testDeviceCardOpensFromGapAndPadding CODE_SIGNING_ALLOWED=NO
       - name: Clean up the temporary simulator
         timeout-minutes: 3
         if: always() && env.SIMULATOR_ID != ''
