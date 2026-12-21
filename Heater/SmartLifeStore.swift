@@ -20,6 +20,12 @@ final class SmartLifeStore: ObservableObject {
         var rawUnits = false
     }
 
+    @Published var plugs: [String: SmartLifePlugState] = [:]
+    @Published var energy: [String: SmartLifeEnergySnapshot] = [:]
+    var plugClient: (any SmartLifeServing)? { service }
+    var plugNamespace: UUID? { link?.namespace }
+    var plugDefaults: UserDefaults = .standard
+
     private let vault: any SmartLifeSaving
     private let makeClient: (SmartLifeAccount) -> any SmartLifeServing
     private var service: (any SmartLifeServing)?
@@ -48,7 +54,7 @@ final class SmartLifeStore: ObservableObject {
     }
 
     private static let storageFailure = "Не удалось открыть связку ключей. Разблокируйте iPhone и повторите."
-    private static func message(_ error: Error) -> String {
+    static func message(_ error: Error) -> String {
         if let message = (error as? LocalizedError)?.errorDescription, !(error is URLError) {
             return message
         }
@@ -112,6 +118,8 @@ final class SmartLifeStore: ObservableObject {
         listError = nil
         detail = Detail()
         schemas.removeAll()
+        plugs.removeAll()
+        energy.removeAll()
     }
 
     private func accept(_ newDevices: [SmartLifeDevice], for link: SmartLifeLink) {
@@ -122,6 +130,9 @@ final class SmartLifeStore: ObservableObject {
             detail = Detail()
         }
         schemas = schemas.filter { ids.contains($0.key) }
+        let sockets = Set(cleaned.filter(\.isPlug).map(\.id))
+        plugs = plugs.filter { sockets.contains($0.key) }
+        energy = energy.filter { sockets.contains($0.key) }
         if cleaned.map(\.id) != devices.map(\.id) ||
             zip(cleaned, devices).contains(where: {
                 $0.0.name != $0.1.name || $0.0.category != $0.1.category || $0.0.productName != $0.1.productName

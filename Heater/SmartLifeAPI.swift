@@ -10,6 +10,11 @@ actor SmartLifeAPI: SmartLifeServing {
     private var tokenRequest: Task<String, Error>?
     private var listRequest: Task<[SmartLifeDevice], Error>?
     private var linkedIDs: Set<String>?
+    private var plugs = [String: Bool]()
+    private var plugSchemas = [String: SmartLifePlugSchema]()
+    private var schemaRequests = [String: Task<SmartLifePlugSchema, Error>]()
+    private var catalogRevision = UUID()
+    private var pendingWrites = Set<String>()
     private var useCursor = false
 
     private static let session: URLSession = {
@@ -36,6 +41,11 @@ actor SmartLifeAPI: SmartLifeServing {
         guard account.isValid else { throw Failure.credentials }
         if let listRequest { return try await listRequest.value }
         linkedIDs = nil
+        plugs.removeAll()
+        plugSchemas.removeAll()
+        catalogRevision = UUID()
+        for request in schemaRequests.values { request.cancel() }
+        schemaRequests.removeAll()
         let task = Task { try await self.loadDevices() }
         listRequest = task
         defer { listRequest = nil }
@@ -66,6 +76,9 @@ actor SmartLifeAPI: SmartLifeServing {
         }
         try Task.checkCancellation()
         linkedIDs = Set(devices.map(\.id))
+        for device in devices where device.category.lowercased() == "cz" {
+            plugs[device.id] = device.online == true
+        }
         return devices
     }
 
@@ -115,8 +128,66 @@ actor SmartLifeAPI: SmartLifeServing {
 
     func specifications(id: String) async throws -> [SmartLifeSpecification] {
         try await requireLinked(id)
+        if plugs[id] != nil { return try await plugSchema(id: id).status }
         let result: Specification = try await authorized("/v1.0/iot-03/devices/\(id)/specification")
         return result.status
+    }
+
+    func plugSchema(id: String) async throws -> SmartLifePlugSchema {
+        try Task.checkCancellation()
+        try await requireLinked(id)
+        guard plugs[id] != nil else { throw Failure.notLinked }
+        if let schema = plugSchemas[id] { return schema }
+        // The dashboard and the energy graph can request the same metadata together.
+        if let request = schemaRequests[id] { return try await request.value }
+        let revision = catalogRevision
+        let task = Task<SmartLifePlugSchema, Error> {
+            let result: Specification = try await self.authorized("/v1.0/iot-03/devices/\(id)/specification")
+            guard revision == self.catalogRevision else { throw Failure.notLinked }
+            let schema = SmartLifePlugSchema(status: result.status, functions: result.functions ?? [])
+            self.plugSchemas[id] = schema
+            return schema
+        }
+        schemaRequests[id] = task
+        defer { if revision == catalogRevision { schemaRequests[id] = nil } }
+        return try await task.value
+    }
+
+    func plugGET<T: Decodable>(id: String, path: String) async throws -> T {
+        guard Self.validID(id), SmartLifeEnergyPeriod.permits(path: path, id: id) else {
+            throw Failure.notLinked
+        }
+        try await requireLinked(id)
+        guard plugs[id] != nil else { throw Failure.notLinked }
+        return try await authorized(path)
+    }
+
+    func sendPlug(id: String, command: SmartLifePlugCommand) async throws {
+        try await requireLinked(id)
+        guard plugs[id] == true else { throw Failure.offline }
+        guard pendingWrites.insert(id).inserted else { throw Failure.pending }
+        defer { pendingWrites.remove(id) }
+        let schema = try await plugSchema(id: id)
+        guard schema.allows(command) else { throw Failure.unsupported }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let body = try encoder.encode(["commands": [command]])
+        let access = try await accessToken()
+        // A catalog refresh can remove this device while fetching the schema or token.
+        guard plugs[id] == true, plugSchemas[id] == schema else { throw Failure.offline }
+        let accepted: Bool
+        do {
+            // A timeout may happen after a relay changed state. Never replay a POST.
+            accepted = try await perform("/v1.0/iot-03/devices/\(id)/commands", token: access, body: body)
+        } catch let rejected as Rejection {
+            if rejected.reason == .expired, token?.value == access { token = nil }
+            throw rejected
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw Failure.unconfirmed
+        }
+        guard accepted else { throw Failure.commandRefused }
     }
 
     private func requireLinked(_ id: String) async throws {
@@ -136,7 +207,7 @@ actor SmartLifeAPI: SmartLifeServing {
             try Task.checkCancellation()
             let access = try await accessToken()
             do {
-                return try await get(path, token: access)
+                return try await perform(path, token: access)
             } catch let rejected as Rejection where rejected.reason == .expired {
                 if attempt == 1 { throw rejected }
                 if token?.value == access { token = nil }
@@ -150,7 +221,7 @@ actor SmartLifeAPI: SmartLifeServing {
         if let tokenRequest { return try await tokenRequest.value }
         let task = Task<String, Error> {
             let started = Date()
-            let result: Token = try await self.get("/v1.0/token?grant_type=1", token: nil)
+            let result: Token = try await self.perform("/v1.0/token?grant_type=1", token: nil)
             guard (1...4096).contains(result.access_token.utf8.count),
                   result.access_token.utf8.allSatisfy({ (33...126).contains($0) }),
                   result.expire_time > 0 else { throw Failure.invalidResponse }
@@ -162,14 +233,19 @@ actor SmartLifeAPI: SmartLifeServing {
         return try await task.value
     }
 
-    private func get<T: Decodable>(_ path: String, token: String?) async throws -> T {
+    private func perform<T: Decodable>(_ path: String, token: String?, body: Data? = nil) async throws -> T {
         try Task.checkCancellation()
         guard let url = URL(string: "https://\(account.region.host)\(path)") else { throw Failure.invalidResponse }
         let timestamp = String(Int64(Date().timeIntervalSince1970 * 1000))
         let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let signature = Self.signature(account: account, token: token, timestamp: timestamp, nonce: nonce, path: path)
+        let signature = Self.signature(account: account, token: token, timestamp: timestamp, nonce: nonce,
+                                       path: path, body: body)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
-        request.httpMethod = "GET"
+        request.httpMethod = body == nil ? "GET" : "POST"
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         request.setValue(account.clientID, forHTTPHeaderField: "client_id")
@@ -197,6 +273,8 @@ actor SmartLifeAPI: SmartLifeServing {
         else if path.hasPrefix("/v1.0/users/") { stage = .account }
         else if path.hasPrefix("/v1.2/") { stage = .catalog }
         else if path.hasSuffix("/specification") { stage = .schema }
+        else if body != nil { stage = .command }
+        else if path.contains("/statistics/") { stage = .statistics }
         else { stage = .readings }
 
         func rejected(_ reason: Failure, code: Int? = nil) -> Rejection {
@@ -225,10 +303,12 @@ actor SmartLifeAPI: SmartLifeServing {
         return value
     }
 
-    // Tuya signs the exact sorted, percent-encoded path. Both body and signed headers are empty.
-    static func signature(account: SmartLifeAccount, token: String?, timestamp: String, nonce: String, path: String) -> String {
-        let emptyHash = SHA256.hash(data: Data()).map { String(format: "%02x", $0) }.joined()
-        let message = account.clientID + (token ?? "") + timestamp + nonce + "GET\n\(emptyHash)\n\n\(path)"
+    // Hash exactly the bytes passed to URLSession. No additional headers are signed.
+    static func signature(account: SmartLifeAccount, token: String?, timestamp: String, nonce: String,
+                          path: String, body: Data? = nil) -> String {
+        let hash = SHA256.hash(data: body ?? Data()).map { String(format: "%02x", $0) }.joined()
+        let method = body == nil ? "GET" : "POST"
+        let message = account.clientID + (token ?? "") + timestamp + nonce + "\(method)\n\(hash)\n\n\(path)"
         let key = SymmetricKey(data: Data(account.secret.utf8))
         let digest = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)
         return digest.map { String(format: "%02X", $0) }.joined()
@@ -269,6 +349,16 @@ actor SmartLifeAPI: SmartLifeServing {
     }
     private struct Specification: Decodable {
         let status: [SmartLifeSpecification]
+        let functions: [SmartLifeSpecification]?
+
+        private enum CodingKeys: CodingKey { case status, functions }
+
+        init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            status = try data.decode([SmartLifeSpecification].self, forKey: .status)
+            // An unrecognized command schema must not break read-only measurements.
+            functions = try? data.decode([SmartLifeSpecification].self, forKey: .functions)
+        }
     }
 
     private struct Envelope<T: Decodable>: Decodable {
@@ -293,6 +383,8 @@ actor SmartLifeAPI: SmartLifeServing {
         case catalog = "Список IoT Core"
         case readings = "Показания"
         case schema = "Параметры устройства"
+        case command = "Управление розеткой"
+        case statistics = "Расход энергии"
     }
 
     private struct Rejection: LocalizedError {
@@ -309,7 +401,15 @@ actor SmartLifeAPI: SmartLifeServing {
         var errorDescription: String? {
             let reference = code.map { "код \($0)" } ?? "HTTP \(http)"
             let hint: String
-            if reason == .access && stage == .token {
+            if reason == .access && stage == .command {
+                hint = "Проверьте право управления этой розеткой в проекте Tuya."
+            } else if reason == .access && stage == .statistics {
+                hint = "Проверьте доступ проекта Tuya к статистике устройства."
+            } else if stage == .command && reason == .expired {
+                hint = "Сеанс Tuya истёк. Обновите показания розетки."
+            } else if stage == .command && [Failure.network, .incompatible, .invalidResponse].contains(reason) {
+                hint = Failure.unconfirmed.errorDescription ?? ""
+            } else if reason == .access && stage == .token {
                 hint = "Проверьте доступ проекта к управлению авторизационными токенами и выбранный центр данных."
             } else if reason == .incompatible && stage == .token {
                 hint = "Tuya вернула неожиданный формат ответа при входе."
@@ -324,6 +424,7 @@ actor SmartLifeAPI: SmartLifeServing {
         case credentials, expired, clock, access, subscription, notLinked, busy, network
         case invalidResponse, incompatible, tooManyPages, provider
         case secret, clientID, signature, syncing, restrictedIP, region, quota
+        case offline, pending, unsupported, commandRefused, unconfirmed
 
         static func tuya(_ code: Int) -> Failure {
             switch code {
@@ -347,6 +448,11 @@ actor SmartLifeAPI: SmartLifeServing {
 
         var errorDescription: String? {
             switch self {
+            case .offline: return "Розетка недоступна. Обновите список устройств."
+            case .pending: return "Дождитесь ответа на предыдущую команду."
+            case .unsupported: return "Эта настройка недоступна для данной розетки."
+            case .commandRefused: return "Tuya отклонила команду розетке."
+            case .unconfirmed: return "Не удалось подтвердить команду. Обновите показания и проверьте состояние розетки."
             case .secret: return "Tuya отклонила Client Secret. Скопируйте его из Overview того же проекта."
             case .clientID: return "Tuya не распознала Client ID. Проверьте проект и центр данных."
             case .signature: return "Tuya отклонила подпись запроса. Проверьте, что Client ID и Client Secret скопированы из одного проекта."
