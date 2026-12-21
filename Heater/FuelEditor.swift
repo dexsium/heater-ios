@@ -159,10 +159,10 @@ struct FuelEditor: View {
     }
 
     @ViewBuilder private var refill: some View {
-        if let capacity = draft.report.capacity, let balance = draft.report.balance {
+        if let space = draft.refillSpace, let balance = draft.report.balance {
             Section {
                 LabeledContent("Остаток по расчёту", value: FuelNumbers.liters(balance))
-                LabeledContent("Свободно", value: FuelNumbers.liters(max(0, Double(capacity) - balance)))
+                LabeledContent("Свободно", value: FuelNumbers.liters(space))
                 field("Добавлено", $draft.amount, "л")
                 if let add = draft.change?.amount {
                     LabeledContent("После заправки", value: FuelNumbers.liters(balance + Double(add)))

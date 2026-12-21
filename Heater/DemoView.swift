@@ -121,7 +121,9 @@ struct DemoView: View {
             // The simulator gallery uses a separate process for each state.
             // Show history over the power page, keeping the normal navigation stack.
             .task {
-                guard page == .power, ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard") else { return }
+                let arguments = ProcessInfo.processInfo.arguments
+                guard page == .power, arguments.contains("-ui-preview-dashboard"),
+                      arguments.contains("-ui-history-screenshot") else { return }
                 try? await Task.sleep(for: .milliseconds(650))
                 if !Task.isCancelled { showHistory = true }
             }

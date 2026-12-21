@@ -59,6 +59,8 @@ final class DashboardFuelTests: XCTestCase {
         XCTAssertEqual(DashboardFuel(remaining: 0.001, capacity: nil).withRate(300).runtime, "Осталось меньше минуты")
         XCTAssertEqual(DashboardFuel(remaining: 0.25, capacity: nil).withRate(300).runtime, "Хватит примерно на 50 мин")
         XCTAssertEqual(DashboardFuel.demo.withRate(300).runtime, "Хватит примерно на 8 ч")
+        XCTAssertEqual(DashboardFuel(remaining: 2.050, capacity: 5).withRate(300).runtime, "Хватит примерно на 6 ч 50 мин")
+        XCTAssertEqual(DashboardFuel(remaining: 2.04999, capacity: 5).withRate(300).runtime, "Хватит примерно на 6 ч 49 мин")
     }
 
     func testWireVolumesAndDemoAreIndependent() throws {

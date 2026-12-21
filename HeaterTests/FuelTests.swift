@@ -241,6 +241,8 @@ final class FuelTests: XCTestCase {
         tank.threshold = "6"
         XCTAssertNil(tank.change)
         var refill = FuelDraft(report: report, mode: .refill)
+        XCTAssertEqual(refill.refillSpace, 2949)
+        XCTAssertEqual(FuelNumbers.liters(try XCTUnwrap(refill.refillSpace)), "2,949 л")
         refill.amount = "2,950"
         XCTAssertNil(refill.change)
         refill.amount = "2.949"

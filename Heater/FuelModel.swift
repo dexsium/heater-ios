@@ -162,6 +162,13 @@ struct FuelDraft {
         adjustBalance = report.balance == nil
     }
 
+    // Only offer the volume that fits and can be entered at 0.001 L precision.
+    var refillSpace: Double? {
+        guard let total = report.capacity, let existing = report.balance,
+              existing.isFinite, existing >= 0 else { return nil }
+        return max(0, Double(total) - existing).rounded(.down)
+    }
+
     var change: FuelChange? {
         switch mode {
         case .rates:
@@ -188,9 +195,8 @@ struct FuelDraft {
             }
             return update
         case .refill:
-            guard let total = report.capacity, let existing = report.balance,
-                  let add = FuelNumbers.parse(amount, range: 1...1_000_000),
-                  existing + Double(add) <= Double(total) + 1e-7 else { return nil }
+            guard let space = refillSpace, let add = FuelNumbers.parse(amount, range: 1...1_000_000),
+                  Double(add) <= space else { return nil }
             return FuelChange(revision: report.revision, action: "refill", amount: add)
         }
     }

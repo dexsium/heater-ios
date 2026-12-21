@@ -7,7 +7,7 @@ settings:
     SWIFT_VERSION: '5.0'
     IPHONEOS_DEPLOYMENT_TARGET: '27.0'
     MARKETING_VERSION: '0.23.1'
-    CURRENT_PROJECT_VERSION: '85'
+    CURRENT_PROJECT_VERSION: '86'
 targets:
   Heater:
     type: application

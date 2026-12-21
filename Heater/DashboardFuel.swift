@@ -22,8 +22,10 @@ struct DashboardFuel: Equatable {
               let rate, rate > 0 else { return result }
         // Use the unrounded balance. Rounding litres first loses up to 50 ml.
         let minutes = remaining * 60_000 / Double(rate)
-        guard minutes.isFinite, minutes < Double(Int.max) else { return result }
-        let total = Int(minutes)
+        // Preserve an exact minute when division roundoff put it just below the boundary.
+        let adjusted = minutes + 2 * minutes.ulp
+        guard adjusted.isFinite, adjusted < Double(Int.max) else { return result }
+        let total = Int(adjusted)
         let hours = total / 60
         let rest = total % 60
         let duration = hours > 0 ? "\(hours) ч" + (rest > 0 ? " \(rest) мин" : "")
