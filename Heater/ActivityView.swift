@@ -164,10 +164,6 @@ struct ActivityView: View {
                         Label("За эти сутки сохранилась только часть данных.", systemImage: "clock")
                             .font(.footnote).foregroundStyle(.orange)
                     }
-                    if let credit = day.journalSeconds, credit > 0 {
-                        Text("В том числе по журналу · \(HeaterActivity.Hours.clock(credit))")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
                 } else if matching == nil && data.daily != nil && warning == nil {
                     ProgressView("Получаем данные за сутки")
                 } else {
@@ -177,6 +173,14 @@ struct ActivityView: View {
                 if pinnedDay == nil && data.hours?.awaitingStatus == true {
                     Label("Ждём свежий статус. Показано последнее сохранённое время.", systemImage: "clock")
                         .font(.footnote).foregroundStyle(.orange)
+                }
+            }
+            if let day, let credit = day.journalSeconds, credit > 0 {
+                VStack(alignment: .leading, spacing: 5) {
+                    LabeledContent("По журналу · оценка", value: HeaterActivity.Hours.clock(credit))
+                        .monospacedDigit()
+                    Text("Уже входит в итог за выбранные сутки и за всё время. Не влияет на расход топлива и разбивку по этапам.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             LabeledContent("Моточасы за всё время",
@@ -213,16 +217,7 @@ struct ActivityView: View {
         LabeledContent("Запуски с прошивки 31", value: String(hours.starts))
         if hours.legacy > 0 {
             LabeledContent("До перехода на счётчик пульта", value: FuelNumbers.duration(Double(hours.legacy)))
-        }
-        if hours.legacy > 0 || (hours.journalSeconds ?? 0) > 0 {
             LabeledContent("По счётчику пульта", value: HeaterActivity.Hours.clock(hours.measuredMilliseconds / 1000))
-        }
-        if let credit = hours.journalSeconds, credit > 0 {
-            VStack(alignment: .leading, spacing: 5) {
-                LabeledContent("По журналу · оценка", value: HeaterActivity.Hours.clock(credit))
-                Text("Включено в моточасы один раз. Не распределяется по этапам, мощности и расходу топлива.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
         }
         HStack {
             Label("Синхронизация", systemImage: "arrow.triangle.2.circlepath")

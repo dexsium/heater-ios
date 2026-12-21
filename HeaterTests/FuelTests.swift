@@ -70,6 +70,7 @@ final class FuelTests: XCTestCase {
         XCTAssertEqual(day.starts, 1)
         XCTAssertEqual(day.gaps, 1)
         XCTAssertEqual(day.running, 3)
+        XCTAssertEqual(day.journalSeconds, 4)
         // 3,950 с работы и 1,950 с остальных фаз дают 5 полных секунд.
         XCTAssertEqual(day.cycleSeconds, 7 + 5 + 4)
         XCTAssertEqual(activity.hours?.cycleSeconds, 7360)
@@ -79,10 +80,14 @@ final class FuelTests: XCTestCase {
     func testDailyCycleWithoutJournalOrRuns() throws {
         let data = Data("""
             {"seconds":4200,"revision":0,"points":[],"events":[],"jobs":[],
+             "hours":{"legacy":0,"running":4200,"starts":2,"gaps":3,"stored":true,
+             "at":1800000000,"journalSeconds":90,"milliseconds":{"H3":4200000}},
              "daily":{"start":1799964000,"end":1800050400,"partial":false,"legacy":0,
              "running":0,"starts":0,"gaps":0,"milliseconds":{}}}
             """.utf8)
-        let day = try XCTUnwrap(JSONDecoder().decode(HeaterActivity.self, from: data).daily)
+        let activity = try JSONDecoder().decode(HeaterActivity.self, from: data)
+        let day = try XCTUnwrap(activity.daily)
+        XCTAssertEqual(activity.hours?.cycleSeconds, 4290)
         XCTAssertFalse(day.partial)
         XCTAssertNil(day.journalSeconds)
         XCTAssertEqual(day.cycleSeconds, 0)
