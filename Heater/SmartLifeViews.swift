@@ -242,15 +242,45 @@ struct SmartLifeSetup: View {
                 .font(.headline)
             Text("Каждое устройство появится своей карточкой на экране «Мои устройства». Можно смотреть показания без подключения к отопителю.")
             DisclosureGroup("Как получить доступ") {
-                Text("1. Откройте Tuya Developer на компьютере. В разделе Cloud создайте проект Smart Home. Выберите центр данных для своего региона и подключите IoT Core и Smart Home Basic Service.")
+                Text("1. Откройте Tuya Developer на компьютере. Откройте Cloud → Create Cloud Project. В поле «Метод разработки» выберите «Умный дом» (Smart Home). Подключите IoT Core, управление авторизационными токенами и Smart Home Basic Service.")
                 Text("2. В проекте откройте Devices → Link App Account → Add App Account → Tuya App Account Authorization.")
                 Text("3. В Smart Life на iPhone нажмите «+», отсканируйте QR-код с компьютера и подтвердите доступ. Выберите Automatic Link. Проверьте список All Devices.")
                 Text("4. Скопируйте UID из списка подключённых аккаунтов. Client ID и Client Secret находятся в Overview → Authorization Key.")
                 Link("Инструкция Tuya", destination: URL(string: "https://developer.tuya.com/en/docs/developer/apply-cloud-api-key?id=Kff30z8sv62ah")!)
-                Link("Открыть Tuya Developer", destination: URL(string: "https://platform.tuya.com/")!)
+                Link("Открыть Tuya Developer", destination: URL(string: "https://platform.tuya.com/cloud/")!)
             }
         } footer: {
             Text("Для личного проекта Tuya. Проверьте условия и срок доступа облачных сервисов в консоли. Пароль Smart Life здесь не нужен.")
+        }
+    }
+
+    private func input(_ title: String, value: Binding<String>, secure: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(verbatim: title).font(.subheadline)
+                Spacer()
+                if !value.wrappedValue.isEmpty {
+                    Text("\(value.wrappedValue.count) симв.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                if secure {
+                    SecureField("Введите или вставьте", text: value)
+                        .accessibilityLabel(Text(verbatim: title))
+                } else {
+                    TextField("Введите или вставьте", text: value)
+                        .accessibilityLabel(Text(verbatim: title))
+                }
+                PasteButton(payloadType: String.self) { strings in
+                    if let first = strings.first {
+                        value.wrappedValue = first.trimmingCharacters(in: .whitespacesAndNewlines)
+                        failure = nil
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .accessibilityLabel(Text(verbatim: "Вставить \(title)"))
+                .fixedSize()
+            }
         }
     }
 
@@ -260,16 +290,16 @@ struct SmartLifeSetup: View {
                 ForEach(SmartLifeRegion.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
             }
             Group {
-                TextField("Client ID", text: $clientID)
-                SecureField("Client Secret", text: $secret)
-                TextField("UID аккаунта Smart Life", text: $uid)
+                input("Client ID", value: $clientID)
+                input("Client Secret", value: $secret, secure: true)
+                input("UID аккаунта Smart Life", value: $uid)
             }
             .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
             .privacySensitive()
         } header: {
             Text("Доступ Tuya")
         } footer: {
-            Text("Выберите тот же центр данных, что в проекте. Ключи хранятся в связке ключей только на этом iPhone. Запросы идут напрямую в Tuya.")
+            Text("Выберите тот же центр, в котором видны устройства в All Devices. Используйте кнопку копирования Client Secret. Кнопка вставки заменяет всё поле. Ключи сохраняются только в связке ключей этого iPhone. Запросы идут напрямую в Tuya.")
         }.disabled(store.importing)
         Section {
             if store.importing { ProgressView("Получаем список…") }

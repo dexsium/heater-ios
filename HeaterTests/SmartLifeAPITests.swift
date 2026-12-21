@@ -177,7 +177,8 @@ final class SmartLifeAPITests: XCTestCase {
     }
 
     func testRejectsInvalidUnlinkedAndRemovedIDsBeforeReading() async throws {
-        let replies = SmartLifeReplies([token, single, #"{"success":true,"result":[]}"#])
+        let replies = SmartLifeReplies([token, single, #"{"success":true,"result":[]}"#,
+            #"{"success":true,"result":{"list":[],"has_more":false}}"#])
         let api = client(replies)
         for id in ["", "..", "../lamp", "lamp?query", "%2F", "lamp\n"] {
             do {
@@ -197,7 +198,7 @@ final class SmartLifeAPITests: XCTestCase {
             XCTFail("Removed device accepted")
         } catch {}
         let requests = await replies.requests
-        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.count, 4)
         XCTAssertFalse(requests.contains { $0.url?.path.contains("/iot-03/") == true })
     }
 
@@ -217,5 +218,80 @@ final class SmartLifeAPITests: XCTestCase {
         }
         let attempts = await replies.requests
         XCTAssertEqual(attempts.count, 1)
+    }
+
+    func testTokenFailureReportsStageAndCodeWithoutRetryOrCredentials() async {
+        for code in [1001, 1004, 1005, 1008, 1010, 1106, 1112, 1114, 2007, 28841105, 99999] {
+            let replies = SmartLifeReplies([
+                #"{"success":false,"code":"\#(code)","msg":"exampleSensitiveData","result":false}"#
+            ])
+            do {
+                _ = try await client(replies).devices()
+                XCTFail("Unexpected success")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("Вход в Tuya · код \(code)"))
+                XCTAssertFalse(error.localizedDescription.contains("exampleSensitiveData"))
+                XCTAssertFalse(error.localizedDescription.contains("Проверьте Client ID, Client Secret"))
+            }
+            let requests = await replies.requests
+            XCTAssertEqual(requests.count, 1)
+        }
+    }
+
+    func testHTTPForbiddenWithoutResponseBodyDoesNotBlameSecret() async {
+        let api = SmartLifeAPI(account: account) { request in
+            (Data(), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
+        }
+        do {
+            _ = try await api.devices()
+            XCTFail("Unexpected success")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Вход в Tuya · HTTP 403"))
+            XCTAssertFalse(error.localizedDescription.contains("Client Secret"))
+        }
+    }
+
+    func testNumericStringTokenLifetimeAndEmptyHomeUseSameLinkedUID() async throws {
+        for first in [#"{"success":true,"result":[]}"#, #"{"success":false,"code":2002}"#] {
+            let replies = SmartLifeReplies([
+                #"{"success":true,"result":{"access_token":"sampletoken","expire_time":"7200"}}"#,
+                first, #"{"success":true,"result":{"list":[{"id":"a"},{"id":"b"}],"has_more":false}}"#
+            ])
+            let devices = try await client(replies).devices()
+            XCTAssertEqual(devices.map(\.id), ["a","b"])
+            let requests = await replies.requests
+            XCTAssertEqual(requests.count, 3)
+            XCTAssertTrue(requests.last?.url?.query?.contains("source_id=ay123&source_type=tuyaUser") == true)
+        }
+    }
+
+    func testBadTokenJSONAndListSignatureAreDifferentStages() async {
+        for (input, message) in [
+            ([#"{"success":true,"result":{"expire_time":1}}"#], "Вход в Tuya · HTTP 200"),
+            ([token, #"{"success":false,"code":1004}"#], "Список Smart Life · код 1004"),
+            ([token, denied, denied], "Список IoT Core · код 28841105")
+        ] {
+            do {
+                _ = try await client(SmartLifeReplies(input)).devices()
+                XCTFail("Unexpected success")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(message), "\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func testMaskedSecretCannotBeSent() async {
+        let replies = SmartLifeReplies([])
+        for masked in ["*********", "xxx•••", "●●●", "＊＊＊"] {
+            let invalid = SmartLifeAccount(region: .centralEurope, clientID: "test", secret: masked, uid: "test")
+            XCTAssertTrue(invalid.validationError?.contains("скрывающие") == true)
+            let api = SmartLifeAPI(account: invalid) { try await replies.send($0) }
+            do {
+                _ = try await api.devices()
+                XCTFail("Mask accepted")
+            } catch {}
+        }
+        let requests = await replies.requests
+        XCTAssertTrue(requests.isEmpty)
     }
 }

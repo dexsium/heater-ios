@@ -36,11 +36,22 @@ struct SmartLifeAccount: Codable, Equatable, Sendable {
     let secret: String
     let uid: String
 
-    var isValid: Bool {
+    var isValid: Bool { validationError == nil }
+
+    var validationError: String? {
         let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
-        return [clientID, uid].allSatisfy {
-            (1...128).contains($0.utf8.count) && $0.unicodeScalars.allSatisfy(safe.contains)
-        } && (1...256).contains(secret.utf8.count) && secret.utf8.allSatisfy { (33...126).contains($0) }
+        for (name, value) in [("Client ID", clientID), ("UID", uid)] {
+            if !(1...128).contains(value.utf8.count) || !value.unicodeScalars.allSatisfy(safe.contains) {
+                return "Проверьте поле \(name). Скопируйте значение без подписи и пробелов."
+            }
+        }
+        if ["***", "•••", "●●●", "＊＊＊"].contains(where: { secret.contains($0) }) {
+            return "Вместо Client Secret вставлены скрывающие его символы. Используйте кнопку копирования в Overview."
+        }
+        guard (1...256).contains(secret.utf8.count), secret.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            return "Проверьте поле Client Secret. Возможны пробелы или невидимые символы."
+        }
+        return nil
     }
 }
 

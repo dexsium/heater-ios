@@ -47,12 +47,22 @@ actor SmartLifeAPI: SmartLifeServing {
     private func loadDevices() async throws -> [SmartLifeDevice] {
         // The Smart Home endpoint includes status. Some projects only grant IoT Core.
         // Both endpoints must always be scoped to the same linked Smart Life UID.
-        let devices: [SmartLifeDevice]
-        do {
-            devices = try await pages(cursor: useCursor)
-        } catch let failure as Failure where !useCursor && (failure == .access || failure == .incompatible) {
+        var devices: [SmartLifeDevice]
+        if useCursor {
             devices = try await pages(cursor: true)
-            useCursor = true
+        } else {
+            do {
+                devices = try await pages(cursor: false)
+            } catch let rejected as Rejection where rejected.canUseIoTCore {
+                devices = try await pages(cursor: true)
+                useCursor = true
+            }
+            // Some Smart Home projects return an empty first page even when
+            // IoT Core lists devices. Never broaden the request to all accounts.
+            if !useCursor && devices.isEmpty {
+                devices = try await pages(cursor: true)
+                useCursor = !devices.isEmpty
+            }
         }
         try Task.checkCancellation()
         linkedIDs = Set(devices.map(\.id))
@@ -122,12 +132,13 @@ actor SmartLifeAPI: SmartLifeServing {
     }
 
     private func authorized<T: Decodable>(_ path: String) async throws -> T {
-        for _ in 0...1 {
+        for attempt in 0...1 {
             try Task.checkCancellation()
             let access = try await accessToken()
             do {
                 return try await get(path, token: access)
-            } catch Failure.expired {
+            } catch let rejected as Rejection where rejected.reason == .expired {
+                if attempt == 1 { throw rejected }
                 if token?.value == access { token = nil }
             }
         }
@@ -139,12 +150,7 @@ actor SmartLifeAPI: SmartLifeServing {
         if let tokenRequest { return try await tokenRequest.value }
         let task = Task<String, Error> {
             let started = Date()
-            let result: Token
-            do {
-                result = try await self.get("/v1.0/token?grant_type=1", token: nil)
-            } catch let failure as Failure where failure == .access || failure == .incompatible || failure == .expired {
-                throw Failure.credentials
-            }
+            let result: Token = try await self.get("/v1.0/token?grant_type=1", token: nil)
             guard (1...4096).contains(result.access_token.utf8.count),
                   result.access_token.utf8.allSatisfy({ (33...126).contains($0) }),
                   result.expire_time > 0 else { throw Failure.invalidResponse }
@@ -186,22 +192,37 @@ actor SmartLifeAPI: SmartLifeServing {
         }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.url == url else { throw Failure.invalidResponse }
+        let stage: Stage
+        if token == nil { stage = .token }
+        else if path.hasPrefix("/v1.0/users/") { stage = .account }
+        else if path.hasPrefix("/v1.2/") { stage = .catalog }
+        else if path.hasSuffix("/specification") { stage = .schema }
+        else { stage = .readings }
+
+        func rejected(_ reason: Failure, code: Int? = nil) -> Rejection {
+            Rejection(stage: stage, reason: reason, code: code, http: http.statusCode)
+        }
+        let decoder = JSONDecoder()
+        guard data.count <= 2_097_152 else { throw rejected(.invalidResponse) }
+        // Decode only the numeric error identifier. Tuya's free text may
+        // contain account information. An HTTP failure can carry a Tuya code.
+        let payload = try? decoder.decode(Envelope<T>.self, from: data)
+        if let failure = payload, !failure.success, let code = failure.code,
+           (1...999_999_999).contains(code) {
+            throw rejected(Failure.tuya(code), code: code)
+        }
         switch http.statusCode {
         case 200: break
-        case 401: throw Failure.expired
-        case 403: throw Failure.access
-        case 404, 405: throw Failure.incompatible
-        case 429: throw Failure.busy
-        default: throw Failure.network
+        case 401: throw rejected(token == nil ? .access : .expired)
+        case 403: throw rejected(.access)
+        case 404, 405: throw rejected(.incompatible)
+        case 429: throw rejected(.busy)
+        default: throw rejected(.network)
         }
-        guard !data.isEmpty, data.count <= 2_097_152 else { throw Failure.invalidResponse }
-        do {
-            return try JSONDecoder().decode(Envelope<T>.self, from: data).result
-        } catch let failure as Failure {
-            throw failure
-        } catch {
-            throw Failure.invalidResponse
-        }
+        guard let envelope = payload else { throw rejected(.invalidResponse) }
+        guard envelope.success else { throw rejected(.provider) }
+        guard let value = envelope.result else { throw rejected(.incompatible) }
+        return value
     }
 
     // Tuya signs the exact sorted, percent-encoded path. Both body and signed headers are empty.
@@ -216,6 +237,22 @@ actor SmartLifeAPI: SmartLifeServing {
     private struct Token: Decodable {
         let access_token: String
         let expire_time: Int
+
+        private enum CodingKeys: CodingKey { case access_token, expire_time }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            access_token = try fields.decode(String.self, forKey: .access_token)
+            if let seconds = try? fields.decode(Int.self, forKey: .expire_time) {
+                expire_time = seconds
+            } else {
+                let text = try fields.decode(String.self, forKey: .expire_time)
+                guard let seconds = Int(text) else {
+                    throw DecodingError.dataCorruptedError(forKey: .expire_time, in: fields,
+                                                           debugDescription: "Invalid token lifetime")
+                }
+                expire_time = seconds
+            }
+        }
     }
 
     // Deliberately omit keys, IP addresses, coordinates and other unrelated device fields.
@@ -235,37 +272,88 @@ actor SmartLifeAPI: SmartLifeServing {
     }
 
     private struct Envelope<T: Decodable>: Decodable {
-        let result: T
+        let result: T?
+        let success: Bool
+        let code: Int?
+
         private enum CodingKeys: CodingKey { case success, code, result }
 
         init(from decoder: Decoder) throws {
             let data = try decoder.container(keyedBy: CodingKeys.self)
-            guard try data.decode(Bool.self, forKey: .success) else {
-                let code = (try? data.decode(Int.self, forKey: .code))
-                    ?? Int((try? data.decode(String.self, forKey: .code)) ?? "") ?? -1
-                switch code {
-                case 1001, 1004, 1005, 1008: throw Failure.credentials
-                case 1010, 1011, 1012: throw Failure.expired
-                case 1013: throw Failure.clock
-                case 1106, 28841101, 28841102, 28841105, 28841106, 60009001: throw Failure.access
-                case 1108, 2012: throw Failure.incompatible
-                case 1110, 1111, 1113, 1199, 28841004, 28841104: throw Failure.busy
-                case 28841001, 28841002, 28841003, 28841103: throw Failure.subscription
-                case 2002, 2006, 2010: throw Failure.notLinked
-                default: throw Failure.provider
-                }
+            success = try data.decode(Bool.self, forKey: .success)
+            code = (try? data.decode(Int.self, forKey: .code))
+                ?? Int((try? data.decode(String.self, forKey: .code)) ?? "")
+            result = success ? (try? data.decode(T.self, forKey: .result)) : nil
+        }
+    }
+
+    private enum Stage: String {
+        case token = "Вход в Tuya"
+        case account = "Список Smart Life"
+        case catalog = "Список IoT Core"
+        case readings = "Показания"
+        case schema = "Параметры устройства"
+    }
+
+    private struct Rejection: LocalizedError {
+        let stage: Stage
+        let reason: Failure
+        let code: Int?
+        let http: Int
+
+        var canUseIoTCore: Bool {
+            stage == .account && (reason == .access || reason == .incompatible ||
+                [2002, 28841101, 28841102, 28841106].contains(code ?? 0))
+        }
+
+        var errorDescription: String? {
+            let reference = code.map { "код \($0)" } ?? "HTTP \(http)"
+            let hint: String
+            if reason == .access && stage == .token {
+                hint = "Проверьте доступ проекта к управлению авторизационными токенами и выбранный центр данных."
+            } else if reason == .incompatible && stage == .token {
+                hint = "Tuya вернула неожиданный формат ответа при входе."
+            } else {
+                hint = reason.errorDescription ?? "Запрос отклонён."
             }
-            guard let value = try? data.decode(T.self, forKey: .result) else { throw Failure.incompatible }
-            result = value
+            return "\(stage.rawValue) · \(reference). \(hint)"
         }
     }
 
     private enum Failure: LocalizedError {
         case credentials, expired, clock, access, subscription, notLinked, busy, network
         case invalidResponse, incompatible, tooManyPages, provider
+        case secret, clientID, signature, syncing, restrictedIP, region, quota
+
+        static func tuya(_ code: Int) -> Failure {
+            switch code {
+            case 1001: return .secret
+            case 1004: return .signature
+            case 1005, 1008: return .clientID
+            case 1010, 1011, 1012: return .expired
+            case 1013: return .clock
+            case 1106, 28841105, 60009001: return .access
+            case 1108, 2012: return .incompatible
+            case 1110, 1111, 1113, 1199: return .busy
+            case 1112: return .syncing
+            case 1114: return .restrictedIP
+            case 2007: return .region
+            case 28841004, 28841104: return .quota
+            case 28841001...28841003, 28841101...28841103, 28841106: return .subscription
+            case 2002, 2006, 2010: return .notLinked
+            default: return .provider
+            }
+        }
 
         var errorDescription: String? {
             switch self {
+            case .secret: return "Tuya отклонила Client Secret. Скопируйте его из Overview того же проекта."
+            case .clientID: return "Tuya не распознала Client ID. Проверьте проект и центр данных."
+            case .signature: return "Tuya отклонила подпись запроса. Проверьте, что Client ID и Client Secret скопированы из одного проекта."
+            case .syncing: return "Tuya ещё синхронизирует аккаунт. Повторите импорт немного позже."
+            case .restrictedIP: return "Сеть iPhone не входит в список разрешённых IP-адресов проекта Tuya."
+            case .region: return "Проверьте регион сети и центр данных привязанного аккаунта Tuya."
+            case .quota: return "Исчерпан лимит запросов Tuya. Проверьте квоту проекта."
             case .credentials: return "Проверьте Client ID, Client Secret и центр обработки данных проекта Tuya."
             case .expired: return "Сеанс Tuya завершён. Повторите подключение."
             case .clock: return "Проверьте дату и время на iPhone и повторите запрос."

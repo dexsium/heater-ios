@@ -63,7 +63,7 @@ final class SmartLifeStore: ObservableObject {
     // Test a replacement in isolation. A failed import must not overwrite
     // either the previous keychain record or its cards.
     func connect(_ account: SmartLifeAccount) async -> String? {
-        guard account.isValid else { return "Проверьте Client ID, Client Secret и UID. Пробелов внутри значений быть не должно." }
+        if let problem = account.validationError { return problem }
         guard !importing else { return "Импорт уже идёт." }
         let ticket = UUID()
         importID = ticket
