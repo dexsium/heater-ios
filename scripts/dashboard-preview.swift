@@ -13,6 +13,9 @@ import SwiftUI
         precondition(FuelTint.at(0.10) == FuelTint(red: 240, green: 68, blue: 68))
         precondition(FuelTint.at(0) == FuelTint.at(0.10))
         precondition(DashboardFuel.demo.fraction == 0.48 && DashboardFuel.liters(2.4) == "2,4 л")
+        precondition(DashboardFuel.milliliters(2.4) == "2400 мл")
+        precondition(DashboardFuel.demo.withRate(500).runtime == "Хватит примерно на 4 ч 48 мин")
+        precondition(DashboardFuel.unknown.withRate(500).runtime == nil)
         let amber = FuelTint.at(0.48)
         precondition(amber.red == 255 && abs(amber.green - 185.84) < 0.01 && abs(amber.blue - 85.84) < 0.01)
         precondition(DashboardFuel.unknown.fraction == nil && DashboardFuel.unknown.warning == nil)
@@ -29,7 +32,11 @@ import SwiftUI
         for (name, fuel) in levels {
             try sample("Fuel" + name, CGSize(width: 375, height: 647), fuel: fuel)
         }
-        try sample("FuelNarrow", CGSize(width: 320, height: 548))
+        try sample("FuelNarrow", CGSize(width: 320, height: 600))
+        try sample("FuelTime", CGSize(width: 393, height: 759), running: true, manual: true,
+                   fuel: DashboardFuel.demo.withRate(500))
+        try sample("FuelReserve", CGSize(width: 393, height: 759), running: true, manual: true,
+                   fuel: DashboardFuel(remaining: 0.325, capacity: 5, uncertain: true).withRate(300))
         try sample("Portrait", CGSize(width: 443.5, height: 798))
         try sample("Recording", CGSize(width: 430, height: 839), running: true, recording: "Запись V1 · 02:59")
         try sample("RecordingCompact", CGSize(width: 375, height: 647), recording: "Сохраняем запись V1…")
@@ -85,7 +92,7 @@ import SwiftUI
                                   manual: Bool = false, missing: Bool = false, cold: Bool = false, degrees: Double = 10,
                                   recording: String? = nil, weather: DashboardWeather? = nil,
                                   textSize: DynamicTypeSize = .large, fuel: DashboardFuel = .demo) throws {
-        let layout = DashboardLayout(size: size, recording: recording != nil)
+        let layout = DashboardLayout(size: size, recording: recording != nil, fuelLines: fuel.detailLines)
         let reference = weather != nil && running && manual
         let sensor = ControllerClimate(temperature: cold ? -18.5 : degrees, humidity: cold ? 89.6 : 46, ageMs: 0)
         let climate = DashboardClimate(controller: missing ? nil : sensor, room: reference ? 16 : (cold || missing ? -12 : 0))

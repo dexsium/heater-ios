@@ -201,7 +201,7 @@ struct DemoView: View {
     @ViewBuilder private var demoContent: some View {
         if page.dashboard {
             GeometryReader { proxy in
-                let layout = DashboardLayout(size: proxy.size)
+                let layout = DashboardLayout(size: proxy.size, fuelLines: demoFuel.detailLines)
                 dashboard(layout)
                     .overlay(alignment: .top) { if !previewCapture { demoBanner.padding(.top, layout.header - 6) } }
             }
@@ -217,6 +217,10 @@ struct DemoView: View {
     }
 
     private var running: Bool { page == .running || page == .power }
+    private var demoFuel: DashboardFuel {
+        if page == .noResponse { return .unknown }
+        return DashboardFuel.demo.withRate(running ? 300 : nil)
+    }
     private var demoFaultState: HeaterFaultState {
         switch page {
         case .noResponse: return .unavailable
@@ -249,7 +253,7 @@ struct DemoView: View {
             layout: layout, deviceName: name, state: dashboardStatus, online: true, local: false,
             climate: DashboardClimate(controller: fresh ? sensor : nil, room: fresh ? (idle ? 0 : 9) : nil),
             exchanger: fresh && !idle ? "126 °C" : nil,
-            fuel: fresh ? .demo : .unknown,
+            fuel: demoFuel,
             controls: settingsControls(layout), grid: grid,
             voltage: fresh ? (idle ? "13,0 В" : "12,6 В") : nil,
             fault: demoFaultState, openFaultGuide: { showFaultGuide = true },

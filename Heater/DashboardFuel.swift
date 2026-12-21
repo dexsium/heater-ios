@@ -7,6 +7,43 @@ struct DashboardFuel: Equatable {
     let capacity: Double?
     let low: Bool
     let uncertain: Bool
+    var lastKnown: Date?
+    private(set) var runtime: String?
+
+    var detailLines: Int {
+        let warningLines = warning != nil && remaining != nil ? 1 : 0
+        return warningLines + (runtime != nil || lastKnown != nil ? 1 : 0)
+    }
+
+    func withRate(_ rate: Int?) -> Self {
+        var result = self
+        result.runtime = nil
+        guard lastKnown == nil, let remaining, remaining > 0,
+              let rate, rate > 0 else { return result }
+        // Use the unrounded balance. Rounding litres first loses up to 50 ml.
+        let minutes = remaining * 60_000 / Double(rate)
+        guard minutes.isFinite, minutes < Double(Int.max) else { return result }
+        let total = Int(minutes)
+        let hours = total / 60
+        let rest = total % 60
+        let duration = hours > 0 ? "\(hours) ч" + (rest > 0 ? " \(rest) мин" : "")
+                                  : (total > 0 ? "\(rest) мин" : "меньше минуты")
+        if total == 0 {
+            result.runtime = "Осталось меньше минуты"
+        } else {
+            result.runtime = (uncertain ? "По оценке до " : "Хватит примерно на ") + duration
+        }
+        return result
+    }
+
+    static func milliliters(_ value: Double) -> String {
+        FuelNumbers.volumePair(value * 1000).milliliters
+    }
+
+    var lastKnownText: String? {
+        guard let lastKnown else { return nil }
+        return "Данные на " + lastKnown.formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "ru_RU")))
+    }
 
     static let unknown = DashboardFuel(remaining: nil, capacity: nil)
     static let demo = DashboardFuel(remaining: 2.4, capacity: 5)
@@ -54,12 +91,14 @@ struct DashboardFuel: Equatable {
         if let remaining {
             let total = capacity.map { " из " + amount($0) } ?? ""
             parts.append("Расчётный остаток " + amount(remaining) + total)
+            parts.append(Self.milliliters(remaining).replacingOccurrences(of: "< ", with: "меньше "))
         } else {
             parts.append("Остаток неизвестен")
             if let capacity { parts.append("Объём бака " + amount(capacity)) }
         }
         if uncertain { parts.append("Часть расхода неизвестна, остаток может быть завышен") }
         if let warning { parts.append(warning) }
+        if let detail = lastKnownText ?? runtime { parts.append(detail) }
         return parts.joined(separator: ". ")
     }
 }

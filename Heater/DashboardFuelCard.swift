@@ -79,6 +79,17 @@ struct DashboardFuelCard: View {
                     .foregroundStyle(fuel.remaining == 0 ? red : amber)
                     .padding(.top, 6 * u)
             }
+            if let detail = fuel.lastKnownText ?? fuel.runtime {
+                Label {
+                    Text(verbatim: detail)
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: fuel.lastKnown == nil ? "clock" : "clock.arrow.circlepath")
+                }
+                .font(.system(size: max(12, 28 * scale)))
+                .foregroundStyle(fuel.lastKnown == nil ? DashboardLayout.hint : amber)
+                .padding(.top, 6 * u)
+            }
             if let level = fuel.fraction {
                 FuelLevelBar(level: level)
                     .frame(height: max(4, 10 * u))
@@ -121,10 +132,12 @@ struct DashboardFuelCard: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 12 * layout.x) {
                     remaining(liters)
+                    milliliters(liters)
                     capacity
                 }.fixedSize()
                 VStack(alignment: .leading, spacing: 2) {
                     remaining(liters)
+                    milliliters(liters)
                     capacity
                 }
             }
@@ -147,6 +160,12 @@ struct DashboardFuelCard: View {
             .font(.system(size: 37 * scale, weight: .semibold).monospacedDigit())
             .foregroundStyle(value == 0 ? red : Color.white)
             .lineLimit(1).minimumScaleFactor(0.7)
+    }
+
+    private func milliliters(_ value: Double) -> some View {
+        Text(verbatim: "(" + DashboardFuel.milliliters(value) + ")")
+            .font(.system(size: max(11, 25 * scale)).monospacedDigit())
+            .foregroundStyle(DashboardLayout.hint)
     }
 
     @ViewBuilder private var capacity: some View {

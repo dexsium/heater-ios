@@ -20,6 +20,28 @@ struct FuelReport: Decodable {
     let current: String?
     let currentRateMlPerHour: Int?
     let periods, details: [String: FuelUsage]
+    // Already deducted from balance by the server. Absent on older releases.
+    var recoveredMl: Double? = nil
+    var missingRates: [String]? = nil
+
+    var recoveryNote: String? {
+        guard let recoveredMl, recoveredMl.isFinite, recoveredMl > 0 else { return nil }
+        let amount = recoveredMl < 0.5 ? "меньше 1 мл" : "примерно " + FuelNumbers.volumePair(recoveredMl).milliliters
+        return "В расчёт включено " + amount + " по восстановленным интервалам H1–H6 с момента ручной установки остатка."
+    }
+
+    var uncertaintyNote: String? {
+        guard uncertain else { return nil }
+        let missing = Set(missingRates ?? [])
+        let names = Self.phases.filter { missing.contains($0) && rates[$0] == nil }
+            .map { "«" + Self.title($0) + "»" }
+        var text = "Часть расхода неизвестна. Остаток может быть завышен."
+        if !names.isEmpty {
+            text += " В разделе «Калибровка» укажите расход для " + names.joined(separator: ", ") + "."
+            text += " Калибровка повлияет только на будущие расчёты."
+        }
+        return text + " Сверьте остаток в разделе «Бак и цена»."
+    }
 
     static let levels = (1...6).map { "H\($0)" }
     static let phases = levels + ["START", "AUTO"]
@@ -93,6 +115,18 @@ enum FuelNumbers {
     static func liters(_ ml: Double) -> String {
         if ml > 0 && ml < 0.5 { return "< 0,001 л" }
         return format(ml / 1000) + " л"
+    }
+
+    /// Both labels use the same rounded millilitre. Keep the original
+    /// server value for calculations, refills and calibration.
+    static func volumePair(_ ml: Double, perHour: Bool = false) -> (liters: String, milliliters: String) {
+        guard ml.isFinite, ml >= 0 else { return ("—", "") }
+        let suffix = perHour ? "/ч" : ""
+        if ml > 0 && ml < 0.5 {
+            return ("< 0,001 л" + suffix, "< 1 мл" + suffix)
+        }
+        let rounded = ml == 0 ? 0.0 : ml.rounded()
+        return (liters(rounded) + suffix, format(rounded, digits: 0) + " мл" + suffix)
     }
 
     static func duration(_ seconds: Double) -> String {

@@ -5,6 +5,9 @@ on:
     branches: [work/secure-wifi-setup]
     paths:
       - 'Heater/Dashboard*.swift'
+      - 'Heater/Fuel*.swift'
+      - 'HeaterTests/DashboardFuelTests.swift'
+      - 'HeaterTests/FuelTests.swift'
       - 'Heater/ControllerClimateView.swift'
       - 'Heater/ComponentIcon.swift'
       - 'Heater/IndicatorTile.swift'
@@ -25,7 +28,7 @@ jobs:
         run: |
           xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
             Heater/DashboardChrome.swift Heater/DashboardPanel.swift Heater/ControllerClimateView.swift \
-            Heater/DashboardFuel.swift Heater/DashboardFuelCard.swift \
+            Heater/DashboardFuel.swift Heater/DashboardFuelCard.swift Heater/FuelModel.swift \
             Heater/ControllerClimate.swift Heater/ComponentIcon.swift Heater/IndicatorTile.swift \
             Heater/DeviceConnection.swift Heater/DeviceTelemetry.swift Heater/AdaptiveVerticalScroll.swift \
             scripts/dashboard-preview.swift -o "$RUNNER_TEMP/dashboard"
@@ -35,3 +38,25 @@ jobs:
           name: dashboard-samples
           path: Preview/*.png
           if-no-files-found: error
+      - name: Test fuel accounting, dashboard and selected heater in isolation
+        run: |
+          set -euo pipefail
+          PKG="$RUNNER_TEMP/FuelTests"
+          SRC="$PKG/Sources/Heater"
+          mkdir -p "$SRC" "$PKG/Tests/HeaterTests"
+          cp Heater/{DashboardChrome,DashboardPanel,ControllerClimateView,DashboardFuel,DashboardFuelStore,DashboardFuelCard,FuelModel,ControllerClimate,ComponentIcon,IndicatorTile,DeviceConnection,DeviceTelemetry,AdaptiveVerticalScroll}.swift "$SRC/"
+          # The following files also contain iOS-only cloud, notification and screen code.
+          sed '/^extension CloudDeviceStatus/,$d' Heater/DualV1.swift > "$SRC/DualV1.swift"
+          sed '/^struct ActivityView:/,$d' Heater/ActivityView.swift > "$SRC/Activity.swift"
+          sed '/^@MainActor final class HeaterNotifications/,$d' Heater/HeaterNotifications.swift > "$SRC/NoticeKind.swift"
+          sed '/^@MainActor final class NotificationInbox/,$d' Heater/NotificationInbox.swift > "$SRC/NoticeClassifier.swift"
+          cp HeaterTests/{DashboardFuelTests,FuelTests}.swift "$PKG/Tests/HeaterTests/"
+          cat > "$PKG/Package.swift" <<'SWIFT'
+          // swift-tools-version:5.10
+          import PackageDescription
+          let package = Package(name: "FuelTests", platforms: [.macOS(.v14)], targets: [
+              .target(name: "Heater"),
+              .testTarget(name: "HeaterTests", dependencies: ["Heater"])
+          ])
+          SWIFT
+          swift test --package-path "$PKG"

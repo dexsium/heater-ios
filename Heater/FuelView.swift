@@ -3,6 +3,7 @@ import SwiftUI
 struct FuelView: View {
     @EnvironmentObject private var store: HeaterStore
     @Environment(\.scenePhase) private var scene
+    @Environment(\.dynamicTypeSize) private var typeSize
     let device: SavedDevice
     @State private var report: FuelReport?
     @State private var editor: FuelEdit?
@@ -86,6 +87,32 @@ struct FuelView: View {
         Text(text).font(.footnote).foregroundStyle(DashboardLayout.hint).fixedSize(horizontal: false, vertical: true)
     }
 
+    private func volume(_ ml: Double, font: Font = .body, prefix: String = "", perHour: Bool = false) -> some View {
+        let pair = FuelNumbers.volumePair(ml, perHour: perHour)
+        let primary = Text(verbatim: prefix + pair.liters).font(font)
+        let secondary = Text(verbatim: pair.milliliters).font(.footnote).foregroundStyle(DashboardLayout.hint)
+        let spoken = (prefix + pair.liters + (pair.milliliters.isEmpty ? "" : ", или " + pair.milliliters))
+            .replacingOccurrences(of: "< ", with: "меньше ")
+            .replacingOccurrences(of: "≈ ", with: "примерно ")
+            .replacingOccurrences(of: "/ч", with: " в час")
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                primary
+                if !pair.milliliters.isEmpty {
+                    Text("·").foregroundStyle(DashboardLayout.hint)
+                    secondary
+                }
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+                primary
+                if !pair.milliliters.isEmpty { secondary }
+            }
+        }
+        .monospacedDigit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: spoken))
+    }
+
     private func tank(_ data: FuelReport) -> some View {
         card {
             HStack {
@@ -96,7 +123,10 @@ struct FuelView: View {
             }
             if let capacity = data.capacity, let balance = data.balance {
                 let fraction = min(1, max(0, balance / Double(capacity)))
-                HStack(spacing: 18) {
+                let layout = typeSize >= .xxLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                    : AnyLayout(HStackLayout(spacing: 18))
+                layout {
                     ZStack {
                         Circle().stroke(.white.opacity(0.1), lineWidth: 8)
                         Circle().trim(from: 0, to: CGFloat(fraction))
@@ -107,19 +137,21 @@ struct FuelView: View {
                     }.frame(width: 83, height: 83).padding(5)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Остаток по расчёту").font(.subheadline).foregroundStyle(DashboardLayout.hint)
-                        Text(FuelNumbers.liters(balance)).font(.system(.title, design: .rounded, weight: .bold))
-                            .lineLimit(1).minimumScaleFactor(0.65).monospacedDigit()
-                        note("из " + FuelNumbers.liters(Double(capacity)))
+                        volume(balance, font: .system(.title, design: .rounded, weight: .bold))
+                        volume(Double(capacity), font: .footnote, prefix: "из ")
+                            .foregroundStyle(DashboardLayout.hint)
                     }
                 }
                 if data.low {
                     Label("Мало топлива", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
-                if data.uncertain {
-                    Text("Часть расхода неизвестна. Остаток может быть завышен. Уточните его в разделе «Бак и цена».")
-                        .foregroundStyle(.orange).font(.footnote)
-                } else if warning == nil, let hours = data.hoursLeft {
-                    LabeledContent("При таком расходе", value: "≈ " + FuelNumbers.duration(hours * 3600))
+                if let recovery = data.recoveryNote { note(recovery) }
+                if let uncertainty = data.uncertaintyNote {
+                    Text(uncertainty).foregroundStyle(.orange).font(.footnote)
+                }
+                if warning == nil, let key = data.current, FuelReport.levels.contains(key) || key == "AUTO",
+                   let time = DashboardFuel(report: data).withRate(data.currentRate).runtime {
+                    Label(time, systemImage: "clock").font(.subheadline).monospacedDigit()
                 }
                 if data.autoUsed { note("В остатке учтён средний расход штатного AUTO.") }
                 Button { editor = .refill } label: {
@@ -143,9 +175,8 @@ struct FuelView: View {
             if warning == nil, let key = data.current {
                 LabeledContent(FuelReport.title(key)) {
                     if let rate = data.currentRate {
-                        Text((key == "AUTO" || key == "H1" && data.currentRateMlPerHour != nil ? "≈ " : "")
-                             + FuelNumbers.format(Double(rate) / 1000) + " л/ч")
-                            .font(.title3.bold()).monospacedDigit()
+                        let estimated = key == "AUTO" || key == "H1" && data.currentRateMlPerHour != nil
+                        volume(Double(rate), font: .title3.bold(), prefix: estimated ? "≈ " : "", perHour: true)
                     } else { Text("—").foregroundStyle(.secondary) }
                 }
                 if key == "AUTO" {
@@ -181,13 +212,17 @@ struct FuelView: View {
             if let entry = data.periods[period] {
                 Text(periodName(data)).font(.subheadline).foregroundStyle(DashboardLayout.hint)
                 if entry.seconds > 0 || entry.gaps > 0 {
-                    Text(entry.known > 0 ? FuelNumbers.liters(entry.ml) : "Нет расчёта")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
+                    let totalFont = Font.system(.largeTitle, design: .rounded, weight: .bold)
+                    if entry.known > 0 {
+                        volume(entry.ml, font: totalFont)
+                    } else {
+                        Text("Нет расчёта").font(totalFont)
+                    }
                     if entry.partial {
                         Text("Итог неполный").foregroundStyle(.orange).font(.subheadline.bold())
                     }
                     if let average = entry.average {
-                        LabeledContent("Среднее за учтённое время", value: FuelNumbers.format(average / 1000) + " л/ч")
+                        LabeledContent("Среднее за учтённое время") { volume(average, perHour: true) }
                     }
                     if entry.pricedMl > 0 {
                         LabeledContent(entry.partialPrice ? "Стоимость части топлива" : "Стоимость",
@@ -197,7 +232,7 @@ struct FuelView: View {
                     if entry.missing > 0.000001 {
                         LabeledContent("Без расчёта", value: FuelNumbers.duration(entry.missing)).foregroundStyle(.orange)
                     }
-                    if entry.gaps > 0 { note("Были перерывы в связи. Время без телеметрии пропущено.") }
+                    if entry.gaps > 0 { note("Нет подтверждения для части периода. Расход за это время в итог не вошёл.") }
                     if entry.autoSeconds > 0 {
                         note("Штатный AUTO · \(FuelNumbers.duration(entry.autoSeconds)). Литры учитываются только при заданном среднем расходе AUTO.")
                     }
@@ -233,7 +268,9 @@ struct FuelView: View {
             ForEach(FuelReport.phases + ["UNKNOWN"], id: \.self) { key in
                 if let item = data.details[key], item.seconds > 0 {
                     VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent(FuelReport.title(key), value: item.known > 0 ? FuelNumbers.liters(item.ml) : "—")
+                        LabeledContent(FuelReport.title(key)) {
+                            if item.known > 0 { volume(item.ml) } else { Text("—") }
+                        }
                         HStack {
                             note(FuelNumbers.duration(item.seconds))
                             if item.missing > 0.000001 {

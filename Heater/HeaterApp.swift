@@ -255,15 +255,17 @@ struct Dashboard: View {
                 GeometryReader { proxy in
                     let _ = heartbeat
                     let recording = store.recordingTimer(for: device)?.label()
-                    let layout = DashboardLayout(size: proxy.size, recording: recording != nil)
                     let status = store.moduleOnline ? store.status : nil
+                    let tank = fuel.value(for: device, status: status)
+                    let layout = DashboardLayout(size: proxy.size, recording: recording != nil,
+                                                 fuelLines: tank.detailLines)
                     let indicators = HeaterIndicators(status)
                     DashboardPanel(
                         layout: layout, deviceName: device.name, state: title,
                         online: store.moduleOnline, local: store.moduleOnline && store.localRoute,
                         climate: DashboardClimate(status: status),
                         exchanger: status?.validCaseTemperature == nil ? nil : status?.caseTemperatureText,
-                        fuel: fuel.value(for: device),
+                        fuel: tank,
                         controls: controls(layout, device),
                         grid: DashboardGrid(layout: layout, pump: indicators.pump, fan: indicators.fan,
                                             glowPlug: indicators.glowPlug, purge: indicators.purge),
