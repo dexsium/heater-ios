@@ -45,6 +45,7 @@ struct DeviceList: View {
     @State private var showingDemo = false
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewSensor = false
+    @State private var previewPlugPage: String?
     @State private var previewWeather = false
     @State private var previewSettings = false
     #endif
@@ -84,7 +85,15 @@ struct DeviceList: View {
                 #if targetEnvironment(simulator)
                 if arguments.contains("-ui-smartlife") && arguments.contains("-ui-test-empty") {
                     if arguments.contains("-ui-smartlife-setup") { smartSetup = true }
-                    else { await smart.refresh() }
+                    else {
+                        await smart.refresh()
+                        if let page = arguments.first(where: { $0.hasPrefix("-ui-smartlife-plug") }) {
+                            await smart.readPlug(id: "previewPlug", force: true)
+                            _ = smart.setTariff(id: "previewPlug", text: "5,45")
+                            await smart.loadEnergy(id: "previewPlug", month: Date(), force: true)
+                            previewPlugPage = page
+                        }
+                    }
                     return
                 }
                 #endif
@@ -155,6 +164,13 @@ struct DeviceList: View {
                     let flags = ProcessInfo.processInfo.arguments
                     if firstID == "previewSensor" && flags.contains("-ui-smartlife-detail") && flags.contains("-ui-smartlife") {
                         previewSensor = true
+                    }
+                }
+                .navigationDestination(item: $previewPlugPage) { page in
+                    switch page {
+                    case "-ui-smartlife-plug-info": SmartLifePlugInfo(store: smart, deviceID: "previewPlug")
+                    case "-ui-smartlife-plug-chart": SmartLifeEnergyView(store: smart, deviceID: "previewPlug")
+                    default: SmartLifePlugView(store: smart, deviceID: "previewPlug")
                     }
                 }
                 .navigationDestination(isPresented: $previewSensor) {

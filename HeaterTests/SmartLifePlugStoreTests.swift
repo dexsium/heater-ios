@@ -261,10 +261,29 @@ final class SmartLifePlugStoreTests: XCTestCase {
         XCTAssertEqual(client.commands.count, 1)
     }
 
-    @MainActor func testDelayedResultsCannotCrossAccountsOrResurrectRemovedSockets() async {
+    @MainActor func testCloudAcceptanceDoesNotReplaceDeviceConfirmation() async {
+        let client = PlugTestClient()
+        let store = SmartLifeStore(vault: PlugTestVault()) { _ in client }
+        _ = await store.connect(account)
+        await store.readPlug(id: "right")
+        // The transport accepts the request, but all subsequent reads still say "off".
+        let confirmed = await store.applyPlug(id: "right", command: turnOn)
+        XCTAssertFalse(confirmed)
+        XCTAssertEqual(client.commands.map { $0.0 }, ["right"])
+        XCTAssertGreaterThan(client.reads, 1)
+        XCTAssertEqual(store.plugState("right").relay, false)
+        XCTAssertNotNil(store.plugState("right").commandIssue)
+        XCTAssertFalse(store.plugState("right").saving)
+    }
+
+    @MainActor func testDelayedResultsCannotCrossAccountsOrResurrectRemovedSockets() async throws {
+        let suite = "test.plug.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let old = PlugTestClient()
         let new = PlugTestClient()
         let store = SmartLifeStore(vault: PlugTestVault()) { $0.uid == "first" ? old : new }
+        store.plugDefaults = defaults
         _ = await store.connect(account)
         await store.readPlug(id: "left")
         let month = date(2024, 2, 1)

@@ -45,28 +45,49 @@ struct SmartLifeCards: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         ForEach(store.devices) { device in
-            NavigationLink {
-                SmartLifeDetail(store: store, deviceID: device.id)
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: device.symbol)
-                        .font(.title2).foregroundStyle(smartAccent).frame(width: 30)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: device.displayName).font(.headline)
-                            .fixedSize(horizontal: false, vertical: true)
-                        SmartLifePresence(device: device, stale: store.listError != nil || store.checked == nil)
-                        if let product = device.productName, !product.isEmpty, product != device.displayName {
-                            Text(verbatim: product).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            HStack(spacing: 0) {
+                NavigationLink {
+                    SmartLifeDetail(store: store, deviceID: device.id)
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: device.symbol)
+                            .font(.title2).foregroundStyle(smartAccent).frame(width: 30)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: device.displayName).font(.headline)
+                                .fixedSize(horizontal: false, vertical: true)
+                            SmartLifePresence(device: device, stale: store.listError != nil || store.checked == nil)
+                            if device.isPlug {
+                                let state = store.plugState(device.id)
+                                Text(verbatim: "Мощность · " + state.meter("cur_power"))
+                                    .monospacedDigit().foregroundStyle(DashboardLayout.hint).font(.subheadline)
+                                if let issue = state.commandIssue ?? state.issue {
+                                    Text(issue).font(.caption).foregroundStyle(smartAccent)
+                                }
+                            } else if let product = device.displayProductName, product != device.displayName {
+                                Text(verbatim: product).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if !device.isPlug {
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                                .padding(.trailing, 16)
                         }
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                    .multilineTextAlignment(.leading)
+                    .padding(.leading, 16).padding(.vertical, 15).frame(maxWidth: .infinity).contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                }.buttonStyle(.plain)
+                if device.isPlug {
+                    PlugPowerButton(store: store, deviceID: device.id, compact: true)
+                        .padding(.horizontal, 12)
                 }
-                .multilineTextAlignment(.leading)
-                .padding().background { HeaterCardSurface() }.contentShape(Rectangle())
-                .accessibilityElement(children: .combine)
-            }.buttonStyle(.plain)
+            }
+            .background { HeaterCardSurface() }
+            .task(id: store.checked) {
+                guard device.isPlug, store.checked != nil else { return }
+                await store.readPlug(id: device.id)
+            }
         }
     }
 }
@@ -77,16 +98,24 @@ struct SmartLifeDetail: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        if store.socket(deviceID) != nil {
+            SmartLifePlugView(store: store, deviceID: deviceID)
+        } else {
+            readingsPage
+        }
+    }
+
+    private var readingsPage: some View {
         HeaterList {
             if let device = store.devices.first(where: { $0.id == deviceID }) {
                 Section {
                     Label(device.displayName, systemImage: device.symbol).font(.headline)
                     SmartLifePresence(device: device, stale: store.listError != nil || store.checked == nil)
-                    if let product = device.productName, !product.isEmpty, product != device.displayName {
+                    if let product = device.displayProductName, product != device.displayName {
                         LabeledContent("Модель", value: product)
                     }
-                    if !device.category.isEmpty {
-                        LabeledContent("Категория Tuya", value: device.category)
+                    if let category = device.displayCategory, category != device.displayName {
+                        LabeledContent("Категория", value: category)
                     }
                     LabeledContent("Устройство", value: "…\(device.id.suffix(6))")
                 } footer: {
@@ -144,8 +173,8 @@ struct SmartLifeDetail: View {
                         Text(verbatim: row.value).monospacedDigit().fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: row.title).foregroundStyle(.secondary)
-                        Text(verbatim: row.value).monospacedDigit()
+                        Text(verbatim: row.title).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: row.value).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                     }
                 }.accessibilityElement(children: .combine)
             }
@@ -342,7 +371,7 @@ struct SmartLifeSetup: View {
         Section {
             Label("Все устройства из Smart Life", systemImage: "square.grid.2x2")
                 .font(.headline)
-            Text("Каждое устройство появится своей карточкой на экране «Мои устройства». Можно смотреть показания без подключения к отопителю.")
+            Text("Каждое устройство появится своей карточкой на экране «Мои устройства». Показания и управление совместимыми розетками доступны без подключения к отопителю.")
             DisclosureGroup("Как получить доступ") {
                 Text("1. Откройте Tuya Developer на компьютере. Откройте Cloud → Create Cloud Project. В поле «Метод разработки» выберите «Умный дом» (Smart Home). Подключите IoT Core, управление авторизационными токенами и Smart Home Basic Service.")
                 Text("2. В проекте откройте Devices → Link App Account → Add App Account → Tuya App Account Authorization.")

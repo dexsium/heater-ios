@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
       smartlifeOnly:
-        description: 'При включённом dashboard снять только три экрана Smart Life'
+        description: 'При включённом dashboard снять список, розетку, параметры и расход Smart Life'
         type: boolean
         default: false
       ota:
@@ -81,7 +81,11 @@ jobs:
           ID="$SIMULATOR_ID"
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
           pages=(smartlife smartlife-detail smartlife-setup)
-          if [[ "${{ inputs.smartlifeOnly }}" != true ]]; then pages+=(21 22 11 10 12); fi
+          if [[ "${{ inputs.smartlifeOnly }}" == true ]]; then
+            pages=(smartlife-plug smartlife-plug-info smartlife-plug-chart smartlife)
+          else
+            pages+=(21 22 11 10 12)
+          fi
           for page in "${pages[@]}"; do
             if [[ "$page" == smartlife* ]]; then
               xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \

@@ -24,17 +24,71 @@ private struct SmartLifePreviewVault: SmartLifeSaving {
     func remember(_ devices: [SmartLifeDevice], for link: SmartLifeLink) {}
 }
 
-private struct SmartLifePreviewClient: SmartLifeServing {
+private actor SmartLifePreviewClient: SmartLifeServing {
+    private var plug: [SmartLifeStatus] = [
+        .init(code: "switch_1", value: .bool(true)), .init(code: "countdown_1", value: .number(0)),
+        .init(code: "cur_power", value: .number(14825)), .init(code: "cur_voltage", value: .number(2300)),
+        .init(code: "cur_current", value: .number(6450)), .init(code: "add_ele", value: .number(245)),
+        .init(code: "fault", value: .number(0)), .init(code: "relay_status", value: .string("last")),
+        .init(code: "light_mode", value: .string("relay")), .init(code: "child_lock", value: .bool(false)),
+        .init(code: "overcharge_switch", value: .bool(true)), .init(code: "power_coe", value: .number(3500))
+    ]
+    func plugSchema(id: String) async throws -> SmartLifePlugSchema {
+        let controls: [SmartLifeSpecification] = [
+            .init(code: "switch_1", type: "Boolean"), .init(code: "child_lock", type: "Boolean"),
+            .init(code: "overcharge_switch", type: "Boolean"),
+            .init(code: "countdown_1", type: "Integer", values: #"{"min":0,"max":86400,"step":1,"scale":0,"unit":"s"}"#),
+            .init(code: "relay_status", type: "Enum", values: #"{"range":["power_on","power_off","last"]}"#),
+            .init(code: "light_mode", type: "Enum", values: #"{"range":["none","relay","pos"]}"#)
+        ]
+        let meter: [SmartLifeSpecification] = [
+            .init(code: "cur_power", type: "Integer", values: #"{"scale":1,"unit":"W"}"#),
+            .init(code: "cur_voltage", type: "Integer", values: #"{"scale":1,"unit":"V"}"#),
+            .init(code: "cur_current", type: "Integer", values: #"{"scale":0,"unit":"mA"}"#),
+            .init(code: "add_ele", type: "Integer", values: #"{"scale":3,"unit":"kWh"}"#)
+        ]
+        return SmartLifePlugSchema(status: meter + controls, functions: controls)
+    }
+    func sendPlug(id: String, command: SmartLifePlugCommand) async throws {
+        guard id == "previewPlug", let index = plug.firstIndex(where: { $0.code == command.code }) else {
+            throw URLError(.unsupportedURL)
+        }
+        plug[index] = .init(code: command.code, value: command.value)
+        if command.code == "switch_1" {
+            plug[2] = .init(code: "cur_power", value: .number(command.value == .bool(true) ? 14825 : 0))
+            plug[4] = .init(code: "cur_current", value: .number(command.value == .bool(true) ? 6450 : 0))
+        }
+    }
+    func plugEnergy(id: String, period: SmartLifeEnergyPeriod, start: String, end: String) async throws -> [String: Double] {
+        let prefix = String(start.dropLast(2))
+        let count = Int(end.suffix(2)) ?? 1
+        let now = Date()
+        let current = SmartLifeEnergySnapshot.key(now, period: .month)
+        var data = [String: Double]()
+        for index in 1...count {
+            let code = prefix + String(format: "%02d", index)
+            if period == .day {
+                data[code] = Double((index * 7) % 13 + 5) / 4
+            } else {
+                let cal = SmartLifeEnergySnapshot.calendar
+                let date = cal.date(from: DateComponents(year: Int(prefix), month: index)) ?? now
+                let days = code == current ? cal.component(.day, from: now) : cal.range(of: .day, in: .month, for: date)?.count ?? 30
+                data[code] = (1...days).reduce(0.0) { $0 + Double(($1 * 7) % 13 + 5) / 4 }
+            }
+        }
+        return data
+    }
+
     func devices() async throws -> [SmartLifeDevice] {
         [SmartLifeDevice(id: "previewSensor", name: "Датчик в гостиной", category: "wsdcg", online: true,
                          productName: "Температура и влажность", status: []),
-         SmartLifeDevice(id: "previewPlug", name: "Розетка в гараже", category: "cz", online: true,
+         SmartLifeDevice(id: "previewPlug", name: "Умная розетка в гараже", category: "cz", online: true,
                          productName: "Умная розетка", status: []),
          SmartLifeDevice(id: "previewDoor", name: "Входная дверь", category: "mcs", online: false,
                          productName: "Датчик открытия", status: [])]
     }
     func status(id: String) async throws -> [SmartLifeStatus] {
-        if id == "previewPlug" { return [.init(code: "switch", value: .bool(true))] }
+        if id == "previewPlug" { return plug }
         if id == "previewDoor" { return [.init(code: "doorcontact_state", value: .bool(false))] }
         return [.init(code: "va_temperature", value: .number(213)),
                 .init(code: "va_humidity", value: .number(46)),
