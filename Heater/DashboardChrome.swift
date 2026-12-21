@@ -44,6 +44,9 @@ struct DashboardBackdrop: View {
 extension View {
     func heaterPageBackground() -> some View {
         self.scrollContentBackground(.hidden)
+            // Size the page before drawing the gradient. A loading label or
+            // an empty ScrollView can otherwise shrink it during navigation.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background { DashboardBackdrop().ignoresSafeArea() }
             #if os(iOS)
             .toolbarBackground(DashboardBackdrop.top, for: .navigationBar)

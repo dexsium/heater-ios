@@ -6,6 +6,7 @@ import SwiftUI
     @MainActor static func main() throws {
         _ = NSApplication.shared
         try FileManager.default.createDirectory(atPath: "Preview", withIntermediateDirectories: true)
+        try checkLoadingBackgrounds()
         try sample("Portrait", CGSize(width: 443.5, height: 798))
         try sample("Recording", CGSize(width: 430, height: 839), running: true, recording: "Запись V1 · 02:59")
         try sample("RecordingCompact", CGSize(width: 375, height: 647), recording: "Сохраняем запись V1…")
@@ -29,6 +30,32 @@ import SwiftUI
                     symbol: "cloud.snow", condition: "Снег", stale: true))
         try sample("WeatherChoose", CGSize(width: 393, height: 759), weather: DashboardWeather())
         try sample("WeatherUnavailable", CGSize(width: 393, height: 759), weather: DashboardWeather(place: "Омск"))
+    }
+
+    // Check actual pixels during a compact loading/error state, before a
+    // full-width card exists. A black navigation surface must never peek out.
+    @MainActor static func checkLoadingBackgrounds() throws {
+        for width in [320, 393, 430] {
+            for label in ["…", "Получаем данные о топливе", "Нет связи"] {
+                let page = Text(label).padding(16).heaterPageBackground()
+                    .frame(width: CGFloat(width), height: 640).background(Color.black)
+                let renderer = ImageRenderer(content: page)
+                renderer.scale = 1
+                guard let image = renderer.cgImage else { throw CocoaError(.fileReadUnknown) }
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                for x in [2, width - 3] {
+                    for y in [2, 320, 637] {
+                        guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                              pixel.alphaComponent > 0.98 && pixel.blueComponent > pixel.redComponent else {
+                            throw NSError(domain: "PageBackground", code: width, userInfo: [
+                                NSLocalizedDescriptionKey: "Missing backdrop at \(x),\(y) with \(label)"
+                            ])
+                        }
+                    }
+                }
+            }
+        }
+        print("Full-width backgrounds verified at 320, 393 and 430 points")
     }
 
     @MainActor static func sample(_ name: String, _ size: CGSize, running: Bool = false,

@@ -151,8 +151,16 @@ struct ActivityView: View {
                         .minimumScaleFactor(0.72)
                     if data.hours != nil {
                         Text("Запусков за сутки · \(day.starts)").font(.subheadline).foregroundStyle(.secondary)
+                        if day.gaps > 0 {
+                            Label("Пропущено интервалов за сутки · \(day.gaps)", systemImage: "antenna.radiowaves.left.and.right.slash")
+                                .font(.footnote).foregroundStyle(.orange)
+                            Text("Пульт не получил достаточно радиоответов, чтобы подтвердить это время.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else if !day.partial {
+                            Text("За сутки без пропусков").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
-                    if day.partial {
+                    if day.partial && day.gaps == 0 {
                         Label("За эти сутки сохранилась только часть данных.", systemImage: "clock")
                             .font(.footnote).foregroundStyle(.orange)
                     }
@@ -227,8 +235,9 @@ struct ActivityView: View {
                 .font(.footnote).foregroundStyle(.orange)
         }
         if hours.gaps > 0 {
-            Text("Пропущенных интервалов за всё время · \(hours.gaps). Сюда входят и пропуски старых прошивок.")
-                .font(.footnote).foregroundStyle(.orange)
+            LabeledContent("Пропуски за всё время", value: String(hours.gaps))
+            Text("Сюда входят пропуски старых прошивок. Число показывает количество интервалов, а не потерянные секунды.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

@@ -24,9 +24,13 @@ struct FuelView: View {
                     summary(report)
                     breakdown(report)
                 } else if warning == nil {
-                    ProgressView("Получаем данные о топливе").padding(.top, 60)
+                    ProgressView("Получаем данные о топливе")
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 60)
                 }
-            }.padding(16)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(16)
         }
         .heaterPageBackground()
         .preferredColorScheme(.dark)
