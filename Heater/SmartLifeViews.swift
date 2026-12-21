@@ -176,6 +176,10 @@ struct SmartLifeSetup: View {
     @State private var removing = false
     @State private var failure: String?
     @State private var job: Task<Void, Never>?
+    @State private var scanner = false
+    @State private var encrypted: String?
+    @State private var transferDigits = ""
+    @State private var unlocking = false
 
     private var account: SmartLifeAccount {
         SmartLifeAccount(region: region, clientID: clientID.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -186,7 +190,15 @@ struct SmartLifeSetup: View {
     var body: some View {
         NavigationStack {
             HeaterForm {
-                if store.linked && !replacing { connected } else { guide; fields }
+                if store.linked && !replacing {
+                    connected
+                } else if encrypted != nil {
+                    unlockForm
+                } else {
+                    scanButton
+                    guide
+                    fields
+                }
                 if let failure {
                     Section { Text(failure).foregroundStyle(smartAccent) }
                 }
@@ -207,7 +219,19 @@ struct SmartLifeSetup: View {
             } message: {
                 Text("Приложение удалит свои ключи и карточки Smart Life. В Smart Life устройства останутся. Для полного отзыва доступа отвяжите аккаунт в проекте Tuya.")
             }
+            .fullScreenCover(isPresented: $scanner) {
+                SmartLifeScanner { payload in
+                    encrypted = payload
+                    clientID = ""
+                    uid = ""
+                    secret = ""
+                    transferDigits = ""
+                }
+            }
             .onDisappear {
+                guard !scanner else { return }
+                encrypted = nil
+                transferDigits = ""
                 job?.cancel()
                 store.cancelImport()
                 secret = ""
@@ -233,6 +257,84 @@ struct SmartLifeSetup: View {
         Section {
             Button("Подключить другой аккаунт") { replacing = true }
             Button("Отключить Smart Life", role: .destructive) { removing = true }
+        }
+    }
+
+    @ViewBuilder private var scanButton: some View {
+        Section {
+            Button {
+                failure = nil
+                transferDigits = ""
+                scanner = true
+            } label: {
+                Label("Сканировать QR с компьютера", systemImage: "qrcode.viewfinder")
+            }.disabled(store.importing)
+        } footer: {
+            Text("Для окна переноса данных на компьютере. Сначала привяжите аккаунт на сайте Tuya через приложение Smart Life.")
+        }
+    }
+
+    @ViewBuilder private var unlockForm: some View {
+        Section {
+            Label("QR-код считан", systemImage: "checkmark.circle").foregroundStyle(.green)
+            Text("Нажмите «Показать код» на компьютере. Введите пять групп по четыре цифры подряд.")
+            SecureField("20 цифр", text: $transferDigits)
+                .textContentType(.oneTimeCode)
+                .keyboardType(.numberPad)
+                .privacySensitive()
+                .onChange(of: transferDigits) { _, value in
+                    let filtered = String(value.filter { $0.isASCII && $0.isNumber }.prefix(20))
+                    if filtered != value { transferDigits = filtered }
+                }
+            Text("Введено \(transferDigits.count) из 20").font(.footnote).foregroundStyle(.secondary)
+        }.disabled(unlocking || store.importing)
+        Section {
+            if unlocking || store.importing {
+                ProgressView(store.importing ? "Получаем список…" : "Проверяем код…")
+            } else {
+                Button(replacing ? "Заменить список" : "Импортировать устройства") {
+                    importTransfer()
+                }.disabled(transferDigits.count != 20)
+                Button("Сканировать другой код") {
+                    clearTransfer()
+                    scanner = true
+                }
+                Button("Ввести данные вручную") { clearTransfer() }
+            }
+        } footer: {
+            Text("Данные открываются на этом iPhone. Код действует пять минут. Не отправляйте его другим людям.")
+        }
+    }
+
+    private func clearTransfer() {
+        encrypted = nil
+        transferDigits = ""
+        failure = nil
+        unlocking = false
+    }
+
+    private func importTransfer() {
+        guard let encrypted, !unlocking, !store.importing else { return }
+        unlocking = true
+        failure = nil
+        let digits = transferDigits
+        transferDigits = ""
+        job = Task { @MainActor in
+            defer { unlocking = false }
+            do {
+                let request = try await Task.detached(priority: .userInitiated) {
+                    try SmartLifeTransfer.open(encrypted, digits: digits)
+                }.value
+                guard !Task.isCancelled else { return }
+                let issue = await store.connect(request)
+                guard !Task.isCancelled else { return }
+                if let issue { failure = issue }
+                else { clearTransfer(); dismiss() }
+            } catch let error as SmartLifeTransfer.Issue {
+                failure = error.localizedDescription
+            } catch {
+                failure = "Не удалось открыть данные переноса."
+            }
         }
     }
 

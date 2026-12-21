@@ -7,7 +7,7 @@ settings:
     SWIFT_VERSION: '5.0'
     IPHONEOS_DEPLOYMENT_TARGET: '27.0'
     MARKETING_VERSION: '0.24.0'
-    CURRENT_PROJECT_VERSION: '87'
+    CURRENT_PROJECT_VERSION: '88'
 targets:
   Heater:
     type: application
@@ -32,6 +32,7 @@ targets:
         CFBundleLocalizations: [ru]
         CFBundleShortVersionString: '$(MARKETING_VERSION)'
         CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
+        NSCameraUsageDescription: Камера нужна для считывания зашифрованного QR-кода Smart Life с вашего компьютера. Снимки не сохраняются.
         NSLocationWhenInUseUsageDescription: Для погоды рядом с вами используем примерное местоположение iPhone, пока открыто приложение. Вместо этого можно выбрать город вручную.
         NSLocationDefaultAccuracyReduced: true
         NSAppTransportSecurity:

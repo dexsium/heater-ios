@@ -1,4 +1,6 @@
 import Foundation
+import CommonCrypto
+import CryptoKit
 
 // A personal project is linked to an existing Smart Life user in Tuya's console.
 // The app never accepts a user-supplied host, an arbitrary endpoint or a command.
@@ -91,4 +93,58 @@ protocol SmartLifeServing: Sendable {
     func devices() async throws -> [SmartLifeDevice]
     func status(id: String) async throws -> [SmartLifeStatus]
     func specifications(id: String) async throws -> [SmartLifeSpecification]
+}
+
+// Local desktop transfer. The QR contains only the salt, nonce, ciphertext
+// and authentication tag. The separately displayed digits never enter Tuya.
+enum SmartLifeTransfer {
+    enum Issue: LocalizedError {
+        case format, digits, unlock, expired, clock, account
+
+        var errorDescription: String? {
+            switch self {
+            case .format: return "Сканируйте код из окна переноса Smart Life на компьютере."
+            case .digits: return "Введите все 20 цифр, включая нули в начале."
+            case .unlock: return "Не удалось открыть данные. Сверьте цифры с тем же окном на компьютере."
+            case .expired: return "Срок переноса истёк. Создайте новый QR-код на компьютере."
+            case .clock: return "Проверьте время на телефоне и компьютере."
+            case .account: return "В коде нет подходящих данных проекта Smart Life."
+            }
+        }
+    }
+
+    private struct Contents: Decodable {
+        let region, clientID, secret, uid: String
+        let expires: Int64
+    }
+
+    static func open(_ input: String, digits: String, now: Date = Date()) throws -> SmartLifeAccount {
+        guard input.hasPrefix("HSL1."), input.utf8.count <= 2048,
+              let data = Data(base64Encoded: String(input.dropFirst(5))),
+              data.count > 16 + 12 + 16 else { throw Issue.format }
+        guard digits.utf8.count == 20,
+              digits.utf8.allSatisfy({ (48...57).contains($0) }) else { throw Issue.digits }
+        let salt = [UInt8](data.prefix(16))
+        var bytes = [UInt8](repeating: 0, count: 32)
+        defer { for index in bytes.indices { bytes[index] = 0 } }
+        let status = digits.withCString { password in
+            CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, 20, salt, salt.count,
+                                  CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600_000, &bytes, 32)
+        }
+        guard status == 0 else { throw Issue.unlock }
+        var plain: Data
+        do {
+            let box = try AES.GCM.SealedBox(combined: Data(data.dropFirst(16)))
+            plain = try AES.GCM.open(box, using: SymmetricKey(data: bytes), authenticating: Data("HSL1".utf8))
+        } catch { throw Issue.unlock }
+        defer { plain.resetBytes(in: 0..<plain.count) }
+        guard let item = try? JSONDecoder().decode(Contents.self, from: plain),
+              item.region == SmartLifeRegion.centralEurope.rawValue else { throw Issue.account }
+        let remaining = TimeInterval(item.expires) - now.timeIntervalSince1970
+        guard remaining > 0 else { throw Issue.expired }
+        guard remaining <= 330 else { throw Issue.clock }
+        let account = SmartLifeAccount(region: .centralEurope, clientID: item.clientID, secret: item.secret, uid: item.uid)
+        guard account.isValid else { throw Issue.account }
+        return account
+    }
 }
