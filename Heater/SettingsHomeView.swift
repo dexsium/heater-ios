@@ -290,36 +290,68 @@ private struct RadioDetailsView: View {
 private struct DiagnosticsView: View {
     let deviceID: UUID
     @State private var showRecordings = false
+    @State private var status: HeaterStatus?
+    @State private var localRadio: HeaterStatus?
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var store: HeaterStore
+    private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+    private var needsLocalRadio: Bool {
+        scenePhase == .active && status != nil && status?.radio == nil &&
+        device?.cloudDeviceID != nil && device?.moduleID != nil
+    }
     var body: some View {
         HeaterList {
-            if let status = store.status, status.version == "V1" {
+            if let status, status.version == "V1" {
                 LabeledContent("Отопитель", value: status.fresh ? status.russianState : "Нет ответа")
                 Text(status.v1Detail).font(.footnote).foregroundStyle(.secondary)
                 LabeledContent("В помещении", value: status.roomTemperature.map { "\($0) °C" } ?? "Нет данных")
             }
-            LabeledContent("Питание", value: store.status?.voltageText ?? "Нет данных")
-            LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
+            LabeledContent("Питание", value: status?.voltageText ?? "Нет данных")
+            LabeledContent("Теплообменник", value: status?.caseTemperatureDiagnosticText ?? "Нет данных")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Теплообменник")
-                .accessibilityValue(store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
+                .accessibilityValue(status?.caseTemperatureDiagnosticText ?? "Нет данных")
                 .accessibilityIdentifier("diagnosticsHeatExchanger")
-            ComponentDiagnostics(status: store.moduleOnline ? store.status : nil)
-            LabeledContent("Последний ответ", value: store.status?.fresh == true ? store.status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
-            LabeledContent("Ошибки", value: store.status?.russianError ?? "Нет данных об ошибках")
-            if let device = store.devices.first(where: { $0.id == deviceID }),
-               device.cloudDeviceID != nil, store.status?.version != "V2" {
+            ComponentDiagnostics(status: status)
+            LabeledContent("Последний ответ", value: status?.fresh == true ? status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
+            LabeledContent("Ошибки", value: status?.russianError ?? "Нет данных об ошибках")
+            if let device, device.cloudDeviceID != nil, status?.version != "V2" {
                 Button { showRecordings = true } label: {
                     Label("Запись ответов V1", systemImage: "waveform")
                 }.accessibilityIdentifier("diagnosticV1Recordings")
                 InternetTemperatureSection(device: device)
                 if device.moduleID != nil { TemperatureComparisonSection(device: device) }
             }
-            ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
-            DeviceRadioReadings(deviceID: deviceID)
+            ControllerClimateDiagnostics(status: status)
+            RadioReadings(status: needsLocalRadio ? localRadio ?? status : status,
+                          isLocal: needsLocalRadio && localRadio != nil)
         }.navigationTitle("Диагностика")
+        .task(id: scenePhase) {
+            // The dashboard is deselected during navigation. Keep this read-only
+            // poll on the screen, independent of which list rows are visible.
+            status = nil
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled, let selected = device {
+                let reading = try? await store.readStatus(for: selected)
+                guard !Task.isCancelled, device?.id == selected.id else { return }
+                status = reading
+                do { try await Task.sleep(for: .seconds(SettingsConnection.pollInterval)) }
+                catch { return }
+            }
+        }
+        .task(id: needsLocalRadio) {
+            localRadio = nil
+            guard needsLocalRadio, let device else { return }
+            while !Task.isCancelled {
+                let reading = await DeviceRadioReadings.localFallback(for: device, store: store)
+                guard !Task.isCancelled else { return }
+                localRadio = reading
+                do { try await Task.sleep(for: .seconds(reading == nil ? 10 : 3)) }
+                catch { return }
+            }
+        }
         .sheet(isPresented: $showRecordings) {
-            V1RecordingView(device: store.devices.first { $0.id == deviceID }, demo: false)
+            V1RecordingView(device: device, demo: false)
         }
     }
 }
@@ -479,7 +511,9 @@ struct ComponentDiagnostics: View {
                     LabeledContent("Ответ V1", value: String(format: "31 %02X", Int(page)))
                 }
                 LabeledContent("Насос", value: indicators.pump.label)
+                    .accessibilityValue(indicators.pump.spokenValue)
                 LabeledContent("Вентилятор", value: indicators.fan.label)
+                    .accessibilityValue(indicators.fan.spokenValue)
                 LabeledContent("Свеча накала", value: indicators.glowPlug.label)
                 LabeledContent("Продувка", value: indicators.purge.label)
                 if let note = indicators.explanation {

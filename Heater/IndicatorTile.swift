@@ -13,9 +13,19 @@ struct DashboardGrid: View {
     var body: some View {
         let u = layout.x
         VStack(spacing: 0) {
-            Text("Работа отопителя").tracking(0.5 * u)
-                .font(.system(size: 39 * u, weight: .bold)).padding(.leading, 12 * u)
-                .frame(maxWidth: .infinity, minHeight: 114 * layout.y, alignment: .leading)
+            HStack(spacing: 12 * u) {
+                Text("Работа отопителя").tracking(0.5 * u)
+                    .font(.system(size: 39 * u, weight: .bold)).padding(.leading, 12 * u)
+                if pump.isEstimate || fan.isEstimate {
+                    Spacer(minLength: 0)
+                    Text("≈ Расчёт")
+                        .font(.system(size: 26 * u, weight: .medium))
+                        .foregroundStyle(Color.cyan)
+                        .padding(.trailing, 12 * u)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 114 * layout.y, alignment: .leading)
             HStack(alignment: .top, spacing: 6 * u) {
                 tile("Насос", .pump, pump, "fuelpump", 107)
                 tile("Вентилятор", .fan, fan, "fan", 77)
@@ -54,7 +64,7 @@ struct DashboardGrid: View {
                 .font(.system(size: 26 * scale)).multilineTextAlignment(.center)
                 .lineLimit(title.contains(" ") ? 2 : 1).minimumScaleFactor(0.75)
                 .fixedSize(horizontal: false, vertical: true)
-            if case let .measured(value) = reading {
+            if let value = reading.componentValue {
                 Text(verbatim: value)
                     .font(.system(size: 22 * scale, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Color.cyan)
@@ -63,6 +73,6 @@ struct DashboardGrid: View {
         }.frame(minWidth: 0, maxWidth: .infinity)
             .opacity(reading == .noData ? 0.61 : 1)
             .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(reading.label).accessibilityIdentifier("component-" + id)
+            .accessibilityValue(reading.spokenValue).accessibilityIdentifier("component-" + id)
     }
 }

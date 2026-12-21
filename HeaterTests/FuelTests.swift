@@ -3,15 +3,29 @@ import XCTest
 @testable import Heater
 
 final class FuelTests: XCTestCase {
-    private func sample() throws -> FuelReport {
+    private func sample(current: String = "H5", serverRate: Int? = nil) throws -> FuelReport {
+        let correction = serverRate.map { #","currentRateMlPerHour":\#($0)"# } ?? ""
         let data = Data("""
             {"revision":4,"rates":{"H1":140,"H5":350},"price":7510,"capacity":5000,
              "balance":2050.5,"threshold":500,"low":false,"active":true,"uncertain":false,
-             "autoUsed":false,"current":"H5","started":12345.5,"since":12300,
+             "autoUsed":false,"current":"\(current)"\(correction),"started":12345.5,"since":12300,
              "periods":{"day":{"seconds":90,"known":60,"ml":5,"pricedMl":3,"kopecks":20,
              "autoSeconds":30,"gaps":0}},"details":{}}
             """.utf8)
         return try JSONDecoder().decode(FuelReport.self, from: data)
+    }
+
+    func testAdjustedH1RateOnlyAffectsLiveRateAndRemainingTime() throws {
+        let report = try sample(current: "H1", serverRate: 200)
+        XCTAssertEqual(report.currentRate, 200)
+        XCTAssertEqual(try XCTUnwrap(report.hoursLeft), 2050.5 / 200, accuracy: 0.001)
+        XCTAssertEqual(report.rates["H1"], 140)
+        XCTAssertEqual(FuelDraft(report: report, mode: .rates).rates["H1"], "0,140")
+        XCTAssertEqual(try sample(current: "H1").currentRate, 140)
+        XCTAssertEqual(try sample(current: "H1", serverRate: 0).currentRate, 140)
+        XCTAssertEqual(try sample(current: "H5", serverRate: 200).currentRate, 350)
+        XCTAssertEqual(try sample(current: "OFF", serverRate: 200).currentRate, 0)
+        XCTAssertNil(try sample(current: "AUTO", serverRate: 200).currentRate)
     }
 
     func testHoursRemainCompatibleWithLegacyHistory() throws {

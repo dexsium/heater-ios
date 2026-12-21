@@ -143,7 +143,8 @@ struct FuelView: View {
             if warning == nil, let key = data.current {
                 LabeledContent(FuelReport.title(key)) {
                     if let rate = data.currentRate {
-                        Text((key == "AUTO" ? "≈ " : "") + FuelNumbers.format(Double(rate) / 1000) + " л/ч")
+                        Text((key == "AUTO" || key == "H1" && data.currentRateMlPerHour != nil ? "≈ " : "")
+                             + FuelNumbers.format(Double(rate) / 1000) + " л/ч")
                             .font(.title3.bold()).monospacedDigit()
                     } else { Text("—").foregroundStyle(.secondary) }
                 }
@@ -151,6 +152,9 @@ struct FuelView: View {
                     note(data.currentRate == nil
                          ? "Штатный AUTO сообщает заданную температуру. Без отдельного замера среднего расхода учитываем только время."
                          : "Оценка по вашему среднему расходу AUTO. Фактическая мощность в этом режиме неизвестна.")
+                } else if key == "H1", let rate = data.currentRateMlPerHour,
+                          let calibrated = data.rates["H1"], rate > calibrated {
+                    note("После снижения до H1 насос временно подаёт больше топлива. Сервер уже учитывает это в расчёте.")
                 } else if key == "UNKNOWN" {
                     note("Нет подтверждённой ступени. Это время отобразится без расхода.")
                 } else if data.currentRate == nil {

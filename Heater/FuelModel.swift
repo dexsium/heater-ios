@@ -18,6 +18,7 @@ struct FuelReport: Decodable {
     let balance, started, since: Double?
     let low, uncertain, autoUsed, active: Bool
     let current: String?
+    let currentRateMlPerHour: Int?
     let periods, details: [String: FuelUsage]
 
     static let levels = (1...6).map { "H\($0)" }
@@ -34,6 +35,9 @@ struct FuelReport: Decodable {
 
     var currentRate: Int? {
         guard let current else { return nil }
+        if current == "H1", let currentRateMlPerHour, currentRateMlPerHour > 0 {
+            return currentRateMlPerHour
+        }
         return current == "OFF" ? 0 : rates[current]
     }
 

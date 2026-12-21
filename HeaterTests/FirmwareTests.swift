@@ -2,6 +2,101 @@ import XCTest
 @testable import Heater
 
 final class FirmwareTests: XCTestCase {
+    private func estimateReadings(_ overrides: [String: Any] = [:]) throws -> [HeaterStatus] {
+        var fields: [String: Any] = [
+            "online": true, "version": "V1", "state": "RUNNING", "mode": "MANUAL",
+            "errorName": "NORMAL", "v1Page": 44, "radioValid": true, "radioAgeMs": 12,
+            "powerLevel": 3, "v1AgeMs": ["control": 20], "v1Estimate": [3, 310, 3100, 100]
+        ]
+        fields.merge(overrides) { _, value in value }
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let local = try JSONDecoder().decode(HeaterStatus.self, from: data)
+        let cloud = try JSONDecoder().decode(CloudDeviceStatus.self, from: data).onlineReading()
+        return [local, cloud]
+    }
+
+    func testV1EstimatesRoundTripAndCannotEnableCommands() throws {
+        for reading in try estimateReadings() {
+            let panel = HeaterIndicators(reading)
+            XCTAssertEqual(panel.pump, .estimated("3,10 Гц"))
+            XCTAssertEqual(panel.fan, .estimated("3100 об/мин"))
+            XCTAssertEqual(panel.pump.componentValue, "≈3,10 Гц")
+            XCTAssertEqual(panel.fan.componentValue, "≈3100 об/мин")
+            XCTAssertTrue(panel.pump.active && panel.fan.active)
+            XCTAssertTrue(panel.pump.spokenValue.contains("по звуку"))
+            XCTAssertTrue(panel.explanation?.contains("звука") == true)
+            XCTAssertNil(reading.adjustment)
+            XCTAssertNil(reading.pumpFrequencyText)
+            XCTAssertNil(reading.pulses)
+            XCTAssertNotNil(reading.estimatedComponents(after: 29.89))
+            XCTAssertNil(reading.estimatedComponents(after: 29.9))
+        }
+        for values in [[1, 140, 2300, 0], [1, 200, 2450, 10], [6, 440, 4000, 0]] {
+            for reading in try estimateReadings(["powerLevel": values[0], "v1Estimate": values, "v1Control": true]) {
+                XCTAssertTrue(HeaterIndicators(reading).pump.isEstimate)
+                XCTAssertEqual(reading.adjustment, Double(values[0]))
+            }
+        }
+    }
+
+    func testEachFreshSensorOverridesOnlyItsOwnEstimate() throws {
+        for reading in try estimateReadings(["pulses": ["pump": [250, 10], "fan": [3200, 5000]]]) {
+            let panel = HeaterIndicators(reading)
+            XCTAssertEqual(panel.pump, .measured("2,50 Гц"))
+            XCTAssertEqual(panel.fan, .estimated("3100 об/мин"))
+            XCTAssertTrue(panel.explanation?.contains("датчика") == true)
+        }
+        for reading in try estimateReadings(["pulses": ["pump": [250, 7000], "fan": [3200, 10]]]) {
+            let panel = HeaterIndicators(reading)
+            XCTAssertEqual(panel.pump, .estimated("3,10 Гц"))
+            XCTAssertEqual(panel.fan, .measured("3200 об/мин"))
+        }
+        for reading in try estimateReadings(["pulses": ["pump": [250, 10], "fan": [3200, 10]]]) {
+            let panel = HeaterIndicators(reading)
+            XCTAssertEqual(panel.pump, .measured("2,50 Гц"))
+            XCTAssertEqual(panel.fan, .measured("3200 об/мин"))
+            XCTAssertFalse(panel.explanation?.contains("звука") == true)
+        }
+    }
+
+    func testV1EstimatesRequireFreshMatchingManualState() throws {
+        let invalid: [[String: Any]] = [
+            ["version": "V2"], ["state": "OFF"], ["state": "STARTUP"], ["state": "COOLING"],
+            ["mode": "AUTO"], ["errorName": "MOTOR"], ["errorName": NSNull()],
+            ["radioValid": false], ["radioAgeMs": 30000], ["v1AgeMs": ["control": 30000]],
+            ["radio": ["chip": "ready", "paired": false, "searching": false]],
+            ["radio": ["chip": "ready", "paired": true, "searching": true]],
+            ["v1Page": 42], ["powerLevel": 2], ["powerLevel": NSNull()]
+        ]
+        for fields in invalid {
+            for reading in try estimateReadings(fields) {
+                let panel = HeaterIndicators(reading)
+                XCTAssertFalse(panel.pump.isEstimate || panel.fan.isEstimate, "\(fields)")
+            }
+        }
+        for fields in [["radioAgeMs": 29950] as [String: Any], ["v1AgeMs": ["control": 29950]]] {
+            for reading in try estimateReadings(fields) {
+                XCTAssertNil(reading.estimatedComponents(after: 0.1))
+            }
+        }
+        XCTAssertNil(HeaterIndicators(nil).fan.componentValue)
+    }
+
+    func testMissingOrMalformedEstimatePreservesV1ModeIndicators() throws {
+        let invalid: [Any] = [NSNull(), true, "3", [3, 310, 3100], [3, 310, 3100, 0, 1],
+                              [3, 139, 3100, 0], [3, 441, 3100, 0], [3, 310, 2299, 0],
+                              [3, 310, 4001, 0], [3, 310, 3100, -1], [3, 310, 3100, 30000]]
+        for values in invalid {
+            for reading in try estimateReadings(["v1Estimate": values]) {
+                let panel = HeaterIndicators(reading)
+                XCTAssertEqual(panel.pump, .fuel)
+                XCTAssertEqual(panel.fan, .running)
+                XCTAssertNil(panel.pump.componentValue)
+                XCTAssertNil(panel.fan.componentValue)
+            }
+        }
+    }
+
     func testControllerArchiveProgressAndFailures() throws {
         let data = Data(#"{"online":true,"shtQueue":[24,0,1]}"#.utf8)
         let remote = try JSONDecoder().decode(CloudDeviceStatus.self, from: data).onlineReading()

@@ -131,6 +131,14 @@ struct DeviceRadioReadings: View {
     @Environment(\.scenePhase) private var scenePhase
     let deviceID: UUID
     @State private var local: HeaterStatus?
+
+    @MainActor static func localFallback(for device: SavedDevice, store: HeaterStore) async -> HeaterStatus? {
+        guard device.cloudDeviceID != nil, let id = device.moduleID,
+              let target = try? await ModuleWiFi.resolve(api: store.api, host: device.host, expectedID: id),
+              target.info.radioApi == 1, !Task.isCancelled else { return nil }
+        return try? await store.readStatus(host: target.host)
+    }
+
     var body: some View {
         RadioReadings(status: store.status?.radio != nil ? store.status : local ?? store.status,
                       isLocal: local != nil && store.status?.radio == nil)
@@ -140,11 +148,9 @@ struct DeviceRadioReadings: View {
                 guard let device = store.devices.first(where: { $0.id == deviceID }) else { return }
                 await store.refresh(device)
                 var delay = 3
-                if store.status?.radio == nil && device.cloudDeviceID != nil, let id = device.moduleID {
-                    if let target = try? await ModuleWiFi.resolve(api: store.api, host: device.host, expectedID: id),
-                       target.info.radioApi == 1 {
-                        local = try? await store.readStatus(host: target.host)
-                    } else { local = nil; delay = 10 }
+                if store.status?.radio == nil && device.cloudDeviceID != nil, device.moduleID != nil {
+                    local = await Self.localFallback(for: device, store: store)
+                    if local == nil { delay = 10 }
                 } else { local = nil }
                 try? await Task.sleep(for: .seconds(delay))
             }

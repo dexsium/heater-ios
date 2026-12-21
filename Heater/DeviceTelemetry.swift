@@ -58,6 +58,7 @@ struct HeaterStatus: Decodable, Equatable {
     let caseTemperature: Double?
     let shtQueue: [Int]?
     let pulses: ComponentPulses?
+    let v1Estimate: [Int]?
     let sht31: SHT31Sample?
     let thermostat: [Int]?
     let radio: RadioDiagnostics?
@@ -79,7 +80,7 @@ struct HeaterStatus: Decodable, Equatable {
     private let receivedAtUptime = ProcessInfo.processInfo.systemUptime
     enum CodingKeys: String, CodingKey {
         case state, voltage, ambient, setpoint, pump, mode, errorName, addr, version, radioAgeMs, radioValid
-        case shtQueue, pulses, sht31, thermostat, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
+        case shtQueue, pulses, v1Estimate, sht31, thermostat, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
         case supplyNominal
     }
@@ -90,6 +91,7 @@ struct HeaterStatus: Decodable, Equatable {
         ambient = try? c.decode(Double.self, forKey: .ambient)
         shtQueue = try? c.decode([Int].self, forKey: .shtQueue)
         pulses = try? c.decode(ComponentPulses.self, forKey: .pulses)
+        v1Estimate = try? c.decode([Int].self, forKey: .v1Estimate)
         sht31 = try? c.decode(SHT31Sample.self, forKey: .sht31)
         thermostat = try? c.decode([Int].self, forKey: .thermostat)
         radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)
@@ -179,6 +181,22 @@ struct HeaterStatus: Decodable, Equatable {
         return SHTArchiveStatus(shtQueue)
     }
     var pulseAge: TimeInterval { ProcessInfo.processInfo.systemUptime - receivedAtUptime }
+    // Display only. The firmware models the transition between levels from
+    // recordings. Neither value can confirm a command or replace a pulse count.
+    func estimatedComponents(after elapsed: TimeInterval) -> (pump: String, fan: String)? {
+        guard version == "V1", state == "RUNNING", mode == "MANUAL", errorName == "NORMAL",
+              v1Page == nil || v1Page == 0x2c,
+              radioValid == true, let radioAgeMs, radioAgeMs < 30_000,
+              let controlAge = v1AgeMs?.control, controlAge < 30_000,
+              let data = v1Estimate, data.count == 4,
+              (1...6).contains(data[0]), data[0] == powerLevel,
+              (140...440).contains(data[1]), (2300...4000).contains(data[2]),
+              (0..<30_000).contains(data[3]), elapsed >= 0,
+              Double(max(Int(radioAgeMs), Int(controlAge), data[3])) + elapsed * 1000 < 30_000 else { return nil }
+        let hz = String(format: "%.2f Гц", locale: Locale(identifier: "ru_RU"), Double(data[1]) / 100)
+        return (hz, "\(data[2]) об/мин")
+    }
+
     var pumpFrequencyText: String? {
         guard completeTelemetry, let value = pump, value.isFinite, (0...25.5).contains(value) else { return nil }
         return String(format: "%.1f Гц", locale: Locale(identifier: "ru_RU"), value)
@@ -345,13 +363,31 @@ struct HeaterIndicators {
         case noData, notReported, standby, byMode, cooling, fault, fuel, running, glowOff
         case frequency(String, active: Bool)
         case measured(String)
+        case estimated(String)
 
         var active: Bool {
             switch self {
-            case .byMode, .cooling, .fuel, .running, .measured: return true
+            case .byMode, .cooling, .fuel, .running, .measured, .estimated: return true
             case let .frequency(_, active): return active
             default: return false
             }
+        }
+
+        var isEstimate: Bool {
+            if case .estimated = self { return true }
+            return false
+        }
+
+        var componentValue: String? {
+            switch self {
+            case .measured, .estimated: return label
+            default: return nil
+            }
+        }
+
+        var spokenValue: String {
+            if case let .estimated(value) = self { return "Оценка по звуку, \(value)" }
+            return label
         }
 
         var label: String {
@@ -365,6 +401,7 @@ struct HeaterIndicators {
             case .fuel: return "Подача топлива"
             case .running: return "Работает"
             case .glowOff: return "Нет индикации"
+            case let .estimated(value): return "≈\(value)"
             case let .frequency(value, _), let .measured(value): return value
             }
         }
@@ -428,9 +465,14 @@ struct HeaterIndicators {
                 if state == "STARTUP" || state == "WARMING" { glowPlug = .byMode }
             }
         }
+        let elapsed = status.pulseAge
+        if let estimate = status.estimatedComponents(after: elapsed) {
+            pump = .estimated(estimate.pump)
+            fan = .estimated(estimate.fan)
+        }
         if normal && state != "OFF", let pulses = status.pulses {
-            if let text = pulses.pumpText(after: status.pulseAge) { pump = .measured(text) }
-            if let text = pulses.fanText(after: status.pulseAge) { fan = .measured(text) }
+            if let text = pulses.pumpText(after: elapsed) { pump = .measured(text) }
+            if let text = pulses.fanText(after: elapsed) { fan = .measured(text) }
         }
         if fault == "OIL PUMP" { pump = .fault }
         if fault == "MOTOR" { fan = .fault }
@@ -441,6 +483,10 @@ struct HeaterIndicators {
         let measured = [pump, fan].contains { reading in
             if case .measured = reading { return true }
             return false
+        }
+        if pump.isEstimate || fan.isEstimate {
+            let source = "Знаком ≈ отмечена оценка по записям звука отопителя для текущей ступени мощности."
+            return measured ? source + " Второе значение получено с импульсного датчика." : source
         }
         if measured {
             return "Числа получены с импульсных датчиков пульта. Текстовые статусы определяются по режиму отопителя."
@@ -575,13 +621,14 @@ struct CloudDeviceStatus: Codable {
     let caseTemperature: Double?
     let shtQueue: [Int]?
     let pulses: ComponentPulses?
+    let v1Estimate: [Int]?
     let sht31: SHT31Sample?
     let thermostat: [Int]?
     let radio: RadioDiagnostics?
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
-        case shtQueue, pulses, sht31, thermostat, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
+        case shtQueue, pulses, v1Estimate, sht31, thermostat, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
         case supplyNominal
     }
@@ -606,6 +653,7 @@ struct CloudDeviceStatus: Codable {
         supplyNominal = try? c.decode(Int.self, forKey: .supplyNominal)
         shtQueue = try? c.decode([Int].self, forKey: .shtQueue)
         pulses = try? c.decode(ComponentPulses.self, forKey: .pulses)
+        v1Estimate = try? c.decode([Int].self, forKey: .v1Estimate)
         sht31 = try? c.decode(SHT31Sample.self, forKey: .sht31)
         thermostat = try? c.decode([Int].self, forKey: .thermostat)
         radio = try? c.decode(RadioDiagnostics.self, forKey: .radio)
