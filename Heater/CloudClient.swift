@@ -172,8 +172,9 @@ final class CloudClient {
                                  query: FuelReport.calendarQuery())
     }
 
-    func activity(deviceID: String) async throws -> HeaterActivity {
-        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/activity", method: "GET", body: nil)
+    func activity(deviceID: String, date: Date? = nil, zone: TimeZone = .current) async throws -> HeaterActivity {
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/activity", method: "GET", body: nil,
+                          query: date.map { HeaterActivity.dayQuery(for: $0, zone: zone) } ?? [])
     }
 
     func schedule(deviceID: String, body: Data?) async throws -> ScheduleSnapshot {

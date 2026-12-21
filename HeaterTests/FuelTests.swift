@@ -16,7 +16,9 @@ final class FuelTests: XCTestCase {
 
     func testHoursRemainCompatibleWithLegacyHistory() throws {
         let old = Data(#"{"seconds":610,"revision":0,"points":[],"events":[],"jobs":[]}"#.utf8)
-        XCTAssertNil(try JSONDecoder().decode(HeaterActivity.self, from: old).hours)
+        let legacy = try JSONDecoder().decode(HeaterActivity.self, from: old)
+        XCTAssertNil(legacy.hours)
+        XCTAssertNil(legacy.daily)
         let data = Data("""
             {"seconds":4200,"revision":0,"points":[],"events":[],"jobs":[],
              "hours":{"legacy":600,"running":3600,"starts":3,"gaps":1,"stored":true,
@@ -24,7 +26,9 @@ final class FuelTests: XCTestCase {
              "START":25000,"WARM":55000,"PURGE":20000}}}
             """.utf8)
         let activity = try JSONDecoder().decode(HeaterActivity.self, from: data)
+        XCTAssertNil(activity.daily)
         let hours = try XCTUnwrap(activity.hours)
+        XCTAssertEqual(hours.cycleSeconds, 4300)
         XCTAssertEqual(hours.running + hours.legacy, activity.seconds)
         XCTAssertEqual(hours.preparation, 80)
         XCTAssertEqual(hours.duration("H1"), "10 мин 0 с")
@@ -46,6 +50,69 @@ final class FuelTests: XCTestCase {
         XCTAssertEqual(hours.duration("WARM"), "18 с")
         XCTAssertEqual(hours.duration("PURGE"), "34 с")
         XCTAssertEqual(HeaterActivity.Hours.clock(3724), "1 ч 02 мин 04 с")
+    }
+
+    func testDailyCycleIsIndependentOfLifetimeAndSumsBeforeRounding() throws {
+        let data = Data("""
+            {"seconds":7242,"revision":0,"points":[],"events":[],"jobs":[],
+             "hours":{"legacy":42,"running":7200,"starts":8,"gaps":2,"stored":true,
+             "at":1800000000,"journalSeconds":33,"milliseconds":{"H1":7200000,
+             "START":60000,"WARM":10000,"PURGE":15000}},
+             "daily":{"start":1799964000,"end":1800050400,"partial":true,"legacy":7,
+             "running":3,"starts":1,"gaps":1,"journalSeconds":4,
+             "milliseconds":{"H1":2500,"AUTO":1250,"UNKNOWN":200,"START":650,"WARM":600,"PURGE":700}}}
+            """.utf8)
+        let activity = try JSONDecoder().decode(HeaterActivity.self, from: data)
+        let day = try XCTUnwrap(activity.daily)
+        XCTAssertEqual(day.start, 1799964000)
+        XCTAssertEqual(day.end, 1800050400)
+        XCTAssertTrue(day.partial)
+        XCTAssertEqual(day.starts, 1)
+        XCTAssertEqual(day.gaps, 1)
+        XCTAssertEqual(day.running, 3)
+        // 3,950 с работы и 1,950 с остальных фаз дают 5 полных секунд.
+        XCTAssertEqual(day.cycleSeconds, 7 + 5 + 4)
+        XCTAssertEqual(activity.hours?.cycleSeconds, 7360)
+        XCTAssertEqual(activity.seconds, 7242)
+    }
+
+    func testDailyCycleWithoutJournalOrRuns() throws {
+        let data = Data("""
+            {"seconds":4200,"revision":0,"points":[],"events":[],"jobs":[],
+             "daily":{"start":1799964000,"end":1800050400,"partial":false,"legacy":0,
+             "running":0,"starts":0,"gaps":0,"milliseconds":{}}}
+            """.utf8)
+        let day = try XCTUnwrap(JSONDecoder().decode(HeaterActivity.self, from: data).daily)
+        XCTAssertFalse(day.partial)
+        XCTAssertNil(day.journalSeconds)
+        XCTAssertEqual(day.cycleSeconds, 0)
+    }
+
+    private func checkDayQuery(zone identifier: String, at instant: String, from start: String, until end: String,
+                               file: StaticString = #filePath, line: UInt = #line) throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: identifier))
+        let formatter = ISO8601DateFormatter()
+        let now = try XCTUnwrap(formatter.date(from: instant))
+        let lower = try XCTUnwrap(formatter.date(from: start))
+        let upper = try XCTUnwrap(formatter.date(from: end))
+        let query = HeaterActivity.dayQuery(for: now, zone: zone)
+        XCTAssertEqual(query.map(\.name).sorted(), ["day", "until"], file: file, line: line)
+        XCTAssertEqual(query.first { $0.name == "day" }?.value, String(Int(lower.timeIntervalSince1970)), file: file, line: line)
+        XCTAssertEqual(query.first { $0.name == "until" }?.value, String(Int(upper.timeIntervalSince1970)), file: file, line: line)
+    }
+
+    func testDailyQueryChangesAtMidnightInOmsk() throws {
+        try checkDayQuery(zone: "Asia/Omsk", at: "2026-12-20T17:59:59Z",
+                          from: "2026-12-19T18:00:00Z", until: "2026-12-20T18:00:00Z")
+        try checkDayQuery(zone: "Asia/Omsk", at: "2026-12-20T18:00:00Z",
+                          from: "2026-12-20T18:00:00Z", until: "2026-12-21T18:00:00Z")
+    }
+
+    func testDailyQueryUsesLocalMidnightsAcrossBothDSTChanges() throws {
+        try checkDayQuery(zone: "Europe/Berlin", at: "2026-03-29T12:00:00Z",
+                          from: "2026-03-28T23:00:00Z", until: "2026-03-29T22:00:00Z")
+        try checkDayQuery(zone: "Europe/Berlin", at: "2026-10-25T12:00:00Z",
+                          from: "2026-10-24T22:00:00Z", until: "2026-10-25T23:00:00Z")
     }
 
     func testMeasuredRateAndRussianDecimalInput() {
