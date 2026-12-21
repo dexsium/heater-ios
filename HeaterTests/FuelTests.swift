@@ -142,11 +142,11 @@ final class FuelTests: XCTestCase {
         XCTAssertNil(try sample(recovered: 0).recoveryNote)
         let report = try sample(recovered: 83.75)
         XCTAssertEqual(report.recoveredMl, 83.75)
-        XCTAssertTrue(try XCTUnwrap(report.recoveryNote).contains("примерно 84 мл"))
+        XCTAssertTrue(try XCTUnwrap(report.recoveryNote).contains("примерно 0,084 л"))
         XCTAssertEqual(report.balance, legacy.balance)
         XCTAssertEqual(report.hoursLeft, legacy.hoursLeft)
         XCTAssertEqual(report.periods["day"]?.ml, legacy.periods["day"]?.ml)
-        XCTAssertTrue(try XCTUnwrap(sample(recovered: 0.1).recoveryNote).contains("меньше 1 мл"))
+        XCTAssertTrue(try XCTUnwrap(sample(recovered: 0.1).recoveryNote).contains("меньше 0,001 л"))
     }
 
     func testOnlyMissingUncalibratedRatesAreSuggested() throws {
@@ -168,29 +168,27 @@ final class FuelTests: XCTestCase {
         XCTAssertNil(try sample().uncertaintyNote)
     }
 
-    func testVolumesUseMatchingLitresAndMillilitresWithoutChangingCalibration() throws {
+    func testLitresAreForDisplayOnly() throws {
         let report = try sample()
         let balance = try XCTUnwrap(report.balance)
-        let pair = FuelNumbers.volumePair(balance)
-        XCTAssertEqual(pair.liters, "2,051 л")
-        XCTAssertEqual(pair.milliliters, "2051 мл")
+        XCTAssertEqual(FuelNumbers.liters(balance), "2,051 л")
         XCTAssertEqual(report.balance, 2050.5)
-        XCTAssertEqual(FuelNumbers.volumePair(5000).milliliters, "5000 мл")
-        XCTAssertEqual(FuelNumbers.volumePair(0).milliliters, "0 мл")
-        XCTAssertEqual(FuelNumbers.volumePair(0.25).liters, "< 0,001 л")
-        XCTAssertEqual(FuelNumbers.volumePair(0.25).milliliters, "< 1 мл")
-        XCTAssertEqual(FuelNumbers.volumePair(0.5).milliliters, "1 мл")
-        XCTAssertEqual(FuelNumbers.volumePair(350, perHour: true).liters, "0,350 л/ч")
-        XCTAssertEqual(FuelNumbers.volumePair(350, perHour: true).milliliters, "350 мл/ч")
-        XCTAssertEqual(FuelNumbers.volumePair(-1).liters, "—")
-        XCTAssertTrue(FuelNumbers.volumePair(.nan).milliliters.isEmpty)
+        XCTAssertEqual(FuelNumbers.liters(5000), "5,000 л")
+        XCTAssertEqual(FuelNumbers.liters(0), "0,000 л")
+        XCTAssertEqual(FuelNumbers.liters(0.25), "< 0,001 л")
+        XCTAssertEqual(FuelNumbers.liters(0.5), "0,001 л")
+        XCTAssertEqual(FuelNumbers.liters(350, perHour: true), "0,350 л/ч")
+        XCTAssertEqual(FuelNumbers.liters(-1), "—")
+        XCTAssertEqual(FuelNumbers.liters(.nan), "—")
     }
 
     func testMeasuredRateAndRussianDecimalInput() {
-        XCTAssertEqual(FuelNumbers.measuredRate(ml: "125", minutes: "30"), 250)
-        XCTAssertEqual(FuelNumbers.measuredRate(ml: "52,5", minutes: "10.5"), 300)
-        XCTAssertNil(FuelNumbers.measuredRate(ml: "1", minutes: "0"))
-        XCTAssertNil(FuelNumbers.measuredRate(ml: "300", minutes: "-1"))
+        XCTAssertEqual(FuelNumbers.measuredRate(liters: "0,125", minutes: "30"), 250)
+        XCTAssertEqual(FuelNumbers.measuredRate(liters: "0.0525", minutes: "10.5"), 300)
+        XCTAssertEqual(FuelNumbers.measuredRate(liters: "0,375", minutes: "60"), 375)
+        XCTAssertNil(FuelNumbers.measuredRate(liters: "125", minutes: "30"))
+        XCTAssertNil(FuelNumbers.measuredRate(liters: "1", minutes: "0"))
+        XCTAssertNil(FuelNumbers.measuredRate(liters: "0,3", minutes: "-1"))
         XCTAssertEqual(FuelNumbers.format(0.12), "0,120")
         for bad in ["", "-0,1", "1,0.1", "NaN", "0,0011", "1e3", "10.001", "0"] {
             XCTAssertNil(FuelNumbers.parse(bad, range: 1...10000))

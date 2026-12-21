@@ -111,9 +111,9 @@ struct FuelEditor: View {
                     Text(FuelReport.title(key)).tag(key)
                 }
             }
-            field("Израсходовано", $volume, "мл")
+            field("Израсходовано", $volume, "л", hint: "0,125")
             field("Длительность", $minutes, "мин")
-            if let rate = FuelNumbers.measuredRate(ml: volume, minutes: minutes) {
+            if let rate = FuelNumbers.measuredRate(liters: volume, minutes: minutes) {
                 let formatted = FuelNumbers.format(Double(rate) / 1000)
                 Button("Вставить \(formatted) л/ч · \(FuelReport.title(selected))") {
                     draft.rates[selected] = formatted

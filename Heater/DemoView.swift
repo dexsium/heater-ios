@@ -217,6 +217,14 @@ struct DemoView: View {
     }
 
     private var running: Bool { page == .running || page == .power }
+    private var screenshotWeather: DashboardWeather? {
+        #if DEBUG && targetEnvironment(simulator)
+        if page == .power && ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard") {
+            return DashboardWeather(temperature: "−17 °C", place: "Омск", symbol: "cloud.snow", condition: "Снег")
+        }
+        #endif
+        return nil
+    }
     private var demoFuel: DashboardFuel {
         if page == .noResponse { return .unknown }
         return DashboardFuel.demo.withRate(running ? 300 : nil)
@@ -259,7 +267,8 @@ struct DemoView: View {
             fault: demoFaultState, openFaultGuide: { showFaultGuide = true },
             back: { dismiss() }, settings: { lastDashboard = page; page = .settings },
             screens: previewCapture ? nil : { showPages = true }, attach: nextTestSample,
-            openHistory: { showHistory = true }, notice: { EmptyView() }, power: { demoPower(layout) }
+            openHistory: { showHistory = true }, notice: { EmptyView() }, power: { demoPower(layout) },
+            weather: screenshotWeather
         )
     }
 

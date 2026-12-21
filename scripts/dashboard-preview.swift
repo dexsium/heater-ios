@@ -13,7 +13,7 @@ import SwiftUI
         precondition(FuelTint.at(0.10) == FuelTint(red: 240, green: 68, blue: 68))
         precondition(FuelTint.at(0) == FuelTint.at(0.10))
         precondition(DashboardFuel.demo.fraction == 0.48 && DashboardFuel.liters(2.4) == "2,4 л")
-        precondition(DashboardFuel.milliliters(2.4) == "2400 мл")
+        precondition(!DashboardFuel.demo.voiceOverValue.contains("мл"))
         precondition(DashboardFuel.demo.withRate(500).runtime == "Хватит примерно на 4 ч 48 мин")
         precondition(DashboardFuel.unknown.withRate(500).runtime == nil)
         let amber = FuelTint.at(0.48)

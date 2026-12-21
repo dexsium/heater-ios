@@ -88,29 +88,12 @@ struct FuelView: View {
     }
 
     private func volume(_ ml: Double, font: Font = .body, prefix: String = "", perHour: Bool = false) -> some View {
-        let pair = FuelNumbers.volumePair(ml, perHour: perHour)
-        let primary = Text(verbatim: prefix + pair.liters).font(font)
-        let secondary = Text(verbatim: pair.milliliters).font(.footnote).foregroundStyle(DashboardLayout.hint)
-        let spoken = (prefix + pair.liters + (pair.milliliters.isEmpty ? "" : ", или " + pair.milliliters))
-            .replacingOccurrences(of: "< ", with: "меньше ")
+        let text = prefix + FuelNumbers.liters(ml, perHour: perHour)
+        let spoken = text.replacingOccurrences(of: "< ", with: "меньше ")
             .replacingOccurrences(of: "≈ ", with: "примерно ")
             .replacingOccurrences(of: "/ч", with: " в час")
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                primary
-                if !pair.milliliters.isEmpty {
-                    Text("·").foregroundStyle(DashboardLayout.hint)
-                    secondary
-                }
-            }.fixedSize()
-            VStack(alignment: .leading, spacing: 2) {
-                primary
-                if !pair.milliliters.isEmpty { secondary }
-            }
-        }
-        .monospacedDigit()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: spoken))
+        return Text(verbatim: text).font(font).monospacedDigit()
+            .accessibilityLabel(Text(verbatim: spoken))
     }
 
     private func tank(_ data: FuelReport) -> some View {

@@ -49,7 +49,8 @@ final class DashboardFuelTests: XCTestCase {
     func testRuntimeAndUnroundedVolume() {
         let data = DashboardFuel(remaining: 2.325, capacity: 5, uncertain: true).withRate(500)
         XCTAssertEqual(data.runtime, "По оценке до 4 ч 39 мин")
-        XCTAssertTrue(data.voiceOverValue.contains("2325 мл"))
+        XCTAssertTrue(data.voiceOverValue.contains("2,3 л из 5,0 л"))
+        XCTAssertFalse(data.voiceOverValue.contains("мл"))
         XCTAssertTrue(data.voiceOverValue.contains("до 4 ч 39 мин"))
         XCTAssertNil(data.withRate(nil).runtime)
         XCTAssertNil(data.withRate(0).runtime)
@@ -58,7 +59,6 @@ final class DashboardFuelTests: XCTestCase {
         XCTAssertEqual(DashboardFuel(remaining: 0.001, capacity: nil).withRate(300).runtime, "Осталось меньше минуты")
         XCTAssertEqual(DashboardFuel(remaining: 0.25, capacity: nil).withRate(300).runtime, "Хватит примерно на 50 мин")
         XCTAssertEqual(DashboardFuel.demo.withRate(300).runtime, "Хватит примерно на 8 ч")
-        XCTAssertEqual(DashboardFuel.milliliters(0.0001), "< 1 мл")
     }
 
     func testWireVolumesAndDemoAreIndependent() throws {

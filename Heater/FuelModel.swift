@@ -26,7 +26,7 @@ struct FuelReport: Decodable {
 
     var recoveryNote: String? {
         guard let recoveredMl, recoveredMl.isFinite, recoveredMl > 0 else { return nil }
-        let amount = recoveredMl < 0.5 ? "меньше 1 мл" : "примерно " + FuelNumbers.volumePair(recoveredMl).milliliters
+        let amount = recoveredMl < 0.5 ? "меньше 0,001 л" : "примерно " + FuelNumbers.liters(recoveredMl)
         return "В расчёт включено " + amount + " по восстановленным интервалам H1–H6 с момента ручной установки остатка."
     }
 
@@ -112,21 +112,11 @@ enum FuelNumbers {
             .replacingOccurrences(of: ".", with: ",")
     }
 
-    static func liters(_ ml: Double) -> String {
-        if ml > 0 && ml < 0.5 { return "< 0,001 л" }
-        return format(ml / 1000) + " л"
-    }
-
-    /// Both labels use the same rounded millilitre. Keep the original
-    /// server value for calculations, refills and calibration.
-    static func volumePair(_ ml: Double, perHour: Bool = false) -> (liters: String, milliliters: String) {
-        guard ml.isFinite, ml >= 0 else { return ("—", "") }
-        let suffix = perHour ? "/ч" : ""
-        if ml > 0 && ml < 0.5 {
-            return ("< 0,001 л" + suffix, "< 1 мл" + suffix)
-        }
-        let rounded = ml == 0 ? 0.0 : ml.rounded()
-        return (liters(rounded) + suffix, format(rounded, digits: 0) + " мл" + suffix)
+    static func liters(_ ml: Double, perHour: Bool = false) -> String {
+        guard ml.isFinite, ml >= 0 else { return "—" }
+        let suffix = perHour ? " л/ч" : " л"
+        if ml > 0 && ml < 0.5 { return "< 0,001" + suffix }
+        return format(ml.rounded() / 1000) + suffix
     }
 
     static func duration(_ seconds: Double) -> String {
@@ -136,8 +126,10 @@ enum FuelNumbers {
         return "\(total / 3600) ч \(total % 3600 / 60) мин"
     }
 
-    static func measuredRate(ml: String, minutes: String) -> Int? {
-        guard let volume = parse(ml, range: 1...1_000_000_000),
+    static func measuredRate(liters: String, minutes: String) -> Int? {
+        // Litres to microlitres and minutes to thousandths of a minute.
+        // The API and saved calibration keep the same units as before.
+        guard let volume = parse(liters, decimals: 6, range: 1...1_000_000_000),
               let time = parse(minutes, range: 1...100_000_000) else { return nil }
         let result = Int((Double(volume) * 60 / Double(time)).rounded())
         return (1...10000).contains(result) ? result : nil

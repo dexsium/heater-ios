@@ -132,12 +132,10 @@ struct DashboardFuelCard: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 12 * layout.x) {
                     remaining(liters)
-                    milliliters(liters)
                     capacity
                 }.fixedSize()
                 VStack(alignment: .leading, spacing: 2) {
                     remaining(liters)
-                    milliliters(liters)
                     capacity
                 }
             }
@@ -160,12 +158,6 @@ struct DashboardFuelCard: View {
             .font(.system(size: 37 * scale, weight: .semibold).monospacedDigit())
             .foregroundStyle(value == 0 ? red : Color.white)
             .lineLimit(1).minimumScaleFactor(0.7)
-    }
-
-    private func milliliters(_ value: Double) -> some View {
-        Text(verbatim: "(" + DashboardFuel.milliliters(value) + ")")
-            .font(.system(size: max(11, 25 * scale)).monospacedDigit())
-            .foregroundStyle(DashboardLayout.hint)
     }
 
     @ViewBuilder private var capacity: some View {

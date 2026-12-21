@@ -36,10 +36,6 @@ struct DashboardFuel: Equatable {
         return result
     }
 
-    static func milliliters(_ value: Double) -> String {
-        FuelNumbers.volumePair(value * 1000).milliliters
-    }
-
     var lastKnownText: String? {
         guard let lastKnown else { return nil }
         return "Данные на " + lastKnown.formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "ru_RU")))
@@ -91,7 +87,6 @@ struct DashboardFuel: Equatable {
         if let remaining {
             let total = capacity.map { " из " + amount($0) } ?? ""
             parts.append("Расчётный остаток " + amount(remaining) + total)
-            parts.append(Self.milliliters(remaining).replacingOccurrences(of: "< ", with: "меньше "))
         } else {
             parts.append("Остаток неизвестен")
             if let capacity { parts.append("Объём бака " + amount(capacity)) }

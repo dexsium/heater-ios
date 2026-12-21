@@ -76,12 +76,18 @@ jobs:
           mkdir -p Preview
           ID="$SIMULATOR_ID"
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
-          for page in 11 10 22 12 21; do
+          for page in 21 22 11 10 12; do
             xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
               -ui-test-empty -ui-mock-api -ui-preview-dashboard -ui-demo-page "$page"
-            # Let fullScreenCover finish presenting, even on slower virtual devices.
-            sleep 14
+            # Keep the first meaningful frame even on busy virtual phones.
+            for attempt in {1..18}; do
+              sleep 5
+              xcrun simctl io "$ID" screenshot "$RUNNER_TEMP/frame.png"
+              if (( $(stat -f%z "$RUNNER_TEMP/frame.png") > 160000 )); then break; fi
+            done
+            sleep 8
             xcrun simctl io "$ID" screenshot "Preview/dashboard-$page.png"
+            test "$(stat -f%z "Preview/dashboard-$page.png")" -gt 160000
             if [ "$page" != 21 ]; then
               sleep 0.5
               xcrun simctl io "$ID" screenshot "Preview/motion-$page.png"
