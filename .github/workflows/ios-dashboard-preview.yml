@@ -22,6 +22,7 @@ permissions:
 jobs:
   preview:
     runs-on: xcode-27
+    timeout-minutes: ${{ inputs.dashboard && inputs.smartlifeOnly && 20 || 65 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Подготовка проекта
@@ -100,7 +101,11 @@ jobs:
               xcrun simctl io "$ID" screenshot "$RUNNER_TEMP/frame.png"
               if (( $(stat -f%z "$RUNNER_TEMP/frame.png") > 160000 )); then break; fi
             done
-            sleep 8
+            if [[ "$page" == smartlife* ]]; then
+              sleep 3
+            else
+              sleep 8
+            fi
             xcrun simctl io "$ID" screenshot "Preview/dashboard-$page.png"
             test "$(stat -f%z "Preview/dashboard-$page.png")" -gt 160000
             if [[ "$page" != 21 && "$page" != smartlife* ]]; then
@@ -108,6 +113,8 @@ jobs:
               xcrun simctl io "$ID" screenshot "Preview/motion-$page.png"
             fi
           done
+          # Release the simulator before compression on small hosted runners.
+          xcrun simctl shutdown "$ID" || true
       - name: Повторное открытие во время установки
         if: inputs.ota
         timeout-minutes: 10
@@ -151,6 +158,7 @@ jobs:
             xcrun xcresulttool export attachments --path Preview.xcresult --output-path Preview || true
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        timeout-minutes: 4
         if: always()
         with:
           name: heater-dashboard-preview
