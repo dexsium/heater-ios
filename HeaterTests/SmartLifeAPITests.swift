@@ -199,7 +199,14 @@ final class SmartLifeAPITests: XCTestCase {
         } catch {}
         let requests = await replies.requests
         XCTAssertEqual(requests.count, 4)
-        XCTAssertFalse(requests.contains { $0.url?.path.contains("/iot-03/") == true })
+        // The last call may enumerate this same UID with IoT Core, but no
+        // per-device status request is allowed before confirming membership.
+        XCTAssertEqual(requests.compactMap { $0.url?.absoluteString }, [
+            "https://openapi.tuyaeu.com/v1.0/token?grant_type=1",
+            "https://openapi.tuyaeu.com/v1.0/users/ay123/devices?page_no=1&page_size=50",
+            "https://openapi.tuyaeu.com/v1.0/users/ay123/devices?page_no=1&page_size=50",
+            "https://openapi.tuyaeu.com/v1.2/iot-03/devices?page_size=200&source_id=ay123&source_type=tuyaUser"
+        ])
     }
 
     func testRejectsChangedResponseOriginAndRedactsTransportErrors() async {
