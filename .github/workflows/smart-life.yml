@@ -1,0 +1,32 @@
+name: Smart Life read-only import
+on:
+  workflow_dispatch:
+  push:
+    branches: [work/secure-wifi-setup]
+    paths: ['Heater/SmartLife*.swift', 'HeaterTests/SmartLife*.swift', '.github/workflows/smart-life.yml']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test Smart Life with an in-memory transport and isolated storage
+        run: |
+          set -euo pipefail
+          PKG="$RUNNER_TEMP/SmartLifeTests"
+          mkdir -p "$PKG/Sources/Heater" "$PKG/Tests/HeaterTests"
+          cp Heater/SmartLife{Models,API,Readings,Store,Vault}.swift "$PKG/Sources/Heater/"
+          cp HeaterTests/SmartLife*Tests.swift "$PKG/Tests/HeaterTests/"
+          cat > "$PKG/Package.swift" <<'SWIFT'
+          // swift-tools-version:5.10
+          import PackageDescription
+          let package = Package(name: "SmartLifeTests", platforms: [.macOS(.v14)], targets: [
+              .target(name: "Heater"),
+              .testTarget(name: "HeaterTests", dependencies: ["Heater"])
+          ])
+          SWIFT
+          swift test --package-path "$PKG"

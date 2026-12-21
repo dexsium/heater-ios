@@ -185,7 +185,7 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         XCTAssertTrue(app.alerts.buttons["Отмена"].exists)
         confirm.tap()
-        XCTAssertTrue(app.staticTexts["Добавьте отопитель"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Добавьте устройство"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["demoBanner"].exists)
     }
 

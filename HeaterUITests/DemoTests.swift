@@ -222,7 +222,7 @@ final class DemoTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-test-empty"]
         app.launch()
-        let heading = app.staticTexts["Добавьте отопитель"]
+        let heading = app.staticTexts["Добавьте устройство"]
         XCTAssertTrue(heading.waitForExistence(timeout: 10))
         let before = heading.frame.minY
         app.swipeUp()

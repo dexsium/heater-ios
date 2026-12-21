@@ -76,9 +76,14 @@ jobs:
           mkdir -p Preview
           ID="$SIMULATOR_ID"
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
-          for page in 21 22 11 10 12; do
-            xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
-              -ui-test-empty -ui-mock-api -ui-preview-dashboard -ui-demo-page "$page"
+          for page in smartlife smartlife-detail smartlife-setup 21 22 11 10 12; do
+            if [[ "$page" == smartlife* ]]; then
+              xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
+                -ui-test-empty -ui-mock-api -ui-smartlife "-ui-$page"
+            else
+              xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
+                -ui-test-empty -ui-mock-api -ui-preview-dashboard -ui-demo-page "$page"
+            fi
             # Keep the first meaningful frame even on busy virtual phones.
             for attempt in {1..18}; do
               sleep 5
@@ -88,7 +93,7 @@ jobs:
             sleep 8
             xcrun simctl io "$ID" screenshot "Preview/dashboard-$page.png"
             test "$(stat -f%z "Preview/dashboard-$page.png")" -gt 160000
-            if [ "$page" != 21 ]; then
+            if [[ "$page" != 21 && "$page" != smartlife* ]]; then
               sleep 0.5
               xcrun simctl io "$ID" screenshot "Preview/motion-$page.png"
             fi

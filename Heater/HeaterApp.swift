@@ -40,8 +40,11 @@ struct DeviceList: View {
 
     @EnvironmentObject var store: HeaterStore
     @State private var adding = false
+    @State private var smartSetup = false
+    @StateObject private var smart = SmartLifeStore.forDeviceList()
     @State private var showingDemo = false
     #if DEBUG && targetEnvironment(simulator)
+    @State private var previewSensor = false
     @State private var previewWeather = false
     @State private var previewSettings = false
     #endif
@@ -53,10 +56,10 @@ struct DeviceList: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    if store.devices.isEmpty {
+                    if store.devices.isEmpty && !smart.linked {
                         HeaterGlyph().frame(width: 92, height: 92).padding(.top, 70)
-                        Text("Добавьте отопитель").font(.title2.bold())
-                        Text("Подключите модуль ESP32, чтобы управлять отопителем.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text("Добавьте устройство").font(.title2.bold())
+                        Text("Подключите пульт отопителя или импортируйте устройства из Smart Life.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     ForEach(store.devices) { device in
                         VStack(spacing: 6) {
@@ -70,8 +73,30 @@ struct DeviceList: View {
                             }
                         }
                     }
+                    SmartLifeCards(store: smart) { smartSetup = true }
                 }.padding()
-            }.heaterPageBackground().navigationTitle("Мои устройства")
+            }
+            .refreshable { await smart.refresh(force: true) }
+            .task(id: visible && scenePhase == .active) {
+                guard visible && scenePhase == .active else { return }
+                #if DEBUG
+                let arguments = ProcessInfo.processInfo.arguments
+                #if targetEnvironment(simulator)
+                if arguments.contains("-ui-smartlife") && arguments.contains("-ui-test-empty") {
+                    if arguments.contains("-ui-smartlife-setup") { smartSetup = true }
+                    else { await smart.refresh() }
+                    return
+                }
+                #endif
+                if arguments.contains("-ui-mock-api") || arguments.contains("-ui-test-empty") { return }
+                #endif
+                smart.restore()
+                while !Task.isCancelled {
+                    if smart.linked { await smart.refresh() }
+                    do { try await Task.sleep(for: .seconds(150)) } catch { return }
+                }
+            }
+            .heaterPageBackground().navigationTitle("Мои устройства")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { InboxBell() }
                     ToolbarItem(placement: .topBarTrailing) {
@@ -89,6 +114,13 @@ struct DeviceList: View {
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 10) {
                         Button("Добавить устройство") { adding = true }.buttonStyle(ActionStyle())
+                        if !smart.linked {
+                            Button { smartSetup = true } label: {
+                                Label("Импорт из Smart Life", systemImage: "square.and.arrow.down")
+                                    .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }.accessibilityIdentifier("importSmartLife")
+                        }
                         if store.devices.isEmpty {
                             Button(restoring ? "Восстанавливаем…" : "Восстановить устройства") {
                                 Task { await restoreDevices() }
@@ -119,6 +151,15 @@ struct DeviceList: View {
                     previewWeather = WeatherSample.preview && !store.devices.isEmpty
                     previewSettings = SettingsHomeView.preview && !store.devices.isEmpty
                 }
+                .onChange(of: smart.linked) { _, connected in
+                    let flags = ProcessInfo.processInfo.arguments
+                    if connected && flags.contains("-ui-smartlife-detail") && flags.contains("-ui-smartlife") {
+                        previewSensor = true
+                    }
+                }
+                .navigationDestination(isPresented: $previewSensor) {
+                    SmartLifeDetail(store: smart, deviceID: "previewSensor")
+                }
                 .navigationDestination(isPresented: $previewSettings) {
                     if let first = store.devices.first { SettingsHomeView(deviceID: first.id) }
                 }
@@ -127,6 +168,7 @@ struct DeviceList: View {
                 }
                 #endif
                 .sheet(isPresented: $adding) { SetupView() }
+                .sheet(isPresented: $smartSetup) { SmartLifeSetup(store: smart) }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
                 .alert("Восстановление устройств", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
                     Button("Понятно") { restoreMessage = nil }
