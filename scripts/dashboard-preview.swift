@@ -30,9 +30,14 @@ import SwiftUI
             ("NoSize", .init(remaining: 1.4, capacity: nil))
         ]
         for (name, fuel) in levels {
-            try sample("Fuel" + name, CGSize(width: 375, height: 647), fuel: fuel)
+            // ImageRenderer cannot capture the AppKit scroll host. Give the
+            // warning label its own line and also test the card at 320 pt.
+            try sample("Fuel" + name, CGSize(width: 375, height: fuel.detailLines == 0 ? 647 : 728), fuel: fuel)
         }
-        try sample("FuelNarrow", CGSize(width: 320, height: 600))
+        try fuelCards(levels.map { $0.1 }, width: 320, textSize: .large, name: "FuelStates")
+        try fuelCards([.demo, .init(remaining: 0.4, capacity: 5), .unknown],
+                      width: 375, textSize: .accessibility2, name: "FuelLargeText")
+        try sample("FuelNarrow", CGSize(width: 320, height: 675))
         try sample("FuelTime", CGSize(width: 393, height: 759), running: true, manual: true,
                    fuel: DashboardFuel.demo.withRate(500))
         try sample("FuelReserve", CGSize(width: 393, height: 759), running: true, manual: true,
@@ -50,6 +55,8 @@ import SwiftUI
         try sample("Cold", CGSize(width: 390, height: 763), cold: true)
         let omsk = DashboardWeather(temperature: "−17 °C", place: "Омск",
                                     symbol: "cloud.snow", condition: "Снег")
+        try sample("WeatherFuelTime", CGSize(width: 430, height: 839), running: true, manual: true,
+                   weather: omsk, fuel: DashboardFuel.demo.withRate(500))
         try sample("WeatherOmsk", CGSize(width: 426, height: 830), running: true, manual: true,
                    missing: true, weather: omsk)
         try sample("WeatherLargeText", CGSize(width: 430, height: 839), running: true, manual: true,
@@ -86,6 +93,28 @@ import SwiftUI
             }
         }
         print("Full-width backgrounds verified at 320, 393 and 430 points")
+    }
+
+    @MainActor static func fuelCards(_ readings: [DashboardFuel], width: CGFloat,
+                                      textSize: DynamicTypeSize, name: String) throws {
+        let layout = DashboardLayout(size: CGSize(width: width, height: 600))
+        let cards = VStack(spacing: 12) {
+            ForEach(readings.indices, id: \.self) { index in
+                DashboardFuelCard(layout: layout, fuel: readings[index])
+            }
+        }
+        .padding(layout.inset)
+        .frame(width: width)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(DashboardBackdrop())
+        .environment(\.colorScheme, .dark)
+        .environment(\.dynamicTypeSize, textSize)
+        let renderer = ImageRenderer(content: cards)
+        renderer.scale = 2
+        guard let image = renderer.cgImage, image.width == Int(width * 2),
+              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: URL(fileURLWithPath: "Preview/\(name).png"))
     }
 
     @MainActor static func sample(_ name: String, _ size: CGSize, running: Bool = false,
