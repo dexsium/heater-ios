@@ -58,6 +58,10 @@ struct ClimateControlView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if demo { Text("ДЕМО · Без подключения к отопителю").foregroundStyle(orange).font(.footnote.bold()) }
+                        if let device, device.isSecond || store.secondDevice(for: device) != nil {
+                            Text("«\(device.name)» · настройки действуют только для этого отопителя. Датчик SHT31 общий и измеряет температуру рядом с ESP32. Для регулировки по датчику в другой комнате используйте режим «По температуре» на главном экране соответствующего отопителя.")
+                                .font(.subheadline).foregroundStyle(DashboardLayout.hint)
+                        }
                         readings(layout)
                         modes(layout).disabled(active || saving)
                         degrees(layout).disabled(active || saving)
@@ -91,9 +95,9 @@ struct ClimateControlView: View {
                 Task { await apply(change) }
             }
         } message: { change in
-            Text(change.mode == 2
+            Text((device?.isSecond == true ? "Будет использован общий датчик у ESP32. " : "") + (change.mode == 2
                 ? "Остановка при \(change.target) °C, повторный пуск при \(change.target - change.gap) °C или ниже. Даже после ручной остановки отопитель может запуститься без телефона. Чтобы отменить автозапуск, отключите климат-контроль. Проверьте, что ваша модель и условия установки допускают автоматический запуск."
-                : "Пульт перейдёт к регулировке мощности по своему датчику. Запуск и остановка останутся ручными.")
+                : "Пульт перейдёт к регулировке мощности по своему датчику. Запуск и остановка останутся ручными."))
         }
     }
 

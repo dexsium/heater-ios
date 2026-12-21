@@ -36,6 +36,7 @@ struct LANSession {
         })
     }
     static func open(_ device: SavedDevice) async throws -> LANSession {
+        guard !device.isSecond else { throw DeviceConnectionIssue.enrollment }
         let nonce = UUID().uuidString
         let body = try JSONEncoder().encode(["nonce": nonce])
         let data = try await CloudProvisioner.request(moduleHost: device.host, path: "/api/lan/read", method: "POST", body: body)

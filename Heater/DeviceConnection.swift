@@ -9,6 +9,8 @@ struct SavedDevice: Codable, Identifiable {
     var moduleID: String? = nil
     var moduleName: String? = nil
     var enteredSSID: String? = nil
+    // Absent on all pre-0.23.0 cards, including the existing first heater.
+    var parentCloudID: String? = nil
 }
 
 enum CloudDefaults {

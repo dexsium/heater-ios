@@ -47,7 +47,11 @@ private struct CloudDeviceLookup: Decodable {
 struct CloudDeviceSummary: Decodable {
     let deviceID: String
     let moduleID: String?
-    enum CodingKeys: String, CodingKey { case deviceID = "device_id", moduleID = "module_id" }
+    let slot: Int?
+    let parentID: String?
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id", moduleID = "module_id", slot, parentID = "parent_id"
+    }
 }
 private struct CloudDeviceList: Decodable { let devices: [CloudDeviceSummary] }
 
@@ -110,7 +114,8 @@ final class CloudClient {
     }
 
     func devices() async throws -> [CloudDeviceSummary] {
-        let response: CloudDeviceList = try await request(path: "/v1/devices", method: "GET", body: nil)
+        let response: CloudDeviceList = try await request(path: "/v1/devices", method: "GET", body: nil,
+            query: [URLQueryItem(name: "slots", value: "2")])
         return response.devices
     }
 
@@ -121,7 +126,9 @@ final class CloudClient {
     }
 
     func status(deviceID: String) async throws -> CloudDeviceStatus {
-        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
+        let result: CloudDeviceStatus = try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/status", method: "GET", body: nil)
+        guard result.belongs(to: deviceID) else { throw Failure.invalidDevice }
+        return result
     }
 
     func measurements(deviceID: String, page: MeasurementRequest) async throws -> MeasurementPage {
@@ -244,7 +251,7 @@ final class CloudClient {
     }
 
     private func validDeviceID(_ value: String) throws -> String {
-        guard !value.isEmpty, value.utf8.count <= 128,
+        guard !value.isEmpty, value.utf8.count <= (value.hasSuffix("_h2") ? 131 : 128),
               value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {
             throw Failure.invalidDevice
         }

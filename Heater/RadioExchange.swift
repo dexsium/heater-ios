@@ -4,7 +4,8 @@ enum RadioExchange {
     struct Reply: Decodable {
         let phase: String
         let version: String
-        private enum CodingKeys: String, CodingKey { case phase, version = "protocol" }
+        let slot: Int?
+        private enum CodingKeys: String, CodingKey { case phase, slot, version = "protocol" }
     }
 
     struct Failure: LocalizedError {
@@ -15,6 +16,11 @@ enum RadioExchange {
 
     static func explain(_ code: String) -> String {
         switch code {
+        case "dual_required": return "Нужна прошивка пульта 44 или новее, первая привязка V1 и подключение к серверу."
+        case "second_saved": return "Второй отопитель уже привязан. Дождитесь связи пульта с сервером и вернитесь в «Мои устройства»."
+        case "protected": return "Привязка защищена. Для второго отопителя используйте «Добавить второй отопитель V1»."
+        case "first_off": return "Дождитесь свежего подтверждения, что первый отопитель V1 выключен. Отключите климат-контроль на время привязки."
+        case "second_verify": return "Проверьте «Мои устройства» после подключения к серверу. Получить подтверждение именно второго отопителя не удалось."
         case "timeout": return "CC1101 не ответил по SPI. Проверьте питание и подключение радиомодуля."
         case "identity": return "Не удалось опознать CC1101. Проверьте соединения SPI и выбор платы."
         case "config": return "CC1101 ответил, но не принял настройки. Проверьте питание и контакты радиомодуля."
@@ -40,7 +46,7 @@ enum RadioExchange {
 
     // A lost POST reply is ambiguous. Query the same ticket, never start a second enrollment.
     @MainActor static func perform(
-        version: String, start: () async throws -> Data, poll: () async throws -> Data,
+        version: String, second: Bool = false, start: () async throws -> Data, poll: () async throws -> Data,
         reading: () async throws -> HeaterStatus, progress: (String) -> Void,
         pause: () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
     ) async throws -> String {
@@ -58,6 +64,13 @@ enum RadioExchange {
                           version == reply.version || (version == "AUTO" && reply.version == "V2") else {
                         throw Failure("invalid")
                     }
+                    if second {
+                        // Local /api/status is always the primary. Only the paired
+                        // reply for this attempt and slot can attest the second.
+                        guard reply.slot == 2, reply.version == "V1" else { throw Failure("second_verify") }
+                        return reply.version
+                    }
+                    guard reply.slot == nil || reply.slot == 1 else { throw Failure("invalid") }
                     progress("Проверяем свежий ответ \(reply.version)")
                     for i in 0..<4 {
                         if i > 0 { try await pause() }

@@ -601,6 +601,9 @@ struct RadioDiagnostics: Codable, Equatable {
 }
 
 struct CloudDeviceStatus: Codable {
+    let slot: Int?
+    let parentID: String?
+    let secondDeviceID: String?
     let online: Bool
     let state: String?
     let radioValid: Bool?
@@ -627,6 +630,7 @@ struct CloudDeviceStatus: Codable {
     let radio: RadioDiagnostics?
     let commandPending: Bool?
     enum CodingKeys: String, CodingKey {
+        case slot, parentID = "parent_id", secondDeviceID
         case online, state, radioValid, radioAgeMs, voltage, ambient, setpoint, pump, mode, version, errorName, commandPending
         case shtQueue, pulses, v1Estimate, sht31, thermostat, radio, v1AgeMs, v1Page, powerLevel, v1Control, radioSeq
         case caseTemperature = "case"
@@ -634,6 +638,9 @@ struct CloudDeviceStatus: Codable {
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        slot = try c.decodeIfPresent(Int.self, forKey: .slot)
+        parentID = try c.decodeIfPresent(String.self, forKey: .parentID)
+        secondDeviceID = try c.decodeIfPresent(String.self, forKey: .secondDeviceID)
         online = try c.decode(Bool.self, forKey: .online)
         state = try c.decodeIfPresent(String.self, forKey: .state)
         radioValid = try c.decodeIfPresent(Bool.self, forKey: .radioValid)

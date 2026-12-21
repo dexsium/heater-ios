@@ -11,6 +11,8 @@ struct ModuleInfo: Decodable {
     let cloudConnected: Bool?
     let wifiScan: Bool?
     let radioApi: Int?
+    var dualV1: Bool? = nil
+    var secondPaired: Bool? = nil
     var meterApi: Int? = nil
     let wifiState: String?
     let wifiError: String?
@@ -65,7 +67,7 @@ struct DieselPilotAPI: HeaterAPI {
         try await send(host: host, path: path, query: query, body: nil, timeout: timeout)
     }
     func radioPost(host: String, path: String, fields: [String: String]) async throws -> Data {
-        guard ["/api/v1/radio/pair", "/api/v1/radio/cancel", "/api/v1/radio/meter", "/api/v1/radio/meter/stop"].contains(path) else { throw Failure.invalidAddress }
+        guard ["/api/v1/radio/pair", "/api/v1/radio/pair-second", "/api/v1/radio/cancel", "/api/v1/radio/meter", "/api/v1/radio/meter/stop"].contains(path) else { throw Failure.invalidAddress }
         var form = URLComponents()
         form.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let encoded = form.percentEncodedQuery else { throw Failure.invalidAddress }
@@ -83,6 +85,9 @@ struct DieselPilotAPI: HeaterAPI {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         if let body {
+            if path == "/api/v1/radio/pair-second" {
+                request.setValue("2", forHTTPHeaderField: "X-Heater-Pair")
+            }
             request.httpMethod = "POST"
             request.httpBody = body
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -164,6 +169,7 @@ struct DieselPilotAPI: HeaterAPI {
         return try await task.value
     }
     func cloudClient(for device: SavedDevice) throws -> (CloudClient, String)? {
+        guard device.validTarget else { throw DeviceConnectionIssue.enrollment }
         guard let id = device.cloudDeviceID, let stored = device.cloudBaseURL else { return nil }
         let address = CloudDefaults.migrated(stored)
         guard let url = URL(string: address), let token = try CloudTokenStore.load(account: address) else {
@@ -189,7 +195,7 @@ struct DieselPilotAPI: HeaterAPI {
         recordingTimers[key] = timer
     }
     func monitorRecording(_ device: SavedDevice) async {
-        guard let key = V1RecordingKey(device) else { return }
+        guard !device.isSecond, let key = V1RecordingKey(device) else { return }
         while !Task.isCancelled {
             guard devices.contains(where: { V1RecordingKey($0) == key }) else { return }
             do {
@@ -222,6 +228,8 @@ struct DieselPilotAPI: HeaterAPI {
         }
     }
     private func resolveRoute(_ device: SavedDevice) async throws -> CommandRoute {
+        // A module's LAN API only addresses the first heater.
+        if device.isSecond { return try await cloudRoute(for: device) }
         if device.cloudDeviceID == nil {
             let reading = try await readStatus(host: device.host)
             if reading.radioSeq != nil {
@@ -248,7 +256,10 @@ struct DieselPilotAPI: HeaterAPI {
             guard let (client, id) = try cloudClient(for: device) else { throw DeviceConnectionIssue.enrollment }
             let response = try await client.status(deviceID: id)
             let reading = try response.onlineReading()
-            if reading.radioSeq != nil { LANSession.prepare(client, id: id) }
+            if !device.isSecond {
+                if let secondary = response.secondDeviceID { discoverSecond(secondary, on: device) }
+                if reading.radioSeq != nil { LANSession.prepare(client, id: id) }
+            }
             return CommandRoute(status: reading, cloud: (client, id))
         } catch let issue as DeviceConnectionIssue { throw issue }
         catch CloudClient.Failure.notFound { throw DeviceConnectionIssue.enrollment }
@@ -426,7 +437,7 @@ struct DieselPilotAPI: HeaterAPI {
                         targetMode: desiredMode, expected: current)
                 }
                 guard stillSelected(), !Task.isCancelled else { return }
-                if fast, let sentSetting,
+                if fast, result.status?.belongs(to: cloudID) == true, let sentSetting,
                    let next = result.confirmedV1Adjustment(value, from: current, desiredMode: desiredMode,
                                                            sentSetting: sentSetting) {
                     recordMeasurement(next, for: device)

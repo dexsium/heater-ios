@@ -63,7 +63,11 @@ struct DeviceList: View {
                             NavigationLink { Dashboard(deviceID: device.id) } label: {
                                 DeviceRow(device: device, enabled: visible && scenePhase == .active)
                             }.buttonStyle(.plain)
-                            FirmwareBadge(deviceID: device.id)
+                            if !device.isSecond {
+                                FirmwareBadge(deviceID: device.id)
+                            } else if let primary = store.devices.first(where: { device.belongsTo($0) }) {
+                                DualPowerControls(first: primary, second: device).padding(.top, 10)
+                            }
                         }
                     }
                 }.padding()
@@ -141,11 +145,7 @@ struct DeviceList: View {
             }
             let client = try CloudClient(baseURL: url, ownerToken: token)
             let remote = try await client.devices()
-            for item in remote where !store.devices.contains(where: { $0.cloudDeviceID == item.deviceID }) {
-                let suffix = item.moduleID.map { String($0.suffix(4)) } ?? String(item.deviceID.prefix(4))
-                store.devices.append(SavedDevice(name: "Отопитель \(suffix)", host: "192.168.4.1",
-                    cloudDeviceID: item.deviceID, cloudBaseURL: CloudDefaults.address, moduleID: item.moduleID))
-            }
+            store.restoreCards(remote)
             restoreMessage = remote.isEmpty ? "В этой учётной записи нет устройств." : "Устройства восстановлены. Их можно переименовать в настройках."
         } catch { restoreMessage = "Не удалось восстановить устройства. Проверьте подключение к интернету и повторите." }
     }
@@ -185,6 +185,10 @@ private struct DeviceRow: View {
             Image(systemName: "heater.vertical").font(.title2).foregroundStyle(amber)
             VStack(alignment: .leading, spacing: 5) {
                 Text(device.name).font(.headline)
+                if device.isSecond || store.secondDevice(for: device) != nil {
+                    Text(device.isSecond ? "V1 · Канал 2" : "V1 · Канал 1")
+                        .font(.caption.weight(.semibold)).foregroundStyle(amber)
+                }
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -268,7 +272,7 @@ struct Dashboard: View {
                         back: { dismiss() }, settings: { showSettings = true }, attach: attachTestSensor,
                         openHistory: { showHistory = true }, recordingText: recording,
                         notice: {
-                            FirmwareBadge(deviceID: deviceID)
+                            if !device.isSecond { FirmwareBadge(deviceID: deviceID) }
                             if let control = status?.climateControl, control.enabled || [6,7,8,10,11,12,13].contains(control.reason) {
                                 ClimateControlBanner(control: control, device: device, open: { showClimate = true },
                                                      disabled: { climateDisabledUntil = Date().addingTimeInterval(5) })

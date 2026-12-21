@@ -102,7 +102,9 @@ struct SettingsHomeView: View {
                 }
                 Section {
                     NavigationLink { DeviceDetailsView(deviceID: deviceID) } label: { Label("Устройство", systemImage: "cpu") }
-                    NavigationLink { ConnectionDetailsView(deviceID: deviceID) } label: { Label("Подключение", systemImage: "wifi") }
+                    if !device.isSecond {
+                        NavigationLink { ConnectionDetailsView(deviceID: deviceID) } label: { Label("Подключение", systemImage: "wifi") }
+                    }
                     Button { showClimateControl = true } label: {
                         HStack {
                             Label("Климат-контроль", systemImage: "thermometer.medium")
@@ -166,8 +168,13 @@ private struct DeviceDetailsView: View {
             Section {
                 LabeledContent("Имя модуля", value: device?.moduleName ?? "Нет данных")
                 LabeledContent("Идентификатор", value: device?.moduleID ?? "Нет данных")
-                LabeledContent("Версия прошивки", value: version ?? "Нет данных")
-                DeviceFirmwareLink(deviceID: deviceID)
+                if device?.isSecond == true {
+                    LabeledContent("Канал", value: "2 · V1")
+                    Text("Общий пульт обновляется из карточки первого отопителя.").font(.footnote)
+                } else {
+                    LabeledContent("Версия прошивки", value: version ?? "Нет данных")
+                    DeviceFirmwareLink(deviceID: deviceID)
+                }
             }
             Button("Сохранить") {
                 guard let index = store.devices.firstIndex(where: { $0.id == deviceID }) else { return }
@@ -177,6 +184,7 @@ private struct DeviceDetailsView: View {
         }.navigationTitle("Устройство").task {
             guard let device else { return }
             draft = device.name
+            guard !device.isSecond else { return }
             if let (client, id) = try? store.cloudClient(for: device),
                let report = try? await client.firmware(deviceID: id), let installed = report.installed {
                 version = installed.label
@@ -238,51 +246,130 @@ private struct ConnectionDetailsView: View {
 
 private struct RadioDetailsView: View {
     @EnvironmentObject private var store: HeaterStore
+    @Environment(\.scenePhase) private var scene
     let deviceID: UUID
     @State private var version = "AUTO"
     @State private var pairingTask: Task<Void, Never>?
     @State private var message: String?
+    @State private var latest: HeaterStatus?
+    @State private var confirm = false
+    @State private var isLocal = false
+    @State private var bindingRecorded = false
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
+
     var body: some View {
         HeaterForm {
-            Section {
-                NavigationLink { RemoteMeterView(deviceID: deviceID) } label: {
-                    Label("Проверить брелок", systemImage: "waveform")
-                }.disabled(pairingTask != nil || device == nil)
-            }
-            Section("Привязка отопителя") {
-                RadioProtocolPicker(version: $version).disabled(pairingTask != nil)
-                Text("Подключите iPhone к сети пульта. Убедитесь, что отопитель остановлен, и включите режим привязки на его панели.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if let message { Text(message) }
-                if pairingTask != nil {
-                    ProgressView()
-                    Button("Отменить привязку", role: .cancel) {
-                        pairingTask?.cancel()
-                        message = "Ожидание отменено. Проверьте состояние привязки."
+            if let device {
+                if device.isSecond {
+                    Section("Второй отопитель V1") {
+                        Text("Канал 2. Настройки общей платы и Wi‑Fi доступны в карточке первого отопителя. Управление вторым идёт через сервер.")
                     }
                 } else {
-                    Button(store.status?.radio?.paired == true ? "Привязать заново" : "Начать привязку") {
-                        message = "Проверяем подключение к пульту…"
-                        pairingTask = Task { await pair() }
-                    }.disabled(device == nil || store.busy)
+                    Section {
+                        NavigationLink { RemoteMeterView(deviceID: deviceID) } label: {
+                            Label("Проверить брелок", systemImage: "waveform")
+                        }.disabled(pairingTask != nil)
+                    }
+                    if device.cloudDeviceID != nil, device.moduleID != nil {
+                        Section("Два отопителя на одном пульте") {
+                            if let child = store.secondDevice(for: device) {
+                                Label("Канал 2 · \(child.name)", systemImage: "checkmark.circle")
+                                Text("Обе карточки доступны на экране «Мои устройства».").font(.footnote)
+                            } else if bindingRecorded {
+                                Text("Привязка сохранена. Ждём подтверждения на сервере. Повторять привязку не нужно.")
+                            } else {
+                                Button { confirm = true } label: {
+                                    Label("Добавить второй отопитель V1", systemImage: "plus.circle")
+                                }.disabled(pairingTask != nil || store.busy)
+                                    .accessibilityIdentifier("addSecondV1")
+                                Text("Нужна прошивка 44 или новее. Подключите iPhone к сети Wi‑Fi пульта. Выключите оба отопителя, дождитесь окончания продувки и отключите климат-контроль. Включите режим привязки только на втором отопителе.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if latest?.radio?.paired != true && store.secondDevice(for: device) == nil && !bindingRecorded {
+                        Section("Первичная привязка") {
+                            RadioProtocolPicker(version: $version).disabled(pairingTask != nil)
+                            Button("Начать привязку") { begin(second: false) }
+                                .disabled(store.busy || pairingTask != nil)
+                        }
+                    }
+                    if message != nil || pairingTask != nil {
+                        Section {
+                            if let message { Text(message) }
+                            if pairingTask != nil {
+                                ProgressView()
+                                Button("Отменить ожидание", role: .cancel) {
+                                    pairingTask?.cancel()
+                                    message = "Ожидание отменено. Проверьте состояние привязки."
+                                }
+                            }
+                        }
+                    }
+                }
+                RadioReadings(status: latest, isLocal: isLocal)
+            }
+        }.navigationTitle("Радиосвязь")
+            .confirmationDialog("Привязать второй отопитель V1?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Подтверждаю, в режиме привязки только второй") { begin(second: true) }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Первая привязка на ESP32 сохранится. Не включайте привязку на первом отопителе. У второго может измениться связь со штатным брелоком.")
+            }
+            .task(id: scene) {
+                guard scene == .active else { return }
+                while !Task.isCancelled, let current = device {
+                    if pairingTask == nil {
+                        var reading = try? await store.readStatus(for: current)
+                        var fromLocal = false
+                        if reading?.radio == nil && !current.isSecond {
+                            if let local = await DeviceRadioReadings.localFallback(for: current, store: store) {
+                                reading = local
+                                fromLocal = true
+                            }
+                        }
+                        guard !Task.isCancelled, device?.id == current.id else { return }
+                        latest = reading
+                        isLocal = fromLocal
+                    }
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 }
             }
-            DeviceRadioReadings(deviceID: deviceID)
-        }.navigationTitle("Радиосвязь")
             .onDisappear { pairingTask?.cancel() }
     }
-    private func pair() async {
-        defer { pairingTask = nil }
-        guard let device else { return }
-        do {
-            let result = try await RadioPairing.run(api: store.api, host: device.host, expectedID: device.moduleID,
-                                                     version: version) { message = $0 }
-            try Task.checkCancellation()
-            message = "Отопитель привязан. Получен свежий ответ \(result.version)."
-            await store.refresh(device)
-        } catch {
-            if !Task.isCancelled { message = RadioPairing.message(error) }
+
+    @MainActor private func begin(second: Bool) {
+        guard pairingTask == nil, scene == .active, !store.busy, let device, !device.isSecond else { return }
+        message = "Проверяем подключение к пульту…"
+        pairingTask = Task {
+            defer { pairingTask = nil }
+            do {
+                if second {
+                    guard let (client, id) = try store.cloudClient(for: device) else {
+                        throw RadioExchange.Failure("dual_required")
+                    }
+                    let cloud = try await client.status(deviceID: id)
+                    if let childID = cloud.secondDeviceID {
+                        store.discoverSecond(childID, on: device)
+                        throw RadioExchange.Failure("second_saved")
+                    }
+                    guard cloud.online, cloud.commandPending == false else { throw RadioExchange.Failure("busy") }
+                }
+                try Task.checkCancellation()
+                guard scene == .active else { return }
+                let result = try await RadioPairing.run(api: store.api, host: device.host, expectedID: device.moduleID,
+                    version: second ? "V1" : version, second: second) { message = $0 }
+                try Task.checkCancellation()
+                if second {
+                    bindingRecorded = true
+                    message = "Второй отопитель ответил. Первая привязка сохранена."
+                    _ = try? await store.readStatus(for: device)
+                } else {
+                    message = "Отопитель привязан. Получен свежий ответ \(result.version)."
+                }
+            } catch {
+                if !Task.isCancelled { message = RadioPairing.message(error) }
+            }
         }
     }
 }
@@ -296,7 +383,7 @@ private struct DiagnosticsView: View {
     @EnvironmentObject private var store: HeaterStore
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     private var needsLocalRadio: Bool {
-        scenePhase == .active && status != nil && status?.radio == nil &&
+        scenePhase == .active && device?.isSecond != true && status != nil && status?.radio == nil &&
         device?.cloudDeviceID != nil && device?.moduleID != nil
     }
     var body: some View {
@@ -316,11 +403,13 @@ private struct DiagnosticsView: View {
             LabeledContent("Последний ответ", value: status?.fresh == true ? status?.radioAgeMs.map { "\($0 / 1000) с назад" } ?? "Нет данных" : "Нет актуальных данных")
             LabeledContent("Ошибки", value: status?.russianError ?? "Нет данных об ошибках")
             if let device, device.cloudDeviceID != nil, status?.version != "V2" {
-                Button { showRecordings = true } label: {
-                    Label("Запись ответов V1", systemImage: "waveform")
-                }.accessibilityIdentifier("diagnosticV1Recordings")
+                if !device.isSecond {
+                    Button { showRecordings = true } label: {
+                        Label("Запись ответов V1", systemImage: "waveform")
+                    }.accessibilityIdentifier("diagnosticV1Recordings")
+                }
                 InternetTemperatureSection(device: device)
-                if device.moduleID != nil { TemperatureComparisonSection(device: device) }
+                if !device.isSecond, device.moduleID != nil { TemperatureComparisonSection(device: device) }
             }
             ControllerClimateDiagnostics(status: status)
             RadioReadings(status: needsLocalRadio ? localRadio ?? status : status,
@@ -426,9 +515,13 @@ private struct ServiceView: View {
     private var device: SavedDevice? { store.devices.first { $0.id == deviceID } }
     var body: some View {
         HeaterList {
-            DeviceFirmwareLink(deviceID: deviceID).disabled(working)
+            if let device, !device.isSecond {
+                DeviceFirmwareLink(deviceID: deviceID).disabled(working)
+            }
             Group {
-                Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
+                if let device, !device.isSecond, store.secondDevice(for: device) == nil {
+                    Button("Перезагрузить модуль") { confirmReboot = true }.disabled(working)
+                }
                 if let device, device.cloudDeviceID != nil {
                     Button("Восстановить управление") {
                         Task {
@@ -439,18 +532,26 @@ private struct ServiceView: View {
                         }
                     }.disabled(working)
                 }
-                Section {
-                    Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
-                        .disabled(working || store.busy || device == nil)
-                } footer: {
-                    Text("Удаляет запись только с этого iPhone. Настройки пульта сохранятся.")
-                }
-                Section {
-                    Button("Полный сброс", role: .destructive) { confirmReset = true }
-                        .disabled(working || store.busy || device == nil)
-                        .accessibilityIdentifier("factoryReset")
-                } footer: {
-                    Text("Подключитесь к Wi‑Fi модуля или к его домашней сети. Привязанный отопитель должен быть выключен. Для облачной привязки нужен интернет.")
+                if let device, !device.isSecond {
+                    Section {
+                        Button("Удалить из приложения", role: .destructive) { confirmDelete = true }
+                            .disabled(working || store.busy)
+                    } footer: {
+                        Text(store.secondDevice(for: device) == nil
+                             ? "Удаляет запись только с этого iPhone. Настройки пульта сохранятся."
+                             : "Обе карточки будут удалены только с этого iPhone. Обе привязки сохранятся в пульте.")
+                    }
+                    if store.secondDevice(for: device) == nil {
+                        Section {
+                            Button("Полный сброс", role: .destructive) { confirmReset = true }
+                                .disabled(working || store.busy)
+                                .accessibilityIdentifier("factoryReset")
+                        } footer: {
+                            Text("Подключитесь к Wi‑Fi модуля или к его домашней сети. Привязанный отопитель должен быть выключен. Для облачной привязки нужен интернет.")
+                        }
+                    }
+                } else if device?.isSecond == true {
+                    Text("Для обслуживания общей платы откройте карточку первого отопителя.").font(.footnote)
                 }
                 if working { ProgressView("Подождите…") }
                 if let message { Text(message).foregroundStyle(.orange) }
@@ -470,7 +571,7 @@ private struct ServiceView: View {
                 Text("Пульт забудет Wi‑Fi, привязку отопителя и настройки. Устройство будет удалено из учётной записи и с этого iPhone. Для повторной настройки подключитесь к Diesel-Pilot. Отменить сброс нельзя.")
             }
             .confirmationDialog("Перезагрузить модуль?", isPresented: $confirmReboot) { Button("Перезагрузить", role: .destructive) { Task { await reboot() } } }
-            .confirmationDialog("Удалить устройство из приложения?", isPresented: $confirmDelete) {
+            .confirmationDialog(device.flatMap({ store.secondDevice(for: $0) }) == nil ? "Удалить устройство из приложения?" : "Удалить обе карточки с этого iPhone?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Удалить", role: .destructive) {
                     store.removeFromPhone(deviceID)
                     dismiss()
@@ -489,7 +590,7 @@ private struct ServiceView: View {
         }
     }
     private func reboot() async {
-        guard let device, !store.busy else { return }
+        guard let device, !device.isSecond, store.secondDevice(for: device) == nil, !store.busy else { return }
         working = true; store.busy = true
         defer { working = false; store.busy = false }
         do {

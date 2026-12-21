@@ -15,11 +15,13 @@ struct SettingsView: View {
                     LabeledContent("Модуль", value: store.moduleOnline ? "В сети" : "Недоступен")
                     LabeledContent("Отопитель", value: store.status?.fresh == true ? "Есть ответ" : "Нет актуального ответа")
                 }
+                if !store.devices[index].isSecond {
                 Section("Подключение") {
                     LabeledContent("Адрес", value: store.devices[index].host)
                     NavigationLink("Изменить адрес") { AddressChangeView(deviceID: deviceID) }
                     NavigationLink("Сменить сеть") { ReconfigureView(deviceID: deviceID) }
                     Text("Смена сети не удаляет радиопривязку.").font(.footnote).foregroundStyle(.secondary)
+                }
                 }
                 Section("Радиосвязь") {
                     LabeledContent("Протокол", value: store.status?.version ?? "Нет данных")
@@ -32,9 +34,11 @@ struct SettingsView: View {
                 }
                 ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
                 Section("Уведомления") { Text("Фоновые уведомления не настроены. Проверяйте состояние в открытом приложении.").font(.footnote) }
+                if !store.devices[index].isSecond && store.secondDevice(for: store.devices[index]) == nil {
                 Section("Обслуживание") {
                     Button("Перезагрузить модуль") { confirmReboot = true }.disabled(store.status?.fresh != true || store.status?.state != "OFF")
                     Button("Удалить устройство", role: .destructive) { confirmDelete = true }
+                }
                 }
             }
         }.navigationTitle("Настройки")
@@ -48,6 +52,7 @@ struct SettingsView: View {
     func reboot() async {
         guard let index else { return }
         let device = store.devices[index]
+        guard !device.isSecond, store.secondDevice(for: device) == nil else { return }
         do {
             let current = try await store.readStatus(host: device.host)
             guard current.fresh, current.state == "OFF" else { store.message = "Перезагрузка доступна только при подтверждённом выключенном отопителе."; return }

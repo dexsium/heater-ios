@@ -62,7 +62,7 @@ enum FactoryReset {
     }
 
     static func perform(device: SavedDevice, api: any HeaterAPI, cloud: CloudClient?) async throws {
-        guard let moduleID = device.moduleID, !moduleID.isEmpty else { throw Failure.wrongDevice }
+        guard !device.isSecond, let moduleID = device.moduleID, !moduleID.isEmpty else { throw Failure.wrongDevice }
         let cloudID = device.cloudDeviceID
         guard (cloudID == nil) == (cloud == nil) else { throw Failure.noKey }
         let cache = "pending:reset-receipt:\(device.id.uuidString)"
@@ -129,7 +129,7 @@ enum FactoryReset {
 
 extension HeaterStore {
     func resetDevice(_ device: SavedDevice) async throws {
-        guard !busy, devices.contains(where: { $0.id == device.id }) else { throw FactoryReset.Failure.busy }
+        guard !device.isSecond, secondDevice(for: device) == nil, !busy, devices.contains(where: { $0.id == device.id }) else { throw FactoryReset.Failure.busy }
         busy = true
         defer { busy = false }
         let cloud = try cloudClient(for: device)?.0
@@ -141,6 +141,9 @@ extension HeaterStore {
     }
 
     func removeFromPhone(_ id: UUID) {
+        if let parent = devices.first(where: { $0.id == id }), let second = secondDevice(for: parent) {
+            removeFromPhone(second.id)
+        }
         if let device = devices.first(where: { $0.id == id }), let cloudID = device.cloudDeviceID {
             try? CloudTokenStore.remove(account: LANSession.account(cloudID))
             Task { await PushDelivery.shared.sync(device, store: self) }

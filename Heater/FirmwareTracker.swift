@@ -148,7 +148,7 @@ struct FirmwareNotice: Codable, Identifiable {
     // A full-screen presentation can hide the list and cancel a SwiftUI .task.
     // Only scene changes and changes to the registered devices control polling.
     func setMonitoring(active: Bool, store: HeaterStore) {
-        let devices = store.devices
+        let devices = store.devices.filter { !$0.isSecond }
         let key = active ? devices.map { $0.id.uuidString + ($0.cloudDeviceID ?? "") } : nil
         guard key != monitored else { return }
         let returning = monitored == nil
@@ -185,6 +185,7 @@ struct FirmwareNotice: Codable, Identifiable {
     }
 
     func refresh(_ device: SavedDevice, store: HeaterStore) async {
+        guard !device.isSecond else { return }
         let id = device.id
         guard !submitting.contains(id), reads.insert(id).inserted else { return }
         defer { reads.remove(id) }
@@ -223,7 +224,7 @@ struct FirmwareNotice: Codable, Identifiable {
 
     func install(_ release: FirmwareInfo.Release, on device: SavedDevice, store: HeaterStore, live: Bool = false) async {
         let id = device.id
-        guard !pending(id), !submitting.contains(id) else { return }
+        guard !device.isSecond, !pending(id), !submitting.contains(id) else { return }
         guard errors[id] == nil, states[id]?.offer == release, live == (states[id]?.canInstallRunning == true) else {
             errors[id] = "Условия установки изменились. Проверьте состояние пульта."
             checked[id] = nil

@@ -93,6 +93,7 @@ struct FaultGuideView: View {
                                     .background { DashboardGlass(layout: layout) }
                                     .contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityIdentifier("openFaultJournal")
+                            if device?.isSecond != true {
                             Button { showRecordings = true } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "waveform").foregroundStyle(DashboardLayout.orange)
@@ -103,6 +104,7 @@ struct FaultGuideView: View {
                                     .background { DashboardGlass(layout: layout) }
                                     .contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityIdentifier("openV1Recordings")
+                            }
                             if v1 {
                                 Text("Пульт V1 распознаёт ошибки насоса, свечи, датчика и потерю пламени. Другие коды ищите по штатной панели.")
                                     .font(.footnote).foregroundStyle(DashboardLayout.hint)

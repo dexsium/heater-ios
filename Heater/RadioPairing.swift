@@ -8,10 +8,23 @@ enum RadioPairing {
     }
 
     @MainActor static func run(api: any HeaterAPI, host: String, expectedID: String?, version: String,
-                               progress: (String) -> Void) async throws -> (host: String, version: String) {
+                               second: Bool = false, progress: (String) -> Void) async throws -> (host: String, version: String) {
         let target = try await ModuleWiFi.resolve(api: api, host: host, expectedID: expectedID)
         try Task.checkCancellation()
         let address = target.host
+        if second {
+            guard let expectedID, expectedID == target.info.moduleID, version == "V1",
+                  target.info.radioApi == 1, (target.info.firmwareBuild ?? 0) >= 44,
+                  target.info.dualV1 == true, target.info.secondPaired != nil,
+                  target.info.cloudConnected == true else { throw RadioExchange.Failure("dual_required") }
+            guard target.info.secondPaired == false else { throw RadioExchange.Failure("second_saved") }
+            guard let first = try? await api.status(host: address), first.version == "V1", first.fresh,
+                  first.state == "OFF", first.radio?.paired == true, first.climateControl?.enabled != true else {
+                throw RadioExchange.Failure("first_off")
+            }
+            try Task.checkCancellation()
+        }
+        if !second, target.info.dualV1 == true { throw RadioExchange.Failure("protected") }
         if target.info.radioApi == nil {
             guard version == "V1" || version == "V2" else { throw RadioExchange.Failure("legacy") }
             if let previous = try? await api.status(host: address), previous.fresh && previous.state != "OFF" {
@@ -44,14 +57,19 @@ enum RadioPairing {
         let path = "/api/v1/radio/pair"
         progress("Проверяем CC1101")
         do {
-            let confirmed = try await RadioExchange.perform(version: version, start: {
-                try await api.radioPost(host: address, path: path,
-                                        fields: ["module": id, "version": version, "attempt": attempt])
+            let confirmed = try await RadioExchange.perform(version: version, second: second, start: {
+                var fields = ["module": id, "version": version, "attempt": attempt]
+                if second { fields["slot"] = "2" }
+                return try await api.radioPost(host: address, path: second ? path + "-second" : path, fields: fields)
             }, poll: {
                 try await api.request(host: address, path: path, query: [URLQueryItem(name: "attempt", value: attempt)], timeout: 4)
             }, reading: {
                 try await api.status(host: address)
             }, progress: progress)
+            if second {
+                guard let info = try? await api.probe(host: address), info.moduleID == id,
+                      info.dualV1 == true, info.secondPaired == true else { throw RadioExchange.Failure("second_verify") }
+            }
             return (address, confirmed)
         } catch {
             if Task.isCancelled {
@@ -133,7 +151,7 @@ struct DeviceRadioReadings: View {
     @State private var local: HeaterStatus?
 
     @MainActor static func localFallback(for device: SavedDevice, store: HeaterStore) async -> HeaterStatus? {
-        guard device.cloudDeviceID != nil, let id = device.moduleID,
+        guard !device.isSecond, device.cloudDeviceID != nil, let id = device.moduleID,
               let target = try? await ModuleWiFi.resolve(api: store.api, host: device.host, expectedID: id),
               target.info.radioApi == 1, !Task.isCancelled else { return nil }
         return try? await store.readStatus(host: target.host)
