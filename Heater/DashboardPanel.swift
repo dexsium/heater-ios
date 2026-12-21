@@ -18,6 +18,7 @@ struct DashboardPanel<Notice: View, Power: View>: View {
     let local: Bool
     let climate: DashboardClimate
     let exchanger: String?
+    let fuel: DashboardFuel
     let controls: DashboardAdjustment
     let grid: DashboardGrid
     let voltage: String?
@@ -61,6 +62,8 @@ struct DashboardPanel<Notice: View, Power: View>: View {
                                          openHistory: openHistory, weather: weather, onWeather: onWeather)
                         .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
                         .modifier(DashboardRefreshAction())
+                    DashboardFuelCard(layout: layout, fuel: fuel)
+                        .padding(.bottom, layout.fuelGap)
                     controls
                     grid
                     DashboardFooter(layout: layout, voltage: voltage ?? "— В", warning: supplyWarning, fault: fault,

@@ -7,6 +7,29 @@ import SwiftUI
         _ = NSApplication.shared
         try FileManager.default.createDirectory(atPath: "Preview", withIntermediateDirectories: true)
         try checkLoadingBackgrounds()
+        precondition(FuelTint.at(1) == FuelTint(red: 82, green: 212, blue: 154))
+        precondition(FuelTint.at(0.50) == FuelTint(red: 255, green: 190, blue: 88))
+        precondition(FuelTint.at(0.25) == FuelTint(red: 255, green: 138, blue: 61))
+        precondition(FuelTint.at(0.10) == FuelTint(red: 240, green: 68, blue: 68))
+        precondition(FuelTint.at(0) == FuelTint.at(0.10))
+        precondition(DashboardFuel.demo.fraction == 0.48 && DashboardFuel.liters(2.4) == "2,4 л")
+        let amber = FuelTint.at(0.48)
+        precondition(amber.red == 255 && abs(amber.green - 185.84) < 0.01 && abs(amber.blue - 85.84) < 0.01)
+        precondition(DashboardFuel.unknown.fraction == nil && DashboardFuel.unknown.warning == nil)
+        precondition(DashboardFuel(remaining: nil, capacity: 5, low: true).fraction == nil)
+        precondition(DashboardFuel(remaining: 0, capacity: 5).warning == "Бак пуст")
+        precondition(DashboardFuel(remaining: 0.5, capacity: 5).warning == "Мало топлива")
+        let levels: [(String, DashboardFuel)] = [
+            ("Full", .init(remaining: 5, capacity: 5)), ("Demo", .demo),
+            ("Quarter", .init(remaining: 1.25, capacity: 5)), ("Low", .init(remaining: 0.5, capacity: 5)),
+            ("Empty", .init(remaining: 0, capacity: 5)), ("Unknown", .unknown),
+            ("Switch", .init(remaining: nil, capacity: 5, low: true)),
+            ("NoSize", .init(remaining: 1.4, capacity: nil))
+        ]
+        for (name, fuel) in levels {
+            try sample("Fuel" + name, CGSize(width: 375, height: 647), fuel: fuel)
+        }
+        try sample("FuelNarrow", CGSize(width: 320, height: 548))
         try sample("Portrait", CGSize(width: 443.5, height: 798))
         try sample("Recording", CGSize(width: 430, height: 839), running: true, recording: "Запись V1 · 02:59")
         try sample("RecordingCompact", CGSize(width: 375, height: 647), recording: "Сохраняем запись V1…")
@@ -61,7 +84,7 @@ import SwiftUI
     @MainActor static func sample(_ name: String, _ size: CGSize, running: Bool = false,
                                   manual: Bool = false, missing: Bool = false, cold: Bool = false, degrees: Double = 10,
                                   recording: String? = nil, weather: DashboardWeather? = nil,
-                                  textSize: DynamicTypeSize = .large) throws {
+                                  textSize: DynamicTypeSize = .large, fuel: DashboardFuel = .demo) throws {
         let layout = DashboardLayout(size: size, recording: recording != nil)
         let reference = weather != nil && running && manual
         let sensor = ControllerClimate(temperature: cold ? -18.5 : degrees, humidity: cold ? 89.6 : 46, ageMs: 0)
@@ -76,7 +99,7 @@ import SwiftUI
         let view = DashboardPanel(
             layout: layout, deviceName: "Демо", state: running ? "Работает" : "В режиме ожидания",
             online: true, local: false, climate: climate, exchanger: reference ? "230 °C" : (running ? "226 °C" : nil),
-            controls: controls, grid: grid, voltage: reference ? "12,0 В" : (running ? "12,6 В" : "13,0 В"),
+            fuel: fuel, controls: controls, grid: grid, voltage: reference ? "12,0 В" : (running ? "12,6 В" : "13,0 В"),
             fault: .clear, openFaultGuide: {}, back: {}, settings: {}, openHistory: {},
             recordingText: recording, notice: { EmptyView() },
             power: {

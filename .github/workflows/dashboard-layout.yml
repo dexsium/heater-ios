@@ -25,6 +25,7 @@ jobs:
         run: |
           xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
             Heater/DashboardChrome.swift Heater/DashboardPanel.swift Heater/ControllerClimateView.swift \
+            Heater/DashboardFuel.swift Heater/DashboardFuelCard.swift \
             Heater/ControllerClimate.swift Heater/ComponentIcon.swift Heater/IndicatorTile.swift \
             Heater/DeviceConnection.swift Heater/DeviceTelemetry.swift Heater/AdaptiveVerticalScroll.swift \
             scripts/dashboard-preview.swift -o "$RUNNER_TEMP/dashboard"

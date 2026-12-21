@@ -39,11 +39,12 @@ struct DashboardClimateView: View {
                         climate.controllerTemperature + ", " + climate.controllerHumidity))
                     .accessibilityIdentifier("openMeasurementHistory")
                     .frame(width: 512 * u)
+                    .padding(.top, weather == nil ? max(0, (height - diameter) * 0.61) : 0)
                 readings(scale: scale).offset(y: -lift)
             }
         }
         // Let larger text use the remaining bottom margin before growing the
-        // scrollable content. The weather-free demo retains its centred dial.
+        // scrollable content. The demo keeps a short gap between the dial and fuel card.
         .padding(.top, gap).padding(.bottom, weather == nil ? 0 : 10)
         .frame(minHeight: height, alignment: weather == nil ? .center : .top)
     }

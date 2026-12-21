@@ -50,7 +50,6 @@ struct DemoView: View {
     #endif
     private var previewTemperature: Double {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard") && page == .off { return -5 }
         if previewCapture { return sampleValues[sampleIndex] }
         #endif
         return 10
@@ -66,7 +65,7 @@ struct DemoView: View {
     private var previewCapture: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-ui-history-screenshot")
-            || ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard")
+            || (page != .off && ProcessInfo.processInfo.arguments.contains("-ui-preview-dashboard"))
         #else
         false
         #endif
@@ -250,6 +249,7 @@ struct DemoView: View {
             layout: layout, deviceName: name, state: dashboardStatus, online: true, local: false,
             climate: DashboardClimate(controller: fresh ? sensor : nil, room: fresh ? (idle ? 0 : 9) : nil),
             exchanger: fresh && !idle ? "126 °C" : nil,
+            fuel: fresh ? .demo : .unknown,
             controls: settingsControls(layout), grid: grid,
             voltage: fresh ? (idle ? "13,0 В" : "12,6 В") : nil,
             fault: demoFaultState, openFaultGuide: { showFaultGuide = true },

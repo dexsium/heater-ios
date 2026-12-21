@@ -239,6 +239,7 @@ struct Dashboard: View {
     @State private var showClimate = false
     @State private var showHistory = false
     @State private var showWeather = false
+    @StateObject private var fuel = DashboardFuelStore()
     @StateObject private var weather: WeatherStore
     @State private var climateDisabledUntil = Date.distantPast
     @State private var heartbeat = Date()
@@ -262,6 +263,7 @@ struct Dashboard: View {
                         online: store.moduleOnline, local: store.moduleOnline && store.localRoute,
                         climate: DashboardClimate(status: status),
                         exchanger: status?.validCaseTemperature == nil ? nil : status?.caseTemperatureText,
+                        fuel: fuel.value(for: device),
                         controls: controls(layout, device),
                         grid: DashboardGrid(layout: layout, pump: indicators.pump, fan: indicators.fan,
                                             glowPlug: indicators.glowPlug, purge: indicators.purge),
@@ -299,7 +301,9 @@ struct Dashboard: View {
                 .refreshable {
                     let clock = ContinuousClock()
                     let until = clock.now.advanced(by: .milliseconds(500))
+                    async let updateFuel: Void = fuel.refresh(for: device, store: store)
                     await store.refreshManually(device)
+                    await updateFuel
                     try? await clock.sleep(until: until)
                 }
                 .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
@@ -334,6 +338,10 @@ struct Dashboard: View {
                     .presentationDetents([.large])
                 }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { heartbeat = $0 }
+                .task(id: scenePhase == .active && !showSettings ? DashboardFuelStore.Key(device) : nil) {
+                    guard scenePhase == .active, !showSettings else { return }
+                    await fuel.run(for: device, store: store)
+                }
                 .task(id: scenePhase == .active ? V1RecordingKey(device) : nil) {
                     guard scenePhase == .active else { return }
                     await store.monitorRecording(device)
