@@ -6,6 +6,10 @@ on:
         description: 'Снять экраны пульта на демонстрационных данных без XCTest'
         type: boolean
         default: false
+      smartlifeOnly:
+        description: 'При включённом dashboard снять только три экрана Smart Life'
+        type: boolean
+        default: false
       ota:
         description: 'Проверить экраны обновления после закрытия приложения без XCTest'
         type: boolean
@@ -76,7 +80,9 @@ jobs:
           mkdir -p Preview
           ID="$SIMULATOR_ID"
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
-          for page in smartlife smartlife-detail smartlife-setup 21 22 11 10 12; do
+          pages=(smartlife smartlife-detail smartlife-setup)
+          if [[ "${{ inputs.smartlifeOnly }}" != true ]]; then pages+=(21 22 11 10 12); fi
+          for page in "${pages[@]}"; do
             if [[ "$page" == smartlife* ]]; then
               xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
                 -ui-test-empty -ui-mock-api -ui-smartlife "-ui-$page"

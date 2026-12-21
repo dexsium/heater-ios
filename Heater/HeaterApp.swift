@@ -151,9 +151,9 @@ struct DeviceList: View {
                     previewWeather = WeatherSample.preview && !store.devices.isEmpty
                     previewSettings = SettingsHomeView.preview && !store.devices.isEmpty
                 }
-                .onChange(of: smart.linked) { _, connected in
+                .onChange(of: smart.devices.first?.id) { _, firstID in
                     let flags = ProcessInfo.processInfo.arguments
-                    if connected && flags.contains("-ui-smartlife-detail") && flags.contains("-ui-smartlife") {
+                    if firstID == "previewSensor" && flags.contains("-ui-smartlife-detail") && flags.contains("-ui-smartlife") {
                         previewSensor = true
                     }
                 }
