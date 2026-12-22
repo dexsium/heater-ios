@@ -16,6 +16,29 @@ def read(name, before=None, close=False):
     return text.replace(': ObservableObject', '').replace('@Published ', '') + ('\n}\n' if close else '\n')
 
 
+def push_models():
+    # The Linux runner has no UserNotifications or UIApplication. Use only value
+    # types as stand-ins for OS inputs, never a fake implementation of delivery.
+    swift = read('PushDelivery')
+
+    def between(start, end):
+        first = swift.index(start)
+        return swift[first:swift.index(end, first)]
+
+    return '\n'.join([
+        'enum UNAuthorizationStatus { case notDetermined, denied, authorized, provisional, ephemeral }',
+        'enum UNNotificationSetting { case enabled, disabled, notSupported }',
+        'struct CloudPowerResponse { let result: String }',
+        'enum CloudClient { enum Failure: Error { case response, invalidToken } }',
+        between('struct PushPermission {', '    static func read()') + '}',
+        between('enum PushSubscription:', '@MainActor final class PushDelivery'),
+        '@MainActor final class PushDelivery {',
+        between('    func kinds(', '\n    }') + '\n    }',
+        between('    static func sendSubscription(', '\n    }') + '\n    }',
+        '}',
+    ])
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory:
         package = Path(directory)
@@ -44,14 +67,18 @@ let package = Package(name: "Heater", targets: [
             read('FirmwareTracker', '    private var polling:', close=True),
             read('RemoteMeterView', '\n}\n', close=True),
             read('HeaterNotifications', '@MainActor final class HeaterNotifications'),
+            push_models(),
             read('SettingsConnection'),
             read('ScheduleModel', 'extension ScheduleModel {'),
             read('ActivityView', 'struct ActivityView:'),
             read('NotificationInbox', '    func sync(', close=True),
         ]
         (src / 'Models.swift').write_text('\n'.join(models), encoding='utf-8')
-        for filename in ('SettingsConnectionTests.swift', 'ScheduleTests.swift', 'FirmwareTests.swift', 'FuelTests.swift', 'InboxTests.swift', 'MeasurementHistoryTests.swift'):
+        for filename in ('SettingsConnectionTests.swift', 'ScheduleTests.swift', 'FirmwareTests.swift', 'FuelTests.swift', 'InboxTests.swift',
+                         'PushDeliveryTests.swift', 'MeasurementHistoryTests.swift'):
             suite = (root / 'HeaterTests' / filename).read_text(encoding='utf-8')
+            if filename == 'PushDeliveryTests.swift':
+                suite = suite.replace('import UserNotifications', 'import Foundation')
             # Linux XCTest discovers actor-isolated functions via its async wrapper.
             suite = re.sub(r'(@MainActor func test\w+\(\)) throws', r'\1 async throws', suite)
             (tests / filename).write_text(suite, encoding='utf-8')
