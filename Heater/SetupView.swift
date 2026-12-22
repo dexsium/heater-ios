@@ -103,7 +103,15 @@ struct SetupView: View {
                         if cloudMayHaveConfigured && cloudRegistration != nil {
                             Button("Сохранить и проверить подключение позже") { saveCloudDevice() }
                         }
-                        Button("Сохранить только для домашней сети") { store.devices.append(SavedDevice(name: name, host: host, moduleID: expectedModuleID, moduleName: moduleName, enteredSSID: ssid.isEmpty ? nil : ssid)); dismiss() }
+                        Button("Сохранить только для домашней сети") {
+                            if let module = expectedModuleID, store.devices.contains(where: { $0.moduleID == module }) {
+                                error = "Модуль уже добавлен. Для нового отопителя выберите «Добавить устройство» → «Добавить отопитель»."
+                                return
+                            }
+                            store.devices.append(SavedDevice(name: name, host: host, moduleID: expectedModuleID,
+                                moduleName: moduleName, enteredSSID: ssid.isEmpty ? nil : ssid))
+                            dismiss()
+                        }
                     case 5:
                         Image(systemName: "cpu").font(.system(size: 48)).foregroundStyle(.orange)
                         Text("Модуль найден").font(.title.bold())
@@ -382,7 +390,12 @@ struct SetupView: View {
         saveCloudDevice(id: registration.deviceID)
     }
     func saveCloudDevice(id: String) {
-        store.devices.append(SavedDevice(name: name, host: host, cloudDeviceID: id, cloudBaseURL: cloudAddress, moduleID: expectedModuleID, moduleName: moduleName, enteredSSID: ssid.isEmpty ? nil : ssid))
+        let card = SavedDevice(name: name, host: host, cloudDeviceID: id, cloudBaseURL: cloudAddress,
+                               moduleID: expectedModuleID, moduleName: moduleName, enteredSSID: ssid.isEmpty ? nil : ssid)
+        guard store.saveConnectedModule(card) else {
+            error = "Проверьте привязку модуля в разделе «Мои устройства». Существующая карточка сохранена."
+            return
+        }
         if let moduleID = expectedModuleID {
             try? PendingCloudRegistrationStore.remove(address: cloudAddress, moduleID: moduleID)
         }

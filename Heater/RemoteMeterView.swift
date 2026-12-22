@@ -95,7 +95,7 @@ struct RemoteMeterView: View {
 
     @MainActor private func run() async {
         defer { task = nil }
-        guard let device = store.devices.first(where: { $0.id == deviceID }) else { return }
+        guard let device = store.devices.first(where: { $0.id == deviceID }), !device.isSecond else { return }
         result = nil
         note = "Подключаемся к пульту…"
         let api = store.api

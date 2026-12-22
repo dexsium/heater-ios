@@ -25,7 +25,7 @@ struct SettingsView: View {
                 }
                 Section("Радиосвязь") {
                     LabeledContent("Протокол", value: store.status?.version ?? "Нет данных")
-                    Text("Повторная привязка доступна при добавлении устройства.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Новый отопитель можно привязать через «Мои устройства» → «Добавить устройство».").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Диагностика") {
                     LabeledContent("Теплообменник", value: store.status?.caseTemperatureDiagnosticText ?? "Нет данных")
@@ -34,7 +34,7 @@ struct SettingsView: View {
                 }
                 ControllerClimateDiagnostics(status: store.moduleOnline ? store.status : nil)
                 Section("Уведомления") { Text("Фоновые уведомления не настроены. Проверяйте состояние в открытом приложении.").font(.footnote) }
-                if !store.devices[index].isSecond && store.secondDevice(for: store.devices[index]) == nil {
+                if !store.devices[index].isSecond && !store.hasChildren(store.devices[index]) {
                 Section("Обслуживание") {
                     Button("Перезагрузить модуль") { confirmReboot = true }.disabled(store.status?.fresh != true || store.status?.state != "OFF")
                     Button("Удалить устройство", role: .destructive) { confirmDelete = true }
@@ -43,7 +43,12 @@ struct SettingsView: View {
             }
         }.navigationTitle("Настройки")
         .confirmationDialog("Удалить устройство из приложения? Настройки ESP32 сохранятся.", isPresented: $confirmDelete) {
-            Button("Удалить", role: .destructive) { store.devices.removeAll { $0.id == deviceID }; dismiss() }
+            Button("Удалить", role: .destructive) {
+                guard let index, !store.busy, !store.devices[index].isSecond,
+                      !store.hasChildren(store.devices[index]) else { return }
+                store.removeFromPhone(deviceID)
+                dismiss()
+            }
         }
         .confirmationDialog("Перезагрузить модуль?", isPresented: $confirmReboot) {
             Button("Перезагрузить", role: .destructive) { Task { await reboot() } }
@@ -52,11 +57,9 @@ struct SettingsView: View {
     func reboot() async {
         guard let index else { return }
         let device = store.devices[index]
-        guard !device.isSecond, store.secondDevice(for: device) == nil else { return }
+        guard !device.isSecond, !store.hasChildren(device) else { return }
         do {
-            let current = try await store.readStatus(host: device.host)
-            guard current.fresh, current.state == "OFF" else { store.message = "Перезагрузка доступна только при подтверждённом выключенном отопителе."; return }
-            _ = try await store.api.request(host: device.host, path: "/api/reboot", query: [], timeout: 10)
+            try await store.rebootSingle(device)
         }
         catch { store.message = "Не удалось подтвердить перезагрузку модуля." }
     }

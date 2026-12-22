@@ -1,5 +1,22 @@
 import Foundation
 
+// ESP32 assigns stable numbers within a module. The first heater keeps its
+// original cloud ID. Never derive the destination from an array index or name.
+enum HeaterRoute {
+    static let maxSlot = 6
+
+    static func hasSlotSuffix(_ id: String) -> Bool {
+        guard let marker = id.range(of: "_h", options: .backwards) else { return false }
+        let tail = id[marker.upperBound...]
+        return !tail.isEmpty && tail.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    static func childSlot(_ id: String, parent: String) -> Int? {
+        guard !parent.isEmpty, parent.utf8.count <= 128, !hasSlotSuffix(parent) else { return nil }
+        return (2...maxSlot).first { id == "\(parent)_h\($0)" }
+    }
+}
+
 struct SavedDevice: Codable, Identifiable {
     var id = UUID()
     var name: String

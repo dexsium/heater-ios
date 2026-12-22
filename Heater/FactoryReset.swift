@@ -75,12 +75,13 @@ enum FactoryReset {
         }
         guard let target = try? await ModuleWiFi.resolve(api: api, host: device.host, expectedID: moduleID)
         else { throw Failure.unavailable }
+        guard target.info.singleHeaterOnly else { throw Failure.unsafe }
         let start: Message
         do { start = try await exchange(host: target.host, step: "start") }
         catch let failure as Failure { throw failure }
         catch { throw Failure.unavailable }
         guard start.matches(moduleID: moduleID, cloudID: cloudID) else { throw Failure.wrongDevice }
-        var final = start
+        var receipt = start
         var localKey: String?
         if cloud == nil {
             localKey = try CloudTokenStore.load(account: localAccount(start.device_id))
@@ -98,21 +99,21 @@ enum FactoryReset {
                 command.authorization = start.mac("authorize", key: localKey)
             }
             try Task.checkCancellation()
-            do { final = try await exchange(host: target.host, step: "confirm", message: command) }
+            do { receipt = try await exchange(host: target.host, step: "confirm", message: command) }
             catch let failure as Failure { throw failure }
             catch { throw Failure.unknown }
         }
-        guard final.matches(moduleID: moduleID, cloudID: cloudID),
-              final.device_id == start.device_id, final.nonce == start.nonce,
-              let proof = final.receipt, proof.count == 64,
+        guard receipt.matches(moduleID: moduleID, cloudID: cloudID),
+              receipt.device_id == start.device_id, receipt.nonce == start.nonce,
+              let proof = receipt.receipt, proof.count == 64,
               proof.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { throw Failure.unknown }
         if let cloud {
-            let encoded = try JSONEncoder().encode(final)
+            let encoded = try JSONEncoder().encode(receipt)
             try? CloudTokenStore.save(String(decoding: encoded, as: UTF8.self), account: cache)
-            try await complete(final, cloud: cloud, cache: cache)
+            try await complete(receipt, cloud: cloud, cache: cache)
         } else {
-            guard let localKey, proof == final.mac("done", key: localKey) else { throw Failure.unknown }
-            try? CloudTokenStore.remove(account: localAccount(final.device_id))
+            guard let localKey, proof == receipt.mac("done", key: localKey) else { throw Failure.unknown }
+            try? CloudTokenStore.remove(account: localAccount(receipt.device_id))
         }
     }
 
@@ -128,8 +129,23 @@ enum FactoryReset {
 }
 
 extension HeaterStore {
+    func rebootSingle(_ device: SavedDevice) async throws {
+        guard !busy, !device.isSecond, !hasChildren(device),
+              let module = device.moduleID, ModuleWiFi.bonjourName(module) != nil,
+              devices.contains(where: { $0.sameAddress(as: device) }) else { throw FactoryReset.Failure.busy }
+        busy = true
+        defer { busy = false }
+        let target = try await ModuleWiFi.resolve(api: api, host: device.host, expectedID: module)
+        guard target.info.singleHeaterOnly else { throw FactoryReset.Failure.unsafe }
+        let current = try await api.status(host: target.host)
+        try Task.checkCancellation()
+        guard current.fresh, current.state == "OFF", !hasChildren(device),
+              devices.contains(where: { $0.sameAddress(as: device) }) else { throw FactoryReset.Failure.unsafe }
+        _ = try await api.request(host: target.host, path: "/api/reboot", query: [], timeout: 10)
+    }
+
     func resetDevice(_ device: SavedDevice) async throws {
-        guard !device.isSecond, secondDevice(for: device) == nil, !busy, devices.contains(where: { $0.id == device.id }) else { throw FactoryReset.Failure.busy }
+        guard !device.isSecond, !hasChildren(device), !busy, devices.contains(where: { $0.sameAddress(as: device) }) else { throw FactoryReset.Failure.busy }
         busy = true
         defer { busy = false }
         let cloud = try cloudClient(for: device)?.0
@@ -141,8 +157,8 @@ extension HeaterStore {
     }
 
     func removeFromPhone(_ id: UUID) {
-        if let parent = devices.first(where: { $0.id == id }), let second = secondDevice(for: parent) {
-            removeFromPhone(second.id)
+        if let parent = devices.first(where: { $0.id == id }), !parent.isSecond {
+            for child in children(of: parent) { removeFromPhone(child.id) }
         }
         if let device = devices.first(where: { $0.id == id }), let cloudID = device.cloudDeviceID {
             try? CloudTokenStore.remove(account: LANSession.account(cloudID))
@@ -153,5 +169,15 @@ extension HeaterStore {
         for kind in NoticeKind.allCases { UserDefaults.standard.removeObject(forKey: kind.key(for: id)) }
         status = nil
         moduleOnline = false
+    }
+}
+
+private extension ModuleInfo {
+    var singleHeaterOnly: Bool {
+        guard secondPaired != true, (heaterCount ?? 0) <= 1, heaterRegistryValid != false else { return false }
+        if (firmwareBuild ?? 0) >= 48 {
+            return heaterRegistryValid == true && (heaterCount == 0 || heaterCount == 1) && secondPaired == false
+        }
+        return (firmwareBuild ?? 0) < 44 || secondPaired == false
     }
 }

@@ -114,8 +114,21 @@ final class CloudClient {
     }
 
     func devices() async throws -> [CloudDeviceSummary] {
-        let response: CloudDeviceList = try await request(path: "/v1/devices", method: "GET", body: nil,
-            query: [URLQueryItem(name: "slots", value: "2")])
+        let response: CloudDeviceList
+        do {
+            response = try await request(path: "/v1/devices", method: "GET", body: nil,
+                query: [URLQueryItem(name: "slots", value: "all")])
+        } catch Failure.response {
+            let legacy: CloudDeviceList = try await request(path: "/v1/devices", method: "GET", body: nil,
+                query: [URLQueryItem(name: "slots", value: "2")])
+            return legacy.devices
+        }
+        // Earlier servers silently omit secondary cards unless slots=2.
+        if !response.devices.isEmpty, !response.devices.contains(where: { $0.parentID != nil }),
+           let legacy: CloudDeviceList = try? await request(path: "/v1/devices", method: "GET", body: nil,
+               query: [URLQueryItem(name: "slots", value: "2")]) {
+            return response.devices + legacy.devices.filter { $0.slot == 2 && $0.parentID != nil }
+        }
         return response.devices
     }
 
@@ -265,7 +278,7 @@ final class CloudClient {
     }
 
     private func validDeviceID(_ value: String) throws -> String {
-        guard !value.isEmpty, value.utf8.count <= (value.hasSuffix("_h2") ? 131 : 128),
+        guard !value.isEmpty, value.utf8.count <= (HeaterRoute.hasSlotSuffix(value) ? 131 : 128),
               value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {
             throw Failure.invalidDevice
         }
@@ -303,7 +316,7 @@ final class CloudClient {
         if path.hasSuffix("/adjustment") || path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat") || path.hasSuffix("/fuel") || path.hasSuffix("/schedule"), response.statusCode == 409 { throw Failure.conflict }
         let limit = path.hasSuffix("/measurements") ? 524_288 :
             path.contains("/v1-recordings/") ? 1_500_000 :
-            (["/activity", "/schedule", "/diagnostics", "/link-diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
+            (["/devices", "/activity", "/schedule", "/diagnostics", "/link-diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
         guard (200..<300).contains(response.statusCode), data.count <= limit else {
             throw Failure.response
         }

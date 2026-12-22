@@ -135,6 +135,7 @@ struct HeaterForm<Content: View>: View {
 
 struct DashboardHeader: View {
     let layout: DashboardLayout
+    var heaterNumber: Int? = nil
     let deviceName: String
     let back: () -> Void
     let settings: () -> Void
@@ -143,10 +144,10 @@ struct DashboardHeader: View {
     var body: some View {
         let u = layout.x
         ZStack {
-            Text("Пульт отопителя").tracking(1.18 * u)
+            Text(heaterNumber.map { "Пульт отопителя №\($0)" } ?? "Пульт отопителя").tracking(1.18 * u)
                 .font(.system(size: 43 * u, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.76).padding(.horizontal, (screens == nil ? 126 : 183) * u)
-                .accessibilityLabel("Пульт отопителя, \(deviceName)")
+                .accessibilityLabel(heaterNumber.map { "Пульт отопителя №\($0), \(deviceName)" } ?? "Пульт отопителя, \(deviceName)")
             HStack(spacing: 0) {
                 Button(action: back) {
                     Image(systemName: "chevron.left").font(.system(size: 39 * u, weight: .medium))

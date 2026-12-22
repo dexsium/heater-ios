@@ -58,7 +58,7 @@ struct ClimateControlView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if demo { Text("ДЕМО · Без подключения к отопителю").foregroundStyle(orange).font(.footnote.bold()) }
-                        if let device, device.isSecond || store.secondDevice(for: device) != nil {
+                        if let device, device.isSecond || store.hasChildren(device) {
                             Text("«\(device.name)» · настройки действуют только для этого отопителя. Датчик SHT31 общий и измеряет температуру рядом с ESP32. Для регулировки по датчику в другой комнате используйте режим «По температуре» на главном экране соответствующего отопителя.")
                                 .font(.subheadline).foregroundStyle(DashboardLayout.hint)
                         }
@@ -221,7 +221,7 @@ extension HeaterStore {
             let route = try await commandRoute(device)
             let current = route.status
             guard !Task.isCancelled, allowed(current),
-                  devices.contains(where: { $0.id == device.id && $0.cloudDeviceID == device.cloudDeviceID && $0.host == device.host }),
+                  devices.contains(where: { $0.sameAddress(as: device) }),
                   let state = current.climateControl, state.revision == change.revision,
                   state.enabled != change.enable,
                   !change.enable || (current.state == "RUNNING") == change.running

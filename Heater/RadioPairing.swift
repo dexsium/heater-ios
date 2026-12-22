@@ -1,5 +1,45 @@
 import SwiftUI
 
+struct HeaterEnrollment: Equatable {
+    let count, capacity: Int
+    var next: Int { count + 1 }
+
+    init(info: ModuleInfo, first: HeaterStatus) throws {
+        guard info.heaterRegistryValid != false else { throw RadioExchange.Failure("registry") }
+        guard info.radioApi == 1, let radio = first.radio, radio.chip == "ready" else {
+            throw RadioExchange.Failure("module_unknown")
+        }
+        guard !radio.searching else { throw RadioExchange.Failure("busy") }
+        if radio.paired {
+            guard first.version == "V1" else { throw RadioExchange.Failure("protected") }
+            guard (info.firmwareBuild ?? 0) >= 44, info.dualV1 == true,
+                  info.secondPaired != nil else { throw RadioExchange.Failure("dual_required") }
+        } else if info.dualV1 == true || info.secondPaired == true {
+            throw RadioExchange.Failure("protected")
+        }
+        if (info.firmwareBuild ?? 0) >= 48 {
+            guard info.heaterRegistryValid == true, let count = info.heaterCount, let limit = info.heaterCapacity,
+                  (1...HeaterRoute.maxSlot).contains(limit), (0...limit).contains(count),
+                  radio.paired == (count > 0), info.secondPaired == (count >= 2) else {
+                throw RadioExchange.Failure("module_unknown")
+            }
+            guard count < limit else { throw RadioExchange.Failure("capacity") }
+            self.count = count
+            capacity = limit
+        } else {
+            guard info.secondPaired != true else { throw RadioExchange.Failure("upgrade") }
+            count = radio.paired ? 1 : 0
+            capacity = (info.firmwareBuild ?? 0) >= 44 ? 2 : 1
+        }
+        if count > 0 {
+            guard info.cloudConnected == true else { throw RadioExchange.Failure("cloud") }
+            guard first.fresh, first.state == "OFF", first.climateControl?.enabled != true,
+                  first.errorName == nil || first.errorName == "NORMAL" || first.errorName == "STANDBY"
+            else { throw RadioExchange.Failure("first_off") }
+        }
+    }
+}
+
 enum RadioPairing {
     static func message(_ error: Error) -> String {
         if let failure = error as? RadioExchange.Failure { return failure.localizedDescription }
@@ -8,23 +48,25 @@ enum RadioPairing {
     }
 
     @MainActor static func run(api: any HeaterAPI, host: String, expectedID: String?, version: String,
-                               second: Bool = false, progress: (String) -> Void) async throws -> (host: String, version: String) {
+                               slot: Int? = nil, allowed: () -> Bool = { true },
+                               progress: (String) -> Void) async throws -> (host: String, version: String) {
         let target = try await ModuleWiFi.resolve(api: api, host: host, expectedID: expectedID)
         try Task.checkCancellation()
         let address = target.host
-        if second {
+        let number = slot ?? 1
+        let additional = number > 1
+        if let slot {
             guard let expectedID, expectedID == target.info.moduleID, version == "V1",
-                  target.info.radioApi == 1, (target.info.firmwareBuild ?? 0) >= 44,
-                  target.info.dualV1 == true, target.info.secondPaired != nil,
-                  target.info.cloudConnected == true else { throw RadioExchange.Failure("dual_required") }
-            guard target.info.secondPaired == false else { throw RadioExchange.Failure("second_saved") }
-            guard let first = try? await api.status(host: address), first.version == "V1", first.fresh,
-                  first.state == "OFF", first.radio?.paired == true, first.climateControl?.enabled != true else {
-                throw RadioExchange.Failure("first_off")
-            }
+                  (1...HeaterRoute.maxSlot).contains(slot), allowed() else { throw RadioExchange.Failure("invalid") }
+            let first = try await api.status(host: address)
+            let current = try HeaterEnrollment(info: target.info, first: first)
+            guard current.next == slot else { throw RadioExchange.Failure("sync") }
             try Task.checkCancellation()
         }
-        if !second, target.info.dualV1 == true { throw RadioExchange.Failure("protected") }
+        if !additional, target.info.dualV1 == true || target.info.secondPaired == true ||
+            target.info.heaterRegistryValid == false || (target.info.heaterCount ?? 0) > 0 {
+            throw RadioExchange.Failure("protected")
+        }
         if target.info.radioApi == nil {
             guard version == "V1" || version == "V2" else { throw RadioExchange.Failure("legacy") }
             if let previous = try? await api.status(host: address), previous.fresh && previous.state != "OFF" {
@@ -57,25 +99,34 @@ enum RadioPairing {
         let path = "/api/v1/radio/pair"
         progress("Проверяем CC1101")
         do {
-            let confirmed = try await RadioExchange.perform(version: version, second: second, start: {
-                var fields = ["module": id, "version": version, "attempt": attempt]
-                if second { fields["slot"] = "2" }
-                return try await api.radioPost(host: address, path: second ? path + "-second" : path, fields: fields)
+            let ticket = additional ? ["attempt": attempt, "slot": String(number)] : ["attempt": attempt]
+            guard allowed() else { throw RadioExchange.Failure("sync") }
+            let confirmed = try await RadioExchange.perform(version: version, slot: number, start: {
+                var fields = ticket
+                fields["module"] = id
+                fields["version"] = version
+                return try await api.radioPost(host: address, path: additional ? path + "-second" : path, fields: fields)
             }, poll: {
-                try await api.request(host: address, path: path, query: [URLQueryItem(name: "attempt", value: attempt)], timeout: 4)
+                let query = ticket.map { URLQueryItem(name: $0.key, value: $0.value) }
+                return try await api.request(host: address, path: path, query: query, timeout: 4)
             }, reading: {
                 try await api.status(host: address)
             }, progress: progress)
-            if second {
+            if additional {
                 guard let info = try? await api.probe(host: address), info.moduleID == id,
-                      info.dualV1 == true, info.secondPaired == true else { throw RadioExchange.Failure("second_verify") }
+                      info.dualV1 == true, info.secondPaired == true,
+                      info.heaterRegistryValid != false,
+                      (info.firmwareBuild ?? 0) >= 48 ? info.heaterCount == number : number == 2
+                else { throw RadioExchange.Failure("second_verify") }
             }
+            try Task.checkCancellation()
             return (address, confirmed)
         } catch {
             if Task.isCancelled {
                 // An independent task can send the cancellation even when the view has disappeared.
                 Task {
-                    _ = try? await api.radioPost(host: address, path: "/api/v1/radio/cancel", fields: ["attempt": attempt])
+                    let ticket = additional ? ["attempt": attempt, "slot": String(number)] : ["attempt": attempt]
+                    _ = try? await api.radioPost(host: address, path: "/api/v1/radio/cancel", fields: ticket)
                 }
                 throw CancellationError()
             }

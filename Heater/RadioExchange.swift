@@ -17,10 +17,16 @@ enum RadioExchange {
     static func explain(_ code: String) -> String {
         switch code {
         case "dual_required": return "Нужна прошивка пульта 44 или новее, первая привязка V1 и подключение к серверу."
-        case "second_saved": return "Второй отопитель уже привязан. Дождитесь связи пульта с сервером и вернитесь в «Мои устройства»."
-        case "protected": return "Привязка защищена. Для второго отопителя используйте «Добавить второй отопитель V1»."
-        case "first_off": return "Дождитесь свежего подтверждения, что первый отопитель V1 выключен. Отключите климат-контроль на время привязки."
-        case "second_verify": return "Проверьте «Мои устройства» после подключения к серверу. Получить подтверждение именно второго отопителя не удалось."
+        case "protected": return "Этот номер уже занят. Проверьте карточки в разделе «Мои устройства»."
+        case "first_off": return "Дождитесь подтверждения остановки всех привязанных отопителей. Завершите продувку и отключите климат-контроль."
+        case "second_verify": return "Привязка могла сохраниться. Проверьте список отопителей и связь с сервером перед новым поиском."
+        case "module_unknown": return "Не удалось проверить сохранённые привязки. Поиск не начат."
+        case "registry": return "Пульт сообщил об ошибке памяти привязок. Новая привязка недоступна."
+        case "capacity": return "Все номера отопителей на этом модуле заняты."
+        case "upgrade": return "На этом модуле уже привязаны два отопителя. Для третьего и следующих обновите прошивку до сборки 48 или новее."
+        case "server_upgrade": return "Для третьего и следующих отопителей нужна поддержка нескольких каналов на сервере."
+        case "cloud": return "Проверьте соединение пульта и iPhone с сервером. Для дополнительных отопителей нужен удалённый доступ."
+        case "sync": return "Состав отопителей на пульте изменился. Дождитесь синхронизации с сервером и проверьте список ещё раз."
         case "timeout": return "CC1101 не ответил по SPI. Проверьте питание и подключение радиомодуля."
         case "identity": return "Не удалось опознать CC1101. Проверьте соединения SPI и выбор платы."
         case "config": return "CC1101 ответил, но не принял настройки. Проверьте питание и контакты радиомодуля."
@@ -32,7 +38,7 @@ enum RadioExchange {
         case "ambiguous": return "Получены разные сигналы. Оставьте в режиме привязки только нужный отопитель."
         case "storage": return "Не удалось записать новую привязку в память пульта. Проверьте пульт."
         case "running": return "Привязка недоступна во время работы или охлаждения. Дождитесь полной остановки отопителя."
-        case "busy": return "На пульте уже идёт другая операция. Дождитесь её завершения."
+        case "busy": return "Пульт занят или один из отопителей ещё не готов. Дождитесь завершения операций, проверьте связь со всеми отопителями и отключите климат-контроль."
         case "cancelled": return "Пульт отменил поиск."
         case "different_module": return "Ответил другой пульт. Проверьте сеть и адрес устройства."
         case "legacy": return "Для режима «Авто» обновите прошивку до 1.7.0 (20) или новее. Сейчас можно выбрать V2 или V1 вручную."
@@ -46,7 +52,7 @@ enum RadioExchange {
 
     // A lost POST reply is ambiguous. Query the same ticket, never start a second enrollment.
     @MainActor static func perform(
-        version: String, second: Bool = false, start: () async throws -> Data, poll: () async throws -> Data,
+        version: String, slot: Int = 1, start: () async throws -> Data, poll: () async throws -> Data,
         reading: () async throws -> HeaterStatus, progress: (String) -> Void,
         pause: () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
     ) async throws -> String {
@@ -64,10 +70,10 @@ enum RadioExchange {
                           version == reply.version || (version == "AUTO" && reply.version == "V2") else {
                         throw Failure("invalid")
                     }
-                    if second {
-                        // Local /api/status is always the primary. Only the paired
-                        // reply for this attempt and slot can attest the second.
-                        guard reply.slot == 2, reply.version == "V1" else { throw Failure("second_verify") }
+                    if slot > 1 {
+                        // Local /api/status is always the primary. The reply
+                        // for this attempt must name the exact requested slot.
+                        guard reply.slot == slot, reply.version == "V1" else { throw Failure("second_verify") }
                         return reply.version
                     }
                     guard reply.slot == nil || reply.slot == 1 else { throw Failure("invalid") }
@@ -85,6 +91,7 @@ enum RadioExchange {
                     throw Failure("verify")
                 }
                 guard ["listening", "confirming"].contains(reply.phase) else { throw Failure(reply.phase) }
+                if slot > 1, reply.slot != slot { throw Failure("second_verify") }
                 guard ["V1", "V2"].contains(reply.version) else { throw Failure("invalid") }
                 progress(reply.phase == "listening" ? "Слушаем эфир · \(reply.version)" : "Ждём подтверждения · \(reply.version)")
             } else {

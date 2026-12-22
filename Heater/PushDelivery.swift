@@ -70,7 +70,7 @@ import CryptoKit
                 return
             }
             do {
-                guard let (client, cloudID) = try store.cloudClient(for: device) else { return }
+                guard let (client, cloudID) = try store.cloudClient(for: device, unsubscribing: enabled.isEmpty) else { return }
                 // Retry unsubscription on the next launch after a lost response.
                 UserDefaults.standard.set(true, forKey: previous)
                 let reply = try await client.notices(deviceID: cloudID, installation: installation,

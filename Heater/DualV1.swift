@@ -1,68 +1,137 @@
 import SwiftUI
 
 extension SavedDevice {
-    // The suffix is reserved by the server. Even a broken saved association
-    // must not turn a secondary card into a route to the primary LAN endpoint.
-    var isSecond: Bool { parentCloudID != nil || cloudDeviceID?.hasSuffix("_h2") == true }
-    var validTarget: Bool {
-        guard isSecond else { return true }
-        guard let parentCloudID, !parentCloudID.isEmpty, !parentCloudID.hasSuffix("_h2"),
-              cloudBaseURL != nil else { return false }
-        return cloudDeviceID == parentCloudID + "_h2"
+    // Includes all additional heaters. Treat damaged child records as cloud-only
+    // even when one side of the saved association is missing.
+    var isSecond: Bool { parentCloudID != nil || cloudDeviceID.map(HeaterRoute.hasSlotSuffix) == true }
+
+    var heaterNumber: Int? {
+        guard isSecond else { return 1 }
+        guard let parentCloudID, let cloudDeviceID else { return nil }
+        return HeaterRoute.childSlot(cloudDeviceID, parent: parentCloudID)
     }
 
-    func second(_ remoteID: String) -> SavedDevice? {
+    var validTarget: Bool {
+        !isSecond || (heaterNumber != nil && cloudBaseURL != nil && moduleID?.isEmpty == false)
+    }
+
+    func child(_ remoteID: String) -> SavedDevice? {
         guard !isSecond, let parent = cloudDeviceID, let cloudBaseURL,
-              let moduleID, !parent.isEmpty, remoteID == parent + "_h2" else { return nil }
-        return SavedDevice(name: "Отопитель №2", host: "", cloudDeviceID: remoteID,
+              let moduleID, !moduleID.isEmpty,
+              let number = HeaterRoute.childSlot(remoteID, parent: parent) else { return nil }
+        return SavedDevice(name: "Отопитель №\(number)", host: "", cloudDeviceID: remoteID,
                            cloudBaseURL: cloudBaseURL, moduleID: moduleID,
                            moduleName: moduleName, parentCloudID: parent)
     }
 
+    func second(_ remoteID: String) -> SavedDevice? {
+        guard let card = child(remoteID), card.heaterNumber == 2 else { return nil }
+        return card
+    }
+
     func belongsTo(_ first: SavedDevice) -> Bool {
         isSecond && validTarget && !first.isSecond && parentCloudID == first.cloudDeviceID &&
-            moduleID != nil && moduleID == first.moduleID && cloudBaseURL == first.cloudBaseURL
+            moduleID == first.moduleID && cloudBaseURL == first.cloudBaseURL
+    }
+
+    func sameAddress(as other: SavedDevice) -> Bool {
+        id == other.id && moduleID == other.moduleID && host == other.host &&
+        cloudDeviceID == other.cloudDeviceID && cloudBaseURL == other.cloudBaseURL &&
+        parentCloudID == other.parentCloudID
     }
 }
 
 extension CloudDeviceStatus {
+    var attachedIDs: [String] {
+        heaterIDs ?? secondDeviceID.map { [$0] } ?? []
+    }
+
     func belongs(to id: String) -> Bool {
-        if id.hasSuffix("_h2") {
-            guard slot == 2, let parentID, !parentID.isEmpty, !parentID.hasSuffix("_h2") else { return false }
-            return id == parentID + "_h2" && secondDeviceID == nil
+        if HeaterRoute.hasSlotSuffix(id) {
+            guard let slot, let parentID, secondDeviceID == nil, attachedIDs.isEmpty else { return false }
+            return HeaterRoute.childSlot(id, parent: parentID) == slot
         }
-        return (slot == nil || slot == 1) && parentID == nil &&
-            (secondDeviceID == nil || secondDeviceID == id + "_h2")
+        guard !id.isEmpty, (slot == nil || slot == 1), parentID == nil,
+              attachedIDs.count < HeaterRoute.maxSlot,
+              secondDeviceID == nil || secondDeviceID == attachedIDs.first else { return false }
+        return attachedIDs.enumerated().allSatisfy { index, child in
+            HeaterRoute.childSlot(child, parent: id) == index + 2
+        }
     }
 }
 
 extension HeaterStore {
+    func children(of first: SavedDevice) -> [SavedDevice] {
+        devices.filter { $0.belongsTo(first) }.sorted { ($0.heaterNumber ?? 0) < ($1.heaterNumber ?? 0) }
+    }
+
+    // Also guard maintenance when a child is temporarily missing from a partial restore.
+    func hasChildren(_ first: SavedDevice) -> Bool {
+        guard !first.isSecond else { return false }
+        return devices.contains { card in
+            card.isSecond && ((first.moduleID != nil && first.moduleID == card.moduleID) ||
+                (first.cloudDeviceID != nil && first.cloudDeviceID == card.parentCloudID &&
+                 first.cloudBaseURL == card.cloudBaseURL))
+        }
+    }
+
     func secondDevice(for first: SavedDevice) -> SavedDevice? {
-        devices.first { $0.belongsTo(first) }
+        devices.first { $0.heaterNumber == 2 && $0.belongsTo(first) }
     }
 
     func discoverSecond(_ remoteID: String, on first: SavedDevice) {
-        guard let child = first.second(remoteID),
-              let index = devices.firstIndex(where: { $0.id == first.id && child.belongsTo($0) }),
-              !devices.contains(where: { $0.cloudDeviceID == remoteID && $0.cloudBaseURL == child.cloudBaseURL }) else { return }
-        devices.insert(child, at: index + 1)
+        guard first.second(remoteID) != nil else { return }
+        discoverChildren([remoteID], on: first)
+    }
+
+    func discoverChildren(_ ids: [String], on first: SavedDevice) {
+        guard let parent = devices.firstIndex(where: { $0.sameAddress(as: first) }) else { return }
+        for remoteID in ids {
+            guard let child = first.child(remoteID), let slot = child.heaterNumber,
+                  !devices.contains(where: { $0.cloudDeviceID == remoteID && $0.cloudBaseURL == child.cloudBaseURL }) else { continue }
+            let preceding = children(of: first).filter { ($0.heaterNumber ?? 0) < slot }.count
+            devices.insert(child, at: min(parent + 1 + preceding, devices.count))
+        }
+    }
+
+    // Upgrading a LAN-only card must preserve its UUID, custom name, address
+    // and history. A different cloud registration cannot take over that card.
+    @discardableResult
+    func saveConnectedModule(_ card: SavedDevice) -> Bool {
+        guard !card.isSecond, let id = card.cloudDeviceID, !id.isEmpty, id.utf8.count <= 128,
+              let base = card.cloudBaseURL else { return false }
+        if let existing = devices.first(where: { $0.cloudDeviceID == id && $0.cloudBaseURL == base }) {
+            return !existing.isSecond && existing.moduleID == card.moduleID
+        }
+        if let module = card.moduleID, !module.isEmpty,
+           let index = devices.firstIndex(where: { !$0.isSecond && $0.moduleID == module }) {
+            guard devices[index].cloudDeviceID == nil, !hasChildren(devices[index]) else { return false }
+            var upgraded = devices[index]
+            upgraded.cloudDeviceID = id
+            upgraded.cloudBaseURL = base
+            devices[index] = upgraded
+        } else {
+            devices.append(card)
+        }
+        return true
     }
 
     func restoreCards(_ remote: [CloudDeviceSummary]) {
         let base = CloudDefaults.address
-        for item in remote where item.slot != 2 && item.parentID == nil && !item.deviceID.hasSuffix("_h2") {
-            guard item.slot == nil || item.slot == 1,
+        for item in remote where item.parentID == nil && !HeaterRoute.hasSlotSuffix(item.deviceID) {
+            guard item.slot == nil || item.slot == 1, !item.deviceID.isEmpty,
                   !devices.contains(where: { $0.cloudDeviceID == item.deviceID && $0.cloudBaseURL == base }) else { continue }
             let suffix = item.moduleID.map { String($0.suffix(4)) } ?? String(item.deviceID.prefix(4))
-            devices.append(SavedDevice(name: "Отопитель \(suffix)", host: "192.168.4.1",
+            saveConnectedModule(SavedDevice(name: "Отопитель \(suffix)", host: "192.168.4.1",
                 cloudDeviceID: item.deviceID, cloudBaseURL: base, moduleID: item.moduleID))
         }
-        // A restored list may have either order and both cards share a module.
-        for item in remote where item.slot == 2 {
-            guard let parent = item.parentID,
+        // Restore in any server order without renumbering a gap or changing local names.
+        for item in remote {
+            guard let parent = item.parentID, let slot = item.slot,
+                  HeaterRoute.childSlot(item.deviceID, parent: parent) == slot,
                   let first = devices.first(where: { $0.cloudDeviceID == parent && $0.cloudBaseURL == base }),
                   first.moduleID == item.moduleID else { continue }
-            discoverSecond(item.deviceID, on: first)
+            discoverChildren([item.deviceID], on: first)
         }
     }
 }
@@ -167,21 +236,32 @@ struct DualPowerControls: View {
     }
 
     @MainActor private func send(_ desired: Bool) async {
-        guard !store.busy, second.belongsTo(first), scene == .active, !Task.isCancelled else { return }
+        guard !store.busy, second.heaterNumber == 2, second.belongsTo(first), scene == .active,
+              !Task.isCancelled, store.children(of: first).count == 1 else { return }
         store.busy = true
         defer { store.busy = false; progress = nil; job = nil }
         var lines: [String] = []
         result = nil
+        guard let (server, parent) = try? store.cloudClient(for: first),
+              let child = second.cloudDeviceID,
+              let verified = try? await server.status(deviceID: parent),
+              verified.attachedIDs == [child] else {
+            result = "Не удалось подтвердить состав группы. Откройте нужную карточку отдельно."
+            return
+        }
         for device in [first, second] {
             let outcome: DualPower.Outcome
             if let (client, id) = try? store.cloudClient(for: device) {
                 progress = "Проверяем «\(device.name)»"
                 outcome = await DualPower.perform(start: desired, id: id, allowed: {
                     scene == .active && !updates.pending(first.id) && !updates.submittingCommand(first.id) &&
-                    store.devices.contains { $0.id == first.id && second.belongsTo($0) } &&
-                    store.devices.contains { $0.id == second.id && $0.belongsTo(first) }
+                    store.devices.contains { $0.sameAddress(as: first) } &&
+                    store.children(of: first).count == 1 &&
+                    store.devices.contains { $0.sameAddress(as: second) }
                 }, read: {
-                    try await client.status(deviceID: id)
+                    let current = try await client.status(deviceID: id)
+                    if id == parent && current.attachedIDs != [child] { throw DeviceConnectionIssue.enrollment }
+                    return current
                 }, write: {
                     progress = "Ждём ответ «\(device.name)»"
                     let response = try await client.requestPower(deviceID: id, commandID: UUID(), desiredOn: desired)

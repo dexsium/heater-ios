@@ -40,6 +40,8 @@ struct DeviceList: View {
 
     @EnvironmentObject var store: HeaterStore
     @State private var adding = false
+    @State private var addOptions = false
+    @State private var addingHeater = false
     @State private var smartSetup = false
     @StateObject private var smart = SmartLifeStore.forDeviceList()
     @State private var showingDemo = false
@@ -69,7 +71,9 @@ struct DeviceList: View {
                             }.buttonStyle(.plain)
                             if !device.isSecond {
                                 FirmwareBadge(deviceID: device.id)
-                            } else if let primary = store.devices.first(where: { device.belongsTo($0) }) {
+                            } else if device.heaterNumber == 2,
+                                      let primary = store.devices.first(where: { device.belongsTo($0) }),
+                                      store.children(of: primary).count == 1 {
                                 DualPowerControls(first: primary, second: device).padding(.top, 10)
                             }
                         }
@@ -122,7 +126,12 @@ struct DeviceList: View {
                 }
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 10) {
-                        Button("Добавить устройство") { adding = true }.buttonStyle(ActionStyle())
+                        Button("Добавить устройство") { addOptions = true }.buttonStyle(ActionStyle())
+                            .confirmationDialog("Добавить устройство", isPresented: $addOptions, titleVisibility: .visible) {
+                                Button("Подключить модуль") { adding = true }
+                                Button("Добавить отопитель") { addingHeater = true }
+                                Button("Отмена", role: .cancel) {}
+                            }
                         if !smart.linked {
                             Button { smartSetup = true } label: {
                                 Label("Импорт из Smart Life", systemImage: "square.and.arrow.down")
@@ -184,6 +193,7 @@ struct DeviceList: View {
                 }
                 #endif
                 .sheet(isPresented: $adding) { SetupView() }
+                .sheet(isPresented: $addingHeater) { AddHeaterView() }
                 .sheet(isPresented: $smartSetup) { SmartLifeSetup(store: smart) }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
                 .alert("Восстановление устройств", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
@@ -243,8 +253,8 @@ private struct DeviceRow: View {
             Image(systemName: "heater.vertical").font(.title2).foregroundStyle(amber)
             VStack(alignment: .leading, spacing: 5) {
                 Text(device.name).font(.headline)
-                if device.isSecond || store.secondDevice(for: device) != nil {
-                    Text(device.isSecond ? "V1 · Канал 2" : "V1 · Канал 1")
+                if let number = device.heaterNumber {
+                    Text("№\(number) · ESP32\(device.moduleID.map { " " + String($0.suffix(4)) } ?? "")")
                         .font(.caption.weight(.semibold)).foregroundStyle(amber)
                 }
                 Text(detail).font(.caption).foregroundStyle(.secondary)
@@ -313,14 +323,15 @@ struct Dashboard: View {
                 GeometryReader { proxy in
                     let _ = heartbeat
                     let recording = store.recordingTimer(for: device)?.label()
-                    let status = store.moduleOnline ? store.status : nil
+                    let status = online ? store.status : nil
                     let tank = fuel.value(for: device, status: status)
                     let layout = DashboardLayout(size: proxy.size, recording: recording != nil,
                                                  fuelLines: tank.detailLines)
                     let indicators = HeaterIndicators(status)
                     DashboardPanel(
-                        layout: layout, deviceName: device.name, state: title,
-                        online: store.moduleOnline, local: store.moduleOnline && store.localRoute,
+                        layout: layout, heaterNumber: device.isSecond || store.hasChildren(device) ? device.heaterNumber : nil,
+                        deviceName: device.name, state: title,
+                        online: online, local: online && store.localRoute,
                         climate: DashboardClimate(status: status),
                         exchanger: status?.validCaseTemperature == nil ? nil : status?.caseTemperatureText,
                         fuel: tank,
@@ -342,7 +353,7 @@ struct Dashboard: View {
                                 Label("Климат-контроль отключён", systemImage: "checkmark.circle")
                                     .font(.subheadline).foregroundStyle(.green)
                             }
-                            if !store.moduleOnline {
+                            if !online {
                                 Text(store.connectionIssue?.explanation ?? "Проверьте подключение к сети.")
                                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             } else if let status, status.version == "V1", status.state == "RUNNING",
@@ -391,7 +402,7 @@ struct Dashboard: View {
                 }
                 .sheet(isPresented: $showFaultGuide) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        let reading = store.moduleOnline ? store.status : nil
+                        let reading = online ? store.status : nil
                         FaultGuideView(state: HeaterFaultState(status: reading), v1: reading?.version == "V1",
                                        device: device, voltage: reading?.displayVoltage)
                     }
@@ -409,6 +420,7 @@ struct Dashboard: View {
                 .onAppear { store.activate(deviceID) }
                 .onDisappear { store.deselect(deviceID) }
                 .task(id: scenePhase) {
+                    guard !Task.isCancelled else { return }
                     guard scenePhase == .active else { store.deselect(deviceID); return }
                     store.select(deviceID)
                     store.connectionIssue = nil
@@ -427,8 +439,9 @@ struct Dashboard: View {
             }
         }.alert("Внимание", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("Понятно") { store.message = nil } } message: { Text(store.message ?? "") }
     }
+    private var online: Bool { store.isSelected(deviceID) && store.moduleOnline }
     private var transitionMessage: String {
-        guard store.moduleOnline, let status = store.status, status.fresh else { return "Нет подтверждённых данных о состоянии" }
+        guard online, let status = store.status, status.fresh else { return "Нет подтверждённых данных о состоянии" }
         switch status.state {
         case "STARTUP", "WARMING", "WARM WAIT", "PRE-RUN": return "Идёт запуск. Для остановки используйте штатную панель."
         case "SHUTDOWN", "SHUTTING", "COOLING": return "Дождитесь окончания продувки"
@@ -436,12 +449,12 @@ struct Dashboard: View {
         }
     }
     var title: String {
-        guard store.moduleOnline else { return store.connectionIssue?.label ?? "Модуль недоступен" }
+        guard online else { return store.connectionIssue?.label ?? "Модуль недоступен" }
         guard let status = store.status, status.fresh else { return "Нет ответа отопителя" }
         return status.state == "OFF" ? "В режиме ожидания" : status.russianState
     }
     var canAdjust: Bool {
-        guard store.moduleOnline, !updates.pending(deviceID), let status = store.status, status.adjustment != nil, !store.busy else { return false }
+        guard online, !updates.pending(deviceID), let status = store.status, status.adjustment != nil, !store.busy else { return false }
         return true
     }
     var adjustmentValue: String {
@@ -453,7 +466,7 @@ struct Dashboard: View {
     }
     private var attachTestSensor: (() -> Void)? {
         #if DEBUG
-        if store.moduleOnline && ProcessInfo.processInfo.arguments.contains("-ui-mock-attach-climate") {
+        if online && ProcessInfo.processInfo.arguments.contains("-ui-mock-attach-climate") {
             return { Task { await (store.api as? FixtureHeaterAPI)?.attachSensor() } }
         }
         #endif
@@ -461,7 +474,7 @@ struct Dashboard: View {
     }
 
     private func controls(_ layout: DashboardLayout, _ device: SavedDevice) -> DashboardAdjustment {
-        let status = store.moduleOnline ? store.status : nil
+        let status = online ? store.status : nil
         let mode = status?.adjustment == nil ? nil : status?.mode
         return DashboardAdjustment(
             layout: layout, automatic: mode.map { $0 == "AUTO" },
@@ -492,7 +505,7 @@ struct Dashboard: View {
             }.font(.headline).foregroundStyle(amber)
                 .frame(maxWidth: .infinity, minHeight: layout.action)
                 .background { DashboardGlass(layout: layout) }
-        } else if store.moduleOnline, let status = store.status, status.stablePower {
+        } else if online, let status = store.status, status.stablePower {
             let stop = status.state == "RUNNING"
             Button(stop ? "Остановить отопитель" : "Запустить отопитель") {
                 Task { await store.command("power", device: device, desiredPower: !stop) }

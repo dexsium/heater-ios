@@ -12,6 +12,7 @@ struct DashboardWeather {
 /// Shared layout only. The demo supplies local actions, never a device or a transport.
 struct DashboardPanel<Notice: View, Power: View>: View {
     let layout: DashboardLayout
+    var heaterNumber: Int? = nil
     let deviceName: String
     let state: String
     let online: Bool
@@ -38,7 +39,7 @@ struct DashboardPanel<Notice: View, Power: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DashboardHeader(layout: layout, deviceName: deviceName, back: back, settings: settings, screens: screens)
+            DashboardHeader(layout: layout, heaterNumber: heaterNumber, deviceName: deviceName, back: back, settings: settings, screens: screens)
             if let recordingText {
                 HStack(spacing: 7) {
                     Circle().fill(Color(red: 1, green: 0.36, blue: 0.38))

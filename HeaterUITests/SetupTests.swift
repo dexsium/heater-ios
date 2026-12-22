@@ -1,9 +1,27 @@
 import XCTest
 
 final class SetupTests: XCTestCase {
+    private func openModuleSetup(_ app: XCUIApplication) {
+        app.buttons["Добавить устройство"].tap()
+        XCTAssertTrue(app.buttons["Добавить отопитель"].waitForExistence(timeout: 5))
+        app.buttons["Подключить модуль"].tap()
+    }
+
+    func testAddingHeaterRequiresKnownModuleAndDoesNotRunSetup() {
+        let app = app(extra: ["-ui-test-device"])
+        app.buttons["Добавить устройство"].tap()
+        app.buttons["Добавить отопитель"].tap()
+        let module = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pairModule-'")).firstMatch
+        XCTAssertTrue(module.waitForExistence(timeout: 5))
+        module.tap()
+        XCTAssertTrue(app.buttons["Проверить ещё раз"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Начать привязку"].exists)
+        XCTAssertFalse(app.buttons["Проверить модуль"].exists)
+    }
+
     func testHotspotConnectionAutomaticallyChecksModule() {
         let app = app(extra: ["-ui-mock-hotspot"])
-        app.buttons["Добавить устройство"].tap()
+        openModuleSetup(app)
         app.buttons["Подключиться к Diesel-Pilot"].tap()
         XCTAssertTrue(app.staticTexts["Модуль найден"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Подключиться"].exists)
@@ -37,7 +55,7 @@ final class SetupTests: XCTestCase {
     }
     func testAddingDeviceWithFixture() {
         let app = app()
-        app.buttons["Добавить устройство"].tap()
+        openModuleSetup(app)
         app.buttons["Проверить модуль"].tap()
         let connect = app.buttons["Подключиться"]
         XCTAssertTrue(connect.waitForExistence(timeout: 10))
@@ -62,14 +80,14 @@ final class SetupTests: XCTestCase {
     }
     func testSearchWithoutModule() {
         let app = app(extra: ["-ui-mock-no-module"])
-        app.buttons["Добавить устройство"].tap()
+        openModuleSetup(app)
         app.buttons["Проверить модуль"].tap()
         XCTAssertTrue(app.staticTexts["Модуль не найден"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Повторить поиск"].exists)
     }
     func testWrongPasswordKeepsNetworkNameForRetry() {
         let app = app()
-        app.buttons["Добавить устройство"].tap()
+        openModuleSetup(app)
         app.buttons["Проверить модуль"].tap()
         let connect = app.buttons["Подключиться"]
         XCTAssertTrue(connect.waitForExistence(timeout: 10))
@@ -88,7 +106,7 @@ final class SetupTests: XCTestCase {
     }
     func testPairingTimeoutDoesNotAddDevice() {
         let app = app(extra: ["-ui-mock-already-network", "-ui-mock-pair-timeout"])
-        app.buttons["Добавить устройство"].tap()
+        openModuleSetup(app)
         app.buttons["Проверить модуль"].tap()
         let connect = app.buttons["Подключиться"]
         XCTAssertTrue(connect.waitForExistence(timeout: 10))
@@ -99,7 +117,7 @@ final class SetupTests: XCTestCase {
     }
     func testCancelPairingReturnsToInstructions() {
         let app = app(extra: ["-ui-mock-already-network", "-ui-mock-pair-timeout"])
-        app.buttons["Добавить устройство"].tap()
+        openModuleSetup(app)
         app.buttons["Проверить модуль"].tap()
         let connect = app.buttons["Подключиться"]
         XCTAssertTrue(connect.waitForExistence(timeout: 10))

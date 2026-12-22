@@ -13,6 +13,9 @@ struct ModuleInfo: Decodable {
     let radioApi: Int?
     var dualV1: Bool? = nil
     var secondPaired: Bool? = nil
+    var heaterCount: Int? = nil
+    var heaterCapacity: Int? = nil
+    var heaterRegistryValid: Bool? = nil
     var meterApi: Int? = nil
     let wifiState: String?
     let wifiError: String?
@@ -68,12 +71,17 @@ struct DieselPilotAPI: HeaterAPI {
     }
     func radioPost(host: String, path: String, fields: [String: String]) async throws -> Data {
         guard ["/api/v1/radio/pair", "/api/v1/radio/pair-second", "/api/v1/radio/cancel", "/api/v1/radio/meter", "/api/v1/radio/meter/stop"].contains(path) else { throw Failure.invalidAddress }
+        let slot = path == "/api/v1/radio/pair-second" ? fields["slot"] : nil
+        if path == "/api/v1/radio/pair-second" {
+            guard let slot, let number = Int(slot), (2...HeaterRoute.maxSlot).contains(number),
+                  String(number) == slot, fields["version"] == "V1" else { throw Failure.invalidAddress }
+        }
         var form = URLComponents()
         form.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let encoded = form.percentEncodedQuery else { throw Failure.invalidAddress }
-        return try await send(host: host, path: path, query: [], body: Data(encoded.utf8), timeout: 5)
+        return try await send(host: host, path: path, query: [], body: Data(encoded.utf8), timeout: 5, pairingSlot: slot)
     }
-    private func send(host: String, path: String, query: [URLQueryItem], body: Data?, timeout: TimeInterval) async throws -> Data {
+    private func send(host: String, path: String, query: [URLQueryItem], body: Data?, timeout: TimeInterval, pairingSlot: String? = nil) async throws -> Data {
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.allowedHost(host) else { throw Failure.invalidAddress }
         var components = URLComponents()
@@ -85,9 +93,7 @@ struct DieselPilotAPI: HeaterAPI {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         if let body {
-            if path == "/api/v1/radio/pair-second" {
-                request.setValue("2", forHTTPHeaderField: "X-Heater-Pair")
-            }
+            if let pairingSlot { request.setValue(pairingSlot, forHTTPHeaderField: "X-Heater-Pair") }
             request.httpMethod = "POST"
             request.httpBody = body
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -128,8 +134,7 @@ struct DieselPilotAPI: HeaterAPI {
     private var displayedCloud: (device: SavedDevice, receivedAt: Date)?
 
     private func sameRoute(_ a: SavedDevice, _ b: SavedDevice) -> Bool {
-        a.id == b.id && a.host == b.host && a.moduleID == b.moduleID &&
-        a.cloudDeviceID == b.cloudDeviceID && a.cloudBaseURL == b.cloudBaseURL
+        a.sameAddress(as: b)
     }
     private var statusRequests: [String: Task<HeaterStatus, Error>] = [:]
     private let notifications = HeaterNotifications()
@@ -168,8 +173,14 @@ struct DieselPilotAPI: HeaterAPI {
         defer { statusRequests.removeValue(forKey: host) }
         return try await task.value
     }
-    func cloudClient(for device: SavedDevice) throws -> (CloudClient, String)? {
+    func cloudClient(for device: SavedDevice, unsubscribing: Bool = false) throws -> (CloudClient, String)? {
         guard device.validTarget else { throw DeviceConnectionIssue.enrollment }
+        if device.isSecond && !unsubscribing {
+            guard devices.contains(where: { device.belongsTo($0) }),
+                  devices.contains(where: { device.sameAddress(as: $0) }) else {
+                throw DeviceConnectionIssue.enrollment
+            }
+        }
         guard let id = device.cloudDeviceID, let stored = device.cloudBaseURL else { return nil }
         let address = CloudDefaults.migrated(stored)
         guard let url = URL(string: address), let token = try CloudTokenStore.load(account: address) else {
@@ -257,12 +268,14 @@ struct DieselPilotAPI: HeaterAPI {
             let response = try await client.status(deviceID: id)
             let reading = try response.onlineReading()
             if !device.isSecond {
-                if let secondary = response.secondDeviceID { discoverSecond(secondary, on: device) }
+                discoverChildren(response.attachedIDs, on: device)
                 if reading.radioSeq != nil { LANSession.prepare(client, id: id) }
             }
             return CommandRoute(status: reading, cloud: (client, id))
         } catch let issue as DeviceConnectionIssue { throw issue }
         catch CloudClient.Failure.notFound { throw DeviceConnectionIssue.enrollment }
+        catch CloudClient.Failure.invalidDevice { throw DeviceConnectionIssue.enrollment }
+        catch is DecodingError { throw DeviceConnectionIssue.enrollment }
         catch CloudClient.Failure.invalidToken { throw DeviceConnectionIssue.ownerKey }
         catch let error as URLError where error.code == .userAuthenticationRequired { throw DeviceConnectionIssue.ownerKey }
         catch let error as NSError where error.domain == NSOSStatusErrorDomain { throw DeviceConnectionIssue.ownerKey }
@@ -331,7 +344,8 @@ struct DieselPilotAPI: HeaterAPI {
     @Published var commandProgress: String?
     @Published var localRoute = false
     var confirmationDelay: UInt64 = 1_500_000_000
-    private var screenID: UUID?
+    @Published private var screenID: UUID?
+    func isSelected(_ id: UUID) -> Bool { screenID == id }
     func deselect(_ id: UUID) {
         if screenID == id { screenID = UUID() }
     }
@@ -352,6 +366,8 @@ struct DieselPilotAPI: HeaterAPI {
         defer { busy = false; commandProgress = nil }
         let shown = status
         let liveDevice = devices.contains { $0.id == device.id }
+        guard device.validTarget, (screenID == nil || liveDevice), screenID == nil || screenID == device.id,
+              !liveDevice || devices.contains(where: { $0.sameAddress(as: device) }) else { return }
         let start = ProcessInfo.processInfo.systemUptime
         func stillSelected() -> Bool {
             (screenID == nil || screenID == device.id) && (!liveDevice || devices.contains {
@@ -509,6 +525,9 @@ struct DieselPilotAPI: HeaterAPI {
                 return "Нужно актуальное стабильное состояние отопителя. Повторите попытку позже."
             }
             guard current.commandPending == true else { return "Ожидающих команд нет." }
+            guard !Task.isCancelled, devices.contains(where: { $0.sameAddress(as: device) }) else {
+                return "Устройство изменилось. Повторите проверку."
+            }
             let result = try await client.reconcile(deviceID: id, expectedState: state)
             guard result.result == "sent_unconfirmed" else { return "Не удалось подтвердить восстановление." }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
