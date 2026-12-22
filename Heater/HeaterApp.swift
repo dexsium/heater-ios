@@ -3,7 +3,6 @@ import Combine
 
 @main struct HeaterApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var appDelegate
-    @ObservedObject private var pushes = PushDelivery.shared
     @StateObject private var store: HeaterStore
     @Environment(\.scenePhase) private var appPhase
     init() {
@@ -17,7 +16,12 @@ import Combine
     }
     var body: some Scene {
         WindowGroup { FirmwareHost().modifier(InboxOverlay()).environmentObject(store)
-            .task(id: pushes.token) { await pushes.syncAll(store) }
+            .onChange(of: appPhase, initial: true) { _, phase in
+                if phase == .active { PushDelivery.shared.activate(store) }
+            }
+            .onChange(of: store.devices.map(\.cloudDeviceID)) { _, _ in
+                if appPhase == .active { PushDelivery.shared.activate(store) }
+            }
             .task(id: appPhase == .active ? store.devices.map(\.id) : []) {
                 if appPhase == .active { await store.downloads.run(store) }
             }
@@ -26,9 +30,7 @@ import Combine
                     WeatherStore.removeSavedPlace(for: removed)
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                Task { await pushes.syncAll(store) }
-            }.preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
+            .preferredColorScheme(.dark).tint(amber).scrollBounceBehavior(.basedOnSize, axes: .vertical).scrollIndicators(.hidden, axes: .vertical) }
     }
 }
 

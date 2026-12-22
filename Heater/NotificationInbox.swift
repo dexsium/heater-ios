@@ -15,7 +15,8 @@ extension NoticeKind {
         if text.hasPrefix("Нет свежего ответа") { return .lost }
         if text == "Связь восстановлена" { return .restored }
         if text.hasPrefix("Мало топлива") { return .lowFuel }
-        if text.hasPrefix("Питание ниже") { return .lowVoltage }
+        if text.hasPrefix("Питание ниже") || text.hasPrefix("Питание выше") ||
+           text.hasPrefix("Низкое напряжение питания") || text.hasPrefix("Высокое напряжение питания") { return .lowVoltage }
         if text.contains(" · ") || text.hasPrefix("Задание") || text.hasPrefix("Запланирован") || text.hasPrefix("Таймер") { return .schedule }
         return nil
     }

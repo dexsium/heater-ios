@@ -214,6 +214,11 @@ final class CloudClient {
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/notices", method: "POST", body: body)
     }
 
+    func testNotice(deviceID: String, installation: String, token: String) async throws -> CloudPowerResponse {
+        let body = try JSONSerialization.data(withJSONObject: ["installation": installation, "token": token])
+        return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/notices/test", method: "POST", body: body)
+    }
+
     func firmware(deviceID: String, install build: Int? = nil, attempt: String? = nil,
                   live: Bool = false, downloadOnly: Bool = false) async throws -> FirmwareInfo {
         struct Install: Encodable {

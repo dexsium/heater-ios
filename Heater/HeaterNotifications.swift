@@ -73,9 +73,9 @@ enum NoticeKind: String, CaseIterable, Codable {
 
     private func send(_ kind: NoticeKind, device: SavedDevice, body: String) {
         let system = UserDefaults.standard.bool(forKey: kind.key(for: device.id))
+            && PushDelivery.shared.permission?.canNotify != false
         NotificationInbox.shared.record(kind, device: device, text: body, announce: !system)
-        guard !PushDelivery.shared.registered.contains(device.id),
-              UserDefaults.standard.bool(forKey: kind.key(for: device.id)) else { return }
+        guard system, !PushDelivery.shared.registered.contains(device.id) else { return }
         let content = UNMutableNotificationContent()
         content.title = device.name
         content.body = body

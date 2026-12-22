@@ -367,9 +367,22 @@ private struct NotificationSettingsView: View {
     let deviceID: UUID
     @State private var choices: [String: Bool] = [:]
     @State private var inbox: [String: Bool] = [:]
-    @State private var warning: String?
+    private var selected: Int { choices.values.filter { $0 }.count }
+
     var body: some View {
         HeaterForm {
+            if let device = store.devices.first(where: { $0.id == deviceID }) {
+                systemSettings(device)
+                Section("Уведомления iPhone") {
+                    ForEach(NoticeKind.allCases, id: \.rawValue) { kind in
+                        Toggle(kind.title, isOn: Binding(get: { choices[kind.rawValue] ?? false }, set: { enabled in
+                            choices[kind.rawValue] = enabled
+                            pushes.set(kind, enabled: enabled, for: device, store: store)
+                        }))
+                    }
+                    Text(voltageWarning).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             Section("В приложении") {
                 ForEach(NoticeKind.allCases, id: \.rawValue) { kind in
                     Toggle(kind.title, isOn: Binding(get: { inbox[kind.rawValue] ?? kind.enabled(deviceID) }, set: { enabled in
@@ -377,44 +390,84 @@ private struct NotificationSettingsView: View {
                         UserDefaults.standard.set(enabled, forKey: kind.inboxKey(deviceID))
                     }))
                 }
-                Text("Колокольчик на экране «Мои устройства» открывает список уведомлений. События с сервера появятся и после перезапуска приложения.")
+                Text("Колокольчик на экране «Мои устройства» открывает журнал. При открытии приложения он загружает пропущенные события с сервера. Эти переключатели не включают уведомления iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Section("Уведомления iPhone") {
-                ForEach(NoticeKind.allCases, id: \.rawValue) { kind in
-                    Toggle(kind.title, isOn: Binding(get: { choices[kind.rawValue] ?? false }, set: { enabled in
-                        if !enabled {
-                            choices[kind.rawValue] = false
-                            UserDefaults.standard.set(false, forKey: kind.key(for: deviceID))
-                        } else { Task { await enable(kind) } }
-                    }))
-                }
-            }
-            Section {
-                Text("Предупреждение о питании срабатывает ниже 11,5 В для системы 12 В.").font(.footnote)
-                if let device = store.devices.first(where: { $0.id == deviceID }), device.cloudDeviceID != nil {
-                    Text(pushes.failed ? "Apple не зарегистрировала приложение. Проверьте подпись и разрешения." :
-                         (pushes.details[deviceID] ?? "Выберите события для доставки через Apple.")).font(.footnote)
-                    Button("Синхронизировать") { Task { await pushes.sync(device, store: store) } }
-                } else { Text("Локальные уведомления работают при открытом приложении.").font(.footnote) }
-                if let warning { Text(warning).foregroundStyle(.orange) }
-            }
         }.navigationTitle("Уведомления")
-        .onChange(of: choices) { _, _ in
-            if let device = store.devices.first(where: { $0.id == deviceID }), device.cloudDeviceID != nil {
-                Task { await pushes.sync(device, store: store) }
-            }
-        }.onAppear {
+        .onAppear {
             for kind in NoticeKind.allCases { choices[kind.rawValue] = UserDefaults.standard.bool(forKey: kind.key(for: deviceID)) }
         }
+        .task { await pushes.refreshPermission() }
     }
-    private func enable(_ kind: NoticeKind) async {
-        do {
-            let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            choices[kind.rawValue] = allowed
-            UserDefaults.standard.set(allowed, forKey: kind.key(for: deviceID))
-            warning = allowed ? nil : "Разрешите уведомления в настройках iPhone."
-        } catch { warning = "Не удалось запросить разрешение на уведомления." }
+
+    @ViewBuilder private func systemSettings(_ device: SavedDevice) -> some View {
+        Section("Настройки iPhone") {
+            LabeledContent("Выбрано событий", value: "\(selected) из \(NoticeKind.allCases.count)")
+            if selected == 0 {
+                Text("Чтобы получать уведомления на iPhone, выберите события ниже.").font(.footnote)
+            } else if selected < NoticeKind.allCases.count {
+                Text("На iPhone запрошена только часть событий. Проверьте выбор ниже.").font(.footnote)
+            }
+            if let state = pushes.permission {
+                LabeledContent("Уведомления", value: state.label)
+                if state.canNotify {
+                    setting("Баннеры", state.alerts)
+                    setting("Экран блокировки", state.lockScreen)
+                    setting("Звук", state.sound)
+                    setting("Сводка по расписанию", state.summary)
+                    if state.summary == .enabled || state.authorization == .provisional {
+                        Text("iPhone может показать уведомление позже или только в Центре уведомлений.")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
+                } else if state.authorization == .denied {
+                    Text("Разрешите уведомления в настройках iPhone. Выбор событий сохраняется.")
+                        .font(.footnote).foregroundStyle(.orange)
+                } else if selected > 0 {
+                    Button("Запросить разрешение") { pushes.save(device, store: store, request: true) }
+                }
+            }
+            if let error = pushes.permissionError { Text(error).font(.footnote).foregroundStyle(.orange) }
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                Link("Открыть настройки уведомлений", destination: url)
+            }
+        }
+        Section("Подписка на сервере") {
+            if device.cloudDeviceID == nil {
+                Text("Без подключения к серверу оповещения о состоянии отопителя работают только при открытом приложении.")
+                    .font(.footnote)
+            } else if !PushDelivery.compatible {
+                Text("Подпись этой сборки не поддерживает доставку через Apple. Доступны оповещения при открытом приложении.")
+                    .font(.footnote).foregroundStyle(.orange)
+            } else {
+                Text(pushes.details[deviceID] ?? (selected == 0 ? "События для iPhone не выбраны." : "Подписка ещё не подтверждена."))
+                    .font(.footnote)
+                Button("Синхронизировать") { pushes.save(device, store: store, request: selected > 0) }
+                if selected > 0 {
+                    Button("Проверить доставку") { pushes.test(device, store: store) }
+                        .disabled(pushes.checks[deviceID] == .checking || pushes.permission?.canNotify != true)
+                    if let check = pushes.checks[deviceID] {
+                        Text(check.message).font(.footnote)
+                    } else {
+                        Text("Дождитесь подтверждения сервера и сверните приложение. Задержка перед отправкой — 12 секунд.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func setting(_ title: String, _ value: UNNotificationSetting) -> some View {
+        if value != .notSupported {
+            LabeledContent(title) { Text(value == .enabled ? "Вкл." : "Выкл.") }
+        }
+    }
+
+    private var voltageWarning: String {
+        switch SupplyWarning.profile(deviceID) {
+        case 12: return "Система 12 В. Предупреждение ниже 11,5 В или выше 17 В."
+        case 24: return "Система 24 В. Предупреждение ниже 18 В или выше 32 В."
+        default: return "Без выбора номинала действует только предупреждение ниже 11,5 В."
+        }
     }
 }
 
