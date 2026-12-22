@@ -20,6 +20,9 @@ final class SmartLifeStore: ObservableObject {
         var rawUnits = false
     }
 
+    @Published var sensors: [String: SmartLifeSensorState] = [:]
+    @Published var sensorArchives: [String: SensorArchiveStatus] = [:]
+    var recentSensorPoints = [String: [SensorArchivePoint]]()
     @Published var plugs: [String: SmartLifePlugState] = [:]
     @Published var energy: [String: SmartLifeEnergySnapshot] = [:]
     var plugClient: (any SmartLifeServing)? { service }
@@ -130,6 +133,9 @@ final class SmartLifeStore: ObservableObject {
         listError = nil
         detail = Detail()
         schemas.removeAll()
+        sensors.removeAll()
+        sensorArchives.removeAll()
+        recentSensorPoints.removeAll()
         plugs.removeAll()
         energy.removeAll()
         registration?.cancel()
@@ -147,9 +153,13 @@ final class SmartLifeStore: ObservableObject {
         }
         schemas = schemas.filter { ids.contains($0.key) }
         let sockets = Set(cleaned.filter(\.isPlug).map(\.id))
+        let climate = Set(cleaned.filter(\.isClimateSensor).map(\.id))
+        sensors = sensors.filter { climate.contains($0.key) }
+        sensorArchives = sensorArchives.filter { climate.contains($0.key) }
+        recentSensorPoints = recentSensorPoints.filter { climate.contains($0.key) }
         plugs = plugs.filter { sockets.contains($0.key) }
         energy = energy.filter { sockets.contains($0.key) }
-        archiveTickets = archiveTickets.filter { sockets.contains($0.key) || archiveChanges.contains($0.key) }
+        archiveTickets = archiveTickets.filter { sockets.contains($0.key) || climate.contains($0.key) || archiveChanges.contains($0.key) }
         if cleaned.map(\.id) != devices.map(\.id) ||
             zip(cleaned, devices).contains(where: {
                 $0.0.name != $0.1.name || $0.0.category != $0.1.category || $0.0.productName != $0.1.productName

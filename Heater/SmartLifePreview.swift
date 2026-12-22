@@ -27,6 +27,11 @@ private struct SmartLifePreviewVault: SmartLifeSaving {
 }
 
 private actor SmartLifePreviewClient: SmartLifeServing {
+    private var sensor: [SmartLifeStatus] = [
+        .init(code: "va_temperature", value: .number(49)), .init(code: "va_humidity", value: .number(418)),
+        .init(code: "battery_percentage", value: .number(25)), .init(code: "temp_unit_convert", value: .string("c")),
+        .init(code: "temp_correction", value: .number(0)), .init(code: "alarm_switch", value: .bool(false))
+    ]
     private var plug: [SmartLifeStatus] = [
         .init(code: "switch_1", value: .bool(true)), .init(code: "countdown_1", value: .number(0)),
         .init(code: "cur_power", value: .number(14825)), .init(code: "cur_voltage", value: .number(2300)),
@@ -92,13 +97,26 @@ private actor SmartLifePreviewClient: SmartLifeServing {
     func status(id: String) async throws -> [SmartLifeStatus] {
         if id == "previewPlug" { return plug }
         if id == "previewDoor" { return [.init(code: "doorcontact_state", value: .bool(false))] }
-        return [.init(code: "va_temperature", value: .number(213)),
-                .init(code: "va_humidity", value: .number(46)),
-                .init(code: "battery_percentage", value: .number(87))]
+        return sensor
+    }
+    func sensorSchema(id: String) async throws -> SmartLifePlugSchema {
+        let controls: [SmartLifeSpecification] = [
+            .init(code: "temp_unit_convert", type: "Enum", values: #"{"range":["c","f"]}"#),
+            .init(code: "temp_correction", type: "Integer", values: #"{"min":-50,"max":50,"step":1,"scale":1,"unit":"°C"}"#),
+            .init(code: "alarm_switch", type: "Boolean")
+        ]
+        let fields = try await specifications(id: id)
+        return SmartLifePlugSchema(status: fields + controls, functions: controls)
+    }
+    func sendSensor(id: String, command: SmartLifePlugCommand) async throws {
+        guard id == "previewSensor", let index = sensor.firstIndex(where: { $0.code == command.code }) else {
+            throw URLError(.unsupportedURL)
+        }
+        sensor[index] = .init(code: command.code, value: command.value)
     }
     func specifications(id: String) async throws -> [SmartLifeSpecification] {
         [.init(code: "va_temperature", values: #"{"scale":1,"unit":"℃"}"#),
-         .init(code: "va_humidity", values: #"{"scale":0,"unit":"%"}"#),
+         .init(code: "va_humidity", values: #"{"scale":1,"unit":"%"}"#),
          .init(code: "battery_percentage", values: #"{"scale":0,"unit":"%"}"#)]
     }
 }

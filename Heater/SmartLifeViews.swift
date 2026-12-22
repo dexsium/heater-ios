@@ -65,12 +65,15 @@ struct SmartLifeCards: View {
                                 if let issue = state.commandIssue ?? state.issue {
                                     Text(issue).font(.caption).foregroundStyle(smartAccent)
                                 }
-                            } else if let product = device.displayProductName, product != device.displayName {
+                            } else if !device.isClimateSensor, let product = device.displayProductName, product != device.displayName {
                                 Text(verbatim: product).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
                         Spacer(minLength: 0)
-                        if !device.isPlug {
+                        if device.isClimateSensor {
+                            SmartLifeSensorSummary(state: store.sensorState(device.id))
+                                .layoutPriority(1).padding(.trailing, 16)
+                        } else if !device.isPlug {
                             Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
                                 .padding(.trailing, 16)
                         }
@@ -85,6 +88,13 @@ struct SmartLifeCards: View {
                 }
             }
             .background { HeaterCardSurface() }
+            .task(id: phase == .active && store.checked != nil && device.isClimateSensor) {
+                guard device.isClimateSensor, phase == .active, store.checked != nil else { return }
+                while !Task.isCancelled {
+                    await store.readSensor(id: device.id)
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                }
+            }
             .task(id: phase == .active ? store.checked : nil) {
                 guard device.isPlug, store.checked != nil else { return }
                 while !Task.isCancelled && phase == .active {
@@ -104,6 +114,8 @@ struct SmartLifeDetail: View {
     var body: some View {
         if store.socket(deviceID) != nil {
             SmartLifePlugView(store: store, deviceID: deviceID)
+        } else if store.sensor(deviceID) != nil {
+            SmartLifeSensorView(store: store, deviceID: deviceID)
         } else {
             readingsPage
         }
@@ -255,7 +267,7 @@ struct SmartLifeSetup: View {
                 }
                 Button("Отмена", role: .cancel) {}
             } message: {
-                Text("Приложение остановит учёт, удалит серверные архивы розеток этого аккаунта, свои ключи и карточки Smart Life. В Smart Life устройства останутся. Для полного отзыва доступа отвяжите аккаунт в проекте Tuya.")
+                Text("Приложение остановит учёт, удалит серверные архивы розеток и датчиков этого аккаунта, свои ключи и карточки Smart Life. В Smart Life устройства останутся. Для полного отзыва доступа отвяжите аккаунт в проекте Tuya.")
             }
             .fullScreenCover(isPresented: $scanner) {
                 SmartLifeScanner { payload in
@@ -290,7 +302,7 @@ struct SmartLifeSetup: View {
             }.disabled(store.loading)
             if store.loading { ProgressView() }
         } footer: {
-            Text("Розетки автоматически подключаются к учёту на сервере «Отопителя». Ключ проекта хранится там в зашифрованном виде. Чтобы сменить аккаунт и отозвать доступ сервера, отключите Smart Life.")
+            Text("Розетки и датчики температуры и влажности автоматически передают показания в архив на сервере «Отопителя». Ключ проекта хранится там в зашифрованном виде. Чтобы сменить аккаунт и отозвать доступ сервера, отключите Smart Life.")
         }
         Section {
             if !store.hasArchives {
@@ -310,7 +322,7 @@ struct SmartLifeSetup: View {
                 Label("Сканировать QR с компьютера", systemImage: "qrcode.viewfinder")
             }.disabled(store.importing)
         } footer: {
-            Text("При импорте розеток ключ Tuya автоматически передаётся по HTTPS на сервер «Отопителя» для записи расхода при закрытом приложении.")
+            Text("Для записи показаний при закрытом приложении ключ проекта Tuya автоматически передаётся по HTTPS на сервер «Отопителя» при импорте розеток и датчиков температуры и влажности.")
         }
     }
 
@@ -382,7 +394,7 @@ struct SmartLifeSetup: View {
         Section {
             Label("Все устройства из Smart Life", systemImage: "square.grid.2x2")
                 .font(.headline)
-            Text("Каждое устройство появится своей карточкой на экране «Мои устройства». Показания и управление совместимыми розетками доступны без подключения к отопителю.")
+            Text("Каждое устройство появится своей карточкой на экране «Мои устройства». Просмотр показаний и настройка совместимых розеток и датчиков доступны без подключения к отопителю.")
             DisclosureGroup("Как получить доступ") {
                 Text("1. Откройте Tuya Developer на компьютере. Откройте Cloud → Create Cloud Project. В поле «Метод разработки» выберите «Умный дом» (Smart Home). Подключите IoT Core, управление авторизационными токенами и Smart Home Basic Service.")
                 Text("2. В проекте откройте Devices → Link App Account → Add App Account → Tuya App Account Authorization.")
@@ -441,7 +453,7 @@ struct SmartLifeSetup: View {
         } header: {
             Text("Доступ Tuya")
         } footer: {
-            Text("Выберите тот же центр, в котором видны устройства в All Devices. Используйте кнопку копирования Client Secret. Кнопка вставки заменяет всё поле. Ключи сохраняются в связке ключей iPhone. Для круглосуточного учёта розеток приложение автоматически передаёт ключ проекта по HTTPS на сервер «Отопителя». Там он хранится в зашифрованном виде. Ключ может давать доступ к управлению устройствами.")
+            Text("Выберите тот же центр, в котором видны устройства в All Devices. Используйте кнопку копирования Client Secret. Кнопка вставки заменяет всё поле. Ключи сохраняются в связке ключей iPhone. Для круглосуточной записи показаний розеток и датчиков температуры и влажности приложение автоматически передаёт ключ проекта по HTTPS на сервер «Отопителя». Там он хранится в зашифрованном виде. Ключ может давать доступ к управлению устройствами.")
         }.disabled(store.importing)
         Section {
             if store.importing { ProgressView("Получаем список…") }

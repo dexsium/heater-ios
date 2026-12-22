@@ -23,11 +23,11 @@ struct PlugPanel<Content: View>: View {
     }
 }
 
-private struct PlugLine: View {
+struct PlugLine: View {
     var body: some View { Divider().overlay(DashboardLayout.rule.opacity(0.55)) }
 }
 
-private struct PlugRow: View {
+struct PlugRow: View {
     let title: String
     var value: String = ""
     var arrow = false
@@ -136,7 +136,7 @@ struct SmartLifePlugView: View {
                 PlugIssue(state: state, listIssue: store.listError)
                 PlugHeading("Показания").padding(.top, 8)
                 meter(state, energy: store.energySnapshot(id: deviceID))
-                updateBar(state)
+                readingTime(state)
                 PlugHeading("Устройство").padding(.top, 6)
                 devicePanel(state)
                 NavigationLink {
@@ -204,9 +204,6 @@ struct SmartLifePlugView: View {
                 metric("Ток", value: state.meter("cur_current"))
             }.padding(.vertical, 6).fixedSize(horizontal: false, vertical: true)
             PlugLine()
-            PlugRow(title: "Последний интервал", value: state.meter("add_ele"), height: 32)
-                .accessibilityHint("Последний интервал учёта розетки")
-            PlugLine()
             Button { editTariff = true } label: {
                 PlugRow(title: daily == nil ? "Стоимость" : "Стоимость за сутки", value: price,
                         arrow: true, accent: energy.tariff == nil ? plugAmber : .white, height: 44)
@@ -238,25 +235,18 @@ struct SmartLifePlugView: View {
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 
-    private func updateBar(_ state: SmartLifePlugState) -> some View {
-        HStack {
+    private func readingTime(_ state: SmartLifePlugState) -> some View {
+        Group {
             if let when = state.received {
                 let time = when.formatted(.dateTime.hour().minute().second().locale(Locale(identifier: "ru_RU")))
                 Text("Получено в \(time)").monospacedDigit()
             } else {
                 Text(state.loading ? "Получаем показания…" : "Нет свежих данных")
             }
-            Spacer(minLength: 4)
-            Button { Task { await update(force: true) } } label: {
-                HStack(spacing: 8) {
-                    if state.loading && state.received == nil { ProgressView().controlSize(.small).tint(plugAmber) }
-                    else { Image(systemName: "arrow.clockwise").foregroundStyle(plugAmber) }
-                    Text("Обновить")
-                }.padding(.horizontal, 13).padding(.vertical, 4)
-                    .overlay { RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.8), lineWidth: 0.7) }
-                    .frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(state.loading || state.saving || store.loading)
-        }.font(.subheadline).padding(.horizontal, 8)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 8)
+        .padding(.top, 10)
     }
 
     private func devicePanel(_ state: SmartLifePlugState) -> some View {
@@ -372,38 +362,56 @@ struct SmartLifePlugInfo: View {
         let options = state.schema.options(for: code)
         let current = state.option(code)
         let text = current.map { label(for: $0, code: code) } ?? "Нет данных"
-        if !options.isEmpty && current != nil {
-            Menu {
-                ForEach(options, id: \.self) { option in
-                    Button {
-                        guard option != current, let command = state.command(for: code, value: .string(option)) else { return }
-                        Task { await store.applyPlug(id: deviceID, command: command) }
-                    } label: {
-                        if option == current { Label(label(for: option, code: code), systemImage: "checkmark") }
-                        else { Text(label(for: option, code: code)) }
-                    }
-                }
-            } label: {
-                PlugRow(title: title, value: text, height: 44)
-            }.buttonStyle(.plain).disabled(!store.canControlPlug(deviceID))
-                .accessibilityHint("Выберите значение")
+        if let current, !options.isEmpty {
+            settingMenu(title, code: code, current: current, options: options,
+                        name: { label(for: $0, code: code) }, value: SmartLifeValue.string)
         } else {
             PlugRow(title: title, value: text, accent: plugHint, height: 44)
         }
     }
 
     @ViewBuilder private func binary(_ title: String, code: String, state: SmartLifePlugState) -> some View {
-        if let current = state.flag(code), let command = state.command(for: code, value: .bool(!current)) {
-            Button {
-                Task { await store.applyPlug(id: deviceID, command: command) }
-            } label: {
-                PlugRow(title: title, value: current ? "Вкл." : "Выкл.", height: 44)
-            }
-            .buttonStyle(.plain).disabled(!store.canControlPlug(deviceID))
-            .accessibilityHint(current ? "Выключить" : "Включить")
+        if let current = state.flag(code), state.command(for: code, value: .bool(true)) != nil {
+            settingMenu(title, code: code, current: current, options: [true, false],
+                        name: { $0 ? "Вкл." : "Выкл." }, value: SmartLifeValue.bool)
         } else {
             PlugRow(title: title, value: state.reading(code), accent: plugHint, height: 44)
         }
+    }
+
+    private func settingMenu<Choice: Hashable>(
+        _ title: String, code: String, current: Choice, options: [Choice],
+        name: @escaping (Choice) -> String, value: @escaping (Choice) -> SmartLifeValue
+    ) -> some View {
+        Menu {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    guard option != current else { return }
+                    let target = value(option)
+                    Task {
+                        let latest = store.plugState(deviceID)
+                        guard store.canControlPlug(deviceID), latest.value(code) == value(current),
+                              let command = latest.command(for: code, value: target) else { return }
+                        await store.applyPlug(id: deviceID, command: command)
+                    }
+                } label: {
+                    if option == current { Label(name(option), systemImage: "checkmark") }
+                    else { Text(name(option)) }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                PlugRow(title: title, value: name(current), height: 44)
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                    .foregroundStyle(plugHint).accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canControlPlug(deviceID))
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(name(current)))
+        .accessibilityHint("Открывает список вариантов")
     }
 }
 

@@ -397,13 +397,14 @@ final class SmartLifePlugStoreTests: XCTestCase {
         XCTAssertEqual(store.energySnapshot(id: "left").dayTotal("20250303"), 0.01)
     }
 
-    @MainActor func testAutoRegistersImportedSocketOnlyOnceAndRetainsControls() async throws {
+    @MainActor func testAutoRegistersPlugAndClimateSensorOnceAndRetainsControls() async throws {
         let suite = "test.plug.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let client = PlugTestClient()
         client.list = Array(client.list.prefix(1)) + [
-            .init(id: "sensor", name: "Датчик", category: "wsdcg", online: true, productName: nil, status: [])
+            .init(id: "sensor", name: "Датчик", category: "wsdcg", online: true, productName: nil, status: []),
+            .init(id: "door", name: "Дверь", category: "mcs", online: true, productName: nil, status: [])
         ]
         let store = SmartLifeStore(vault: PlugTestVault()) { _ in client }
         store.plugDefaults = defaults
@@ -417,15 +418,78 @@ final class SmartLifePlugStoreTests: XCTestCase {
         await store.registration?.value
         await store.refresh(force: true)
         await store.registration?.value
-        XCTAssertEqual(sent.compactMap { $0.tuya?.deviceID }, ["left"])
+        XCTAssertEqual(sent.compactMap { $0.tuya?.deviceID }, ["left", "sensor"])
+        XCTAssertEqual(sent.filter { $0.climate }.compactMap { $0.tuya?.deviceID }, ["sensor"])
         XCTAssertTrue(store.energySnapshot(id: "left").background)
-        XCTAssertFalse(store.archives("sensor"))
+        XCTAssertTrue(store.archives("sensor"))
+        XCTAssertTrue(store.sensorArchives["sensor"]?.background == true)
+        XCTAssertFalse(store.archives("door"))
+        XCTAssertNil(store.energy["sensor"])
         await store.liveRead(id: "left")
         XCTAssertTrue(store.canControlPlug("left"))
         XCTAssertNotNil(store.plugState("left").toggle)
         XCTAssertTrue(client.commands.isEmpty)
         try await store.forgetArchives()
         XCTAssertTrue(store.disconnect())
+    }
+
+    func testClimateRequestsCarryOnlyTheSelectedMeasurementFields() throws {
+        let sample = PlugArchiveRequest(.sample, account: account, id: "room", year: 2026,
+            allowBackground: true, climate: true, temperature: -4.9, humidity: nil)
+        let fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sample)) as? [String: Any]
+        XCTAssertEqual(fields?["kind"] as? String, "climate")
+        XCTAssertEqual(fields?["temperature"] as? Double, -4.9)
+        XCTAssertTrue(fields?["humidity"] is NSNull)
+        for key in ["watts", "increment", "tuya", "endingAt"] { XCTAssertNil(fields?[key]) }
+        let plug = PlugArchiveRequest(.history, account: account, id: "plug", year: 2026)
+        let legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plug)) as? [String: Any]
+        XCTAssertNil(legacy?["kind"])
+        XCTAssertEqual(plug.scope, sample.scope)
+        XCTAssertNotEqual(plug.meter, sample.meter)
+    }
+
+    @MainActor func testSensorDayFiltersByDateKeepsGapsAndSeparatesDevices() async throws {
+        let suite = "test.sensor.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = PlugTestClient()
+        client.list = ["room", "other"].map {
+            SmartLifeDevice(id: $0, name: "Датчик", category: "wsdcgq", online: true, productName: nil, status: [])
+        }
+        let store = SmartLifeStore(vault: PlugTestVault()) { _ in client }
+        store.plugDefaults = defaults
+        var sent = [PlugArchiveRequest]()
+        let end = 1_700_000_000
+        store.archiveClient = PlugArchiveClient { request in
+            sent.append(request)
+            var reply = PlugArchiveResponse(enabled: true, background: true, days: [:], seconds: [:], code: nil)
+            reply.points = [
+                SensorArchivePoint(at: end - 86_400, temperature: 99, humidity: 1),
+                SensorArchivePoint(at: end, temperature: -2, humidity: 40),
+                SensorArchivePoint(at: end - 200, temperature: nil, humidity: nil),
+                SensorArchivePoint(at: end - 300, temperature: 0, humidity: 0),
+                SensorArchivePoint(at: end + 1, temperature: 99, humidity: 100)
+            ]
+            return reply
+        }
+        _ = await store.connect(account)
+        await store.syncArchive(id: "room", action: .enable, background: true)
+        let date = Date(timeIntervalSince1970: TimeInterval(end))
+        let report = await store.sensorHistory(id: "room", endingAt: date, startingAt: date.addingTimeInterval(-86_399))
+        XCTAssertEqual(sent.last?.endingAt, end)
+        XCTAssertNil(sent.last?.tuya)
+        XCTAssertTrue(report.background)
+        XCTAssertEqual(report.points.map(\.at), [end - 300, end - 200, end])
+        XCTAssertEqual(report.points.map(\.temperature), [0, nil, -2])
+        XCTAssertEqual(report.points.map(\.humidity), [0, nil, 40])
+        let other = await store.sensorHistory(id: "other", endingAt: date)
+        XCTAssertTrue(other.points.isEmpty)
+        XCTAssertEqual(sent.count, 2)
+        _ = await store.sensorHistory(id: "room", endingAt: date, startingAt: date.addingTimeInterval(-89_999))
+        XCTAssertEqual(sent.suffix(2).compactMap(\.endingAt), [end, end - 86_401])
+        try await store.forgetArchives()
+        XCTAssertTrue(store.sensorArchives.isEmpty)
+        XCTAssertFalse(store.hasArchives)
     }
 
     func testKnownOfflineIsExplicitGapNotZero() throws {

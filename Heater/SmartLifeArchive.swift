@@ -9,6 +9,7 @@ struct PlugArchiveResponse: Decodable, Sendable {
     let code: Int?
     var lastAt: Int? = nil
     var watts: Double? = nil
+    var points: [SensorArchivePoint]? = nil
 }
 
 enum PlugArchiveError: LocalizedError {
@@ -35,7 +36,14 @@ struct PlugArchiveRequest: Encodable, Sendable {
     let watts: Double?
     let increment: Double?
 
-    private enum CodingKeys: String, CodingKey { case scope, meter, year, action, tuya, watts, increment }
+    let climate: Bool
+    let endingAt: Int?
+    let temperature: Double?
+    let humidity: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case scope, meter, year, action, tuya, watts, increment, kind, endingAt, temperature, humidity
+    }
     func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(scope, forKey: .scope)
@@ -43,7 +51,14 @@ struct PlugArchiveRequest: Encodable, Sendable {
         try fields.encode(year, forKey: .year)
         try fields.encode(action, forKey: .action)
         try fields.encodeIfPresent(tuya, forKey: .tuya)
-        if action == .sample {
+        if climate {
+            try fields.encode("climate", forKey: .kind)
+            try fields.encodeIfPresent(endingAt, forKey: .endingAt)
+            if action == .sample {
+                try fields.encode(temperature, forKey: .temperature)
+                try fields.encode(humidity, forKey: .humidity)
+            }
+        } else if action == .sample {
             try fields.encode(watts, forKey: .watts)
             try fields.encodeIfPresent(increment, forKey: .increment)
         }
@@ -54,7 +69,12 @@ struct PlugArchiveRequest: Encodable, Sendable {
     }
 
     init(_ action: Action, account: SmartLifeAccount, id: String, year: Int,
-         allowBackground: Bool = false, watts: Double? = nil, increment: Double? = nil) {
+         allowBackground: Bool = false, watts: Double? = nil, increment: Double? = nil,
+         climate: Bool = false, endingAt: Date? = nil, temperature: Double? = nil, humidity: Double? = nil) {
+        self.climate = climate
+        self.endingAt = climate && action == .history ? endingAt.map { Int($0.timeIntervalSince1970) } : nil
+        self.temperature = climate && action == .sample ? temperature : nil
+        self.humidity = climate && action == .sample ? humidity : nil
         self.action = action
         self.year = year
         scope = Self.digest([account.region.rawValue, account.clientID, account.uid].joined(separator: "/"))
@@ -94,7 +114,7 @@ struct PlugArchiveClient {
         message.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         message.httpBody = try JSONEncoder().encode(request)
         let (data, response) = try await archiveSession.data(for: message)
-        guard let http = response as? HTTPURLResponse, http.url == endpoint, data.count < 150000 else {
+        guard let http = response as? HTTPURLResponse, http.url == endpoint, data.count < (request.climate ? 250000 : 150000) else {
             throw PlugArchiveError.unavailable
         }
         if http.statusCode == 422, let fields = try? JSONDecoder().decode([String:Int].self, from: data),
@@ -154,30 +174,31 @@ extension SmartLifeStore {
     func startMetering() {
         guard automaticMetering, let token = plugNamespace, let account = plugAccount,
               !archiveChanges.contains("*"), registration == nil else { return }
-        let ids = devices.filter(\.isPlug).map(\.id)
+        let ids = devices.filter { $0.isPlug || $0.isClimateSensor }.map(\.id)
         guard !ids.isEmpty else { return }
         registration = Task { [weak self] in
             defer { if self?.plugNamespace == token { self?.registration = nil } }
             var previousActivation: Date?
             for id in ids {
                 guard let self, self.plugNamespace == token, self.plugAccount == account, !Task.isCancelled else { return }
-                if self.socket(id) == nil { continue }
-                if let checked = self.energy[id]?.serverChecked,
-                   self.energy[id]?.background == true, Date().timeIntervalSince(checked) < 120 { continue }
+                let climate = self.sensor(id) != nil
+                if !climate && self.socket(id) == nil { continue }
+                let checked = climate ? self.sensorArchives[id]?.checked : self.energy[id]?.serverChecked
+                if let checked, self.hasBackgroundReader(id), Date().timeIntervalSince(checked) < 120 { continue }
                 if self.archives(id) {
                     await self.syncArchive(id: id, action: .history)
                     guard self.plugNamespace == token, !Task.isCancelled else { return }
-                    if self.energy[id]?.background == true { continue }
+                    if self.hasBackgroundReader(id) { continue }
                 }
                 if let retry = self.registrationRetry[id], retry > Date() { continue }
                 if let previousActivation, Date().timeIntervalSince(previousActivation) < 3.2 {
                     do { try await Task.sleep(for: .milliseconds(3300)) } catch { return }
                 }
-                guard self.plugNamespace == token, self.socket(id) != nil, !Task.isCancelled else { return }
+                guard self.plugNamespace == token, self.socket(id) != nil || self.sensor(id) != nil, !Task.isCancelled else { return }
                 await self.syncArchive(id: id, action: .enable, background: true)
                 previousActivation = Date()
                 guard self.plugNamespace == token, !Task.isCancelled else { return }
-                if self.energy[id]?.background == true {
+                if self.hasBackgroundReader(id) {
                     self.registrationRetry[id] = nil
                 } else {
                     self.registrationRetry[id] = Date().addingTimeInterval(600)
@@ -193,6 +214,10 @@ extension SmartLifeStore {
         }
     }
 
+    private func hasBackgroundReader(_ id: String) -> Bool {
+        sensor(id) != nil ? sensorArchives[id]?.background == true : energy[id]?.background == true
+    }
+
     func forgetArchives() async throws {
         guard let account = plugAccount else { return }
         registration?.cancel()
@@ -206,22 +231,33 @@ extension SmartLifeStore {
         guard token == plugNamespace else { return }
         plugDefaults.removeObject(forKey: archiveKey(account))
         archiveTickets.removeAll()
+        sensorArchives.removeAll()
+        recentSensorPoints.removeAll()
         energy.removeAll()
     }
 
     func syncArchive(id: String, action: PlugArchiveRequest.Action, date: Date = Date(),
                      background: Bool = false) async {
-        guard let account = plugAccount, let token = plugNamespace, socket(id) != nil,
+        let climate = sensor(id) != nil
+        guard let account = plugAccount, let token = plugNamespace, climate || socket(id) != nil,
               !archiveChanges.contains("*"), !archiveChanges.contains(id), action != .forget else { return }
         let changing = action == .enable || action == .disable
         if !changing && !archives(id) { return }
         if action == .sample && archiveTickets[id] != nil { return }
         let stamp = UUID()
-        let watts = liveWatts(id)
-        if action == .sample && watts == nil && !(checked != nil && listError == nil && socket(id)?.online == false) { return }
-        let request = PlugArchiveRequest(action, account: account, id: id,
-            year: SmartLifeEnergySnapshot.calendar.component(.year, from: date),
-            allowBackground: background, watts: watts, increment: plugState(id).incrementKWh)
+        let request: PlugArchiveRequest
+        let year = SmartLifeEnergySnapshot.calendar.component(.year, from: date)
+        if climate {
+            let point = action == .sample ? currentSensorPoint(id) : nil
+            if action == .sample && point == nil { return }
+            request = PlugArchiveRequest(action, account: account, id: id, year: year,
+                allowBackground: background, climate: true, temperature: point?.temperature, humidity: point?.humidity)
+        } else {
+            let watts = liveWatts(id)
+            if action == .sample && watts == nil && !(checked != nil && listError == nil && socket(id)?.online == false) { return }
+            request = PlugArchiveRequest(action, account: account, id: id, year: year,
+                allowBackground: background, watts: watts, increment: plugState(id).incrementKWh)
+        }
         if changing { archiveChanges.insert(id) }
         archiveTickets[id] = stamp
         defer {
@@ -236,9 +272,16 @@ extension SmartLifeStore {
         do {
             let response = try await archiveClient.send(request)
             guard token == plugNamespace, archiveTickets[id] == stamp else { return }
-            var snapshot = energySnapshot(id: id)
             if !response.enabled {
                 plugDefaults.set(Array(meters(account).subtracting([request.meter])), forKey: archiveKey(account))
+            }
+            if climate {
+                guard sensor(id) != nil else { return }
+                sensorArchives[id] = SensorArchiveStatus(response)
+                return
+            }
+            var snapshot = energySnapshot(id: id)
+            if !response.enabled {
                 let local = localMeter(id: id)?.history()
                 snapshot.estimates = local?.days ?? [:]
                 snapshot.coverage = local?.seconds ?? [:]
@@ -261,6 +304,15 @@ extension SmartLifeStore {
             energy[id] = snapshot
         } catch {
             guard token == plugNamespace, archiveTickets[id] == stamp, !Task.isCancelled else { return }
+            if climate {
+                guard sensor(id) != nil else { return }
+                if case PlugArchiveError.rejected = error, sensorArchives[id]?.enabled != true {
+                    plugDefaults.set(Array(meters(account).subtracting([request.meter])), forKey: archiveKey(account))
+                }
+                sensorArchives[id, default: SensorArchiveStatus()].issue =
+                    (error as? PlugArchiveError)?.errorDescription ?? PlugArchiveError.unavailable.errorDescription
+                return
+            }
             var snapshot = energySnapshot(id: id)
             if case PlugArchiveError.rejected = error, !snapshot.serverEnabled {
                 plugDefaults.set(Array(meters(account).subtracting([request.meter])), forKey: archiveKey(account))

@@ -11,6 +11,7 @@ actor SmartLifeAPI: SmartLifeServing {
     private var listRequest: Task<[SmartLifeDevice], Error>?
     private var linkedIDs: Set<String>?
     private var plugs = [String: Bool]()
+    private var sensors = [String: Bool]()
     private var plugSchemas = [String: SmartLifePlugSchema]()
     private var schemaRequests = [String: Task<SmartLifePlugSchema, Error>]()
     private var catalogRevision = UUID()
@@ -42,6 +43,7 @@ actor SmartLifeAPI: SmartLifeServing {
         if let listRequest { return try await listRequest.value }
         linkedIDs = nil
         plugs.removeAll()
+        sensors.removeAll()
         plugSchemas.removeAll()
         catalogRevision = UUID()
         for request in schemaRequests.values { request.cancel() }
@@ -76,8 +78,9 @@ actor SmartLifeAPI: SmartLifeServing {
         }
         try Task.checkCancellation()
         linkedIDs = Set(devices.map(\.id))
-        for device in devices where device.category.lowercased() == "cz" {
-            plugs[device.id] = device.online == true
+        for device in devices {
+            if device.isPlug { plugs[device.id] = device.online == true }
+            if device.isClimateSensor { sensors[device.id] = device.online == true }
         }
         return devices
     }
@@ -134,9 +137,17 @@ actor SmartLifeAPI: SmartLifeServing {
     }
 
     func plugSchema(id: String) async throws -> SmartLifePlugSchema {
+        try await controlSchema(id: id, sensor: false)
+    }
+
+    func sensorSchema(id: String) async throws -> SmartLifePlugSchema {
+        try await controlSchema(id: id, sensor: true)
+    }
+
+    private func controlSchema(id: String, sensor: Bool) async throws -> SmartLifePlugSchema {
         try Task.checkCancellation()
         try await requireLinked(id)
-        guard plugs[id] != nil else { throw Failure.notLinked }
+        guard (sensor ? sensors[id] : plugs[id]) != nil else { throw Failure.notLinked }
         if let schema = plugSchemas[id] { return schema }
         // The dashboard and the energy graph can request the same metadata together.
         if let request = schemaRequests[id] { return try await request.value }
@@ -163,18 +174,27 @@ actor SmartLifeAPI: SmartLifeServing {
     }
 
     func sendPlug(id: String, command: SmartLifePlugCommand) async throws {
+        try await sendControl(id: id, command: command, sensor: false)
+    }
+
+    func sendSensor(id: String, command: SmartLifePlugCommand) async throws {
+        try await sendControl(id: id, command: command, sensor: true)
+    }
+
+    private func sendControl(id: String, command: SmartLifePlugCommand, sensor: Bool) async throws {
         try await requireLinked(id)
-        guard plugs[id] == true else { throw Failure.offline }
+        guard (sensor ? sensors[id] : plugs[id]) == true else { throw Failure.offline }
         guard pendingWrites.insert(id).inserted else { throw Failure.pending }
         defer { pendingWrites.remove(id) }
-        let schema = try await plugSchema(id: id)
-        guard schema.allows(command) else { throw Failure.unsupported }
+        let schema = try await controlSchema(id: id, sensor: sensor)
+        let allowed = sensor ? schema.allowsSensor(command) : schema.allows(command)
+        guard allowed else { throw Failure.unsupported }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let body = try encoder.encode(["commands": [command]])
         let access = try await accessToken()
         // A catalog refresh can remove this device while fetching the schema or token.
-        guard plugs[id] == true, plugSchemas[id] == schema else { throw Failure.offline }
+        guard (sensor ? sensors[id] : plugs[id]) == true, plugSchemas[id] == schema else { throw Failure.offline }
         let accepted: Bool
         do {
             // A timeout may happen after a relay changed state. Never replay a POST.
@@ -383,7 +403,7 @@ actor SmartLifeAPI: SmartLifeServing {
         case catalog = "Список IoT Core"
         case readings = "Показания"
         case schema = "Параметры устройства"
-        case command = "Управление розеткой"
+        case command = "Управление устройством"
         case statistics = "Расход энергии"
     }
 
@@ -409,11 +429,11 @@ actor SmartLifeAPI: SmartLifeServing {
             if code == 28841101 || code == 28841106 {
                 hint = stage == .statistics ? "К проекту Tuya не подключён архив расхода." : "К проекту Tuya не подключён этот API."
             } else if reason == .access && stage == .command {
-                hint = "Проверьте право управления этой розеткой в проекте Tuya."
+                hint = "Проверьте право управления устройством в проекте Tuya."
             } else if reason == .access && stage == .statistics {
                 hint = "Проверьте доступ проекта Tuya к статистике устройства."
             } else if stage == .command && reason == .expired {
-                hint = "Сеанс Tuya истёк. Обновите показания розетки."
+                hint = "Сеанс Tuya истёк. Обновите показания устройства."
             } else if stage == .command && [Failure.network, .incompatible, .invalidResponse].contains(reason) {
                 hint = Failure.unconfirmed.errorDescription ?? ""
             } else if reason == .access && stage == .token {
@@ -455,11 +475,11 @@ actor SmartLifeAPI: SmartLifeServing {
 
         var errorDescription: String? {
             switch self {
-            case .offline: return "Розетка недоступна. Обновите список устройств."
+            case .offline: return "Устройство недоступно. Обновите список устройств."
             case .pending: return "Дождитесь ответа на предыдущую команду."
-            case .unsupported: return "Эта настройка недоступна для данной розетки."
-            case .commandRefused: return "Tuya отклонила команду розетке."
-            case .unconfirmed: return "Не удалось подтвердить команду. Обновите показания и проверьте состояние розетки."
+            case .unsupported: return "Эта настройка недоступна для этого устройства."
+            case .commandRefused: return "Tuya отклонила команду устройству."
+            case .unconfirmed: return "Не удалось подтвердить команду. Обновите показания и проверьте состояние устройства."
             case .secret: return "Tuya отклонила Client Secret. Скопируйте его из Overview того же проекта."
             case .clientID: return "Tuya не распознала Client ID. Проверьте проект и центр данных."
             case .signature: return "Tuya отклонила подпись запроса. Проверьте, что Client ID и Client Secret скопированы из одного проекта."

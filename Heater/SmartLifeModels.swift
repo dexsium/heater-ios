@@ -98,6 +98,9 @@ enum SmartLifeRussian {
         "门磁": "Датчик открытия", "门磁传感器": "Датчик открытия", "人体传感器": "Датчик движения",
         "水浸传感器": "Датчик протечки", "烟雾报警器": "Датчик дыма", "网关": "Шлюз",
         "摄像头": "Камера", "智能灯泡": "Умная лампа", "智能灯": "Умный светильник",
+        "temperature humidity sensor": "Датчик температуры и влажности",
+        "temperature and humidity": "Температура и влажность",
+        "temperature & humidity": "Температура и влажность",
         "temperature and humidity sensor": "Датчик температуры и влажности",
         "temperature & humidity sensor": "Датчик температуры и влажности", "thermostat": "Термостат",
         "smart plug": "Умная розетка", "smart socket": "Умная розетка", "socket": "Розетка",
@@ -172,10 +175,18 @@ protocol SmartLifeServing: Sendable {
     func specifications(id: String) async throws -> [SmartLifeSpecification]
     func plugSchema(id: String) async throws -> SmartLifePlugSchema
     func sendPlug(id: String, command: SmartLifePlugCommand) async throws
+    func sensorSchema(id: String) async throws -> SmartLifePlugSchema
+    func sendSensor(id: String, command: SmartLifePlugCommand) async throws
     func plugEnergy(id: String, period: SmartLifeEnergyPeriod, start: String, end: String) async throws -> [String: Double]
 }
 
 extension SmartLifeServing {
+    func sensorSchema(id: String) async throws -> SmartLifePlugSchema {
+        SmartLifePlugSchema(status: try await specifications(id: id), functions: [])
+    }
+    func sendSensor(id: String, command: SmartLifePlugCommand) async throws {
+        throw URLError(.unsupportedURL)
+    }
     func plugSchema(id: String) async throws -> SmartLifePlugSchema {
         SmartLifePlugSchema(status: try await specifications(id: id), functions: [])
     }

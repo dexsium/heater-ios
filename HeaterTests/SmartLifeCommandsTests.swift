@@ -112,6 +112,31 @@ final class SmartLifeCommandsTests: XCTestCase {
         }
     }
 
+    func testSensorSettingsRequireAnOnlineSensorAndDeclaredFunctions() async throws {
+        let devices = #"""
+            {"success":true,"result":[{"id":"sense","category":"wsdcg","online":true},
+             {"id":"plug","category":"cz","online":true},{"id":"out","category":"wsdcgq","online":false}]}
+            """#
+        let fields = #"""
+            {"success":true,"result":{"status":[{"code":"alarm_switch","type":"Boolean"}],
+             "functions":[{"code":"alarm_switch","type":"Boolean"},{"code":"switch_1","type":"Boolean"}]}}
+            """#
+        let transport = PlugCommandTransport([token, devices, fields, #"{"success":true,"result":true}"#])
+        let client = api(transport)
+        let enable = SmartLifePlugCommand(code: "alarm_switch", value: .bool(true))
+        for (id, command) in [("out", enable), ("plug", enable), ("sense", off)] {
+            do {
+                try await client.sendSensor(id: id, command: command)
+                XCTFail("Forbidden change")
+            } catch {}
+        }
+        try await client.sendSensor(id: "sense", command: enable)
+        let requests = await transport.requests
+        XCTAssertEqual(requests.map(\.httpMethod), ["GET", "GET", "GET", "POST"])
+        XCTAssertEqual(requests.last?.url?.path, "/v1.0/iot-03/devices/sense/commands")
+        XCTAssertEqual(requests.last?.httpBody, Data(#"{"commands":[{"code":"alarm_switch","value":true}]}"#.utf8))
+    }
+
     func testOfflineUnlinkedNonSocketAndReadOnlyAreNeverCommanded() async {
         let devices = #"""
             {"success":true,"result":[{"id":"sensor","category":"wsdcg","online":true},
