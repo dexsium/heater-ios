@@ -32,6 +32,8 @@ targets:
         CFBundleLocalizations: [ru]
         CFBundleShortVersionString: '$(MARKETING_VERSION)'
         CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
+        # Reassess if app or linked libraries switch from system-only encryption.
+        ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Камера нужна для входа по одноразовому QR-коду и импорта настроек Smart Life. Снимки не сохраняются.
         NSLocationWhenInUseUsageDescription: Для погоды рядом с вами используем примерное местоположение iPhone, пока открыто приложение. Вместо этого можно выбрать город вручную.
         NSLocationDefaultAccuracyReduced: true
