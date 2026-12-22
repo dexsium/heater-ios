@@ -172,6 +172,11 @@ final class CloudClient {
                                  method: update == nil ? "GET" : "POST", body: data)
     }
 
+    func linkDiagnostics(deviceID: String) async throws -> LinkDiagnostics {
+        try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/link-diagnostics",
+                          method: "GET", body: nil, query: [URLQueryItem(name: "summary", value: "1")])
+    }
+
     func fuel(deviceID: String, change: FuelChange? = nil) async throws -> FuelReport {
         let data = try change.map { try JSONEncoder().encode($0) }
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/fuel",
@@ -196,9 +201,18 @@ final class CloudClient {
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/notices", method: "POST", body: body)
     }
 
-    func firmware(deviceID: String, install build: Int? = nil, attempt: String? = nil, live: Bool = false) async throws -> FirmwareInfo {
-        struct Install: Encodable { let build: Int; let attempt: String?; let live: Bool? }
-        let data = try build.map { try JSONEncoder().encode(Install(build: $0, attempt: attempt, live: live ? true : nil)) }
+    func firmware(deviceID: String, install build: Int? = nil, attempt: String? = nil,
+                  live: Bool = false, downloadOnly: Bool = false) async throws -> FirmwareInfo {
+        struct Install: Encodable {
+            let build: Int
+            let attempt: String?
+            let live, downloadOnly: Bool?
+        }
+        guard !live || !downloadOnly else { throw Failure.conflict }
+        let data = try build.map {
+            try JSONEncoder().encode(Install(build: $0, attempt: attempt, live: live ? true : nil,
+                                             downloadOnly: downloadOnly ? true : nil))
+        }
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/firmware",
                                  method: build == nil ? "GET" : "POST", body: data)
     }
@@ -289,7 +303,7 @@ final class CloudClient {
         if path.hasSuffix("/adjustment") || path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat") || path.hasSuffix("/fuel") || path.hasSuffix("/schedule"), response.statusCode == 409 { throw Failure.conflict }
         let limit = path.hasSuffix("/measurements") ? 524_288 :
             path.contains("/v1-recordings/") ? 1_500_000 :
-            (["/activity", "/schedule", "/diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
+            (["/activity", "/schedule", "/diagnostics", "/link-diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
         guard (200..<300).contains(response.statusCode), data.count <= limit else {
             throw Failure.response
         }

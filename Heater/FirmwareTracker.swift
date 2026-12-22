@@ -127,6 +127,13 @@ struct FirmwareNotice: Codable, Identifiable {
             }
             return
         }
+        // A stored image is a terminal result, but only a verified boot is an installation.
+        if state.phase == "downloaded", let watch, state.attempt == watch.attempt,
+           state.target == nil || state.target == watch.target {
+            journal.watches.removeValue(forKey: id)
+            save()
+            return
+        }
         if let target = state.target ?? watch?.target, let attempt = state.attempt ?? watch?.attempt {
             if state.confirmedInstallation, (watch == nil || watch?.target == target), state.installed == target {
                 finish(id, attempt: attempt, target: target, failure: nil)
@@ -222,10 +229,11 @@ struct FirmwareNotice: Codable, Identifiable {
         return message
     }
 
-    func install(_ release: FirmwareInfo.Release, on device: SavedDevice, store: HeaterStore, live: Bool = false) async {
+    func install(_ proposal: FirmwareInfo.Proposal, on device: SavedDevice, store: HeaterStore) async {
         let id = device.id
+        let release = proposal.release
         guard !device.isSecond, !pending(id), !submitting.contains(id) else { return }
-        guard errors[id] == nil, states[id]?.offer == release, live == (states[id]?.canInstallRunning == true) else {
+        guard errors[id] == nil, states[id]?.proposal == proposal else {
             errors[id] = "Условия установки изменились. Проверьте состояние пульта."
             checked[id] = nil
             return
@@ -238,7 +246,8 @@ struct FirmwareNotice: Codable, Identifiable {
         errors[id] = nil
         save()
         do {
-            let info = try await query(device, store: store, build: release.build, attempt: attempt, live: live)
+            let info = try await query(device, store: store, build: release.build, attempt: attempt,
+                                       live: proposal.live, downloadOnly: proposal.downloadOnly)
             receive(info, for: id)
         } catch CloudClient.Failure.conflict {
             finish(id, attempt: attempt, target: release, failure: "conflict")
@@ -286,7 +295,8 @@ struct FirmwareNotice: Codable, Identifiable {
         #endif
     }
 
-    private func query(_ device: SavedDevice, store: HeaterStore, build: Int?, attempt: String?, live: Bool = false) async throws -> FirmwareInfo {
+    private func query(_ device: SavedDevice, store: HeaterStore, build: Int?, attempt: String?,
+                       live: Bool = false, downloadOnly: Bool = false) async throws -> FirmwareInfo {
         #if DEBUG
         if simulated {
             let target = FirmwareInfo.Release(version: "1.5.0", build: 6)
@@ -318,7 +328,8 @@ struct FirmwareNotice: Codable, Identifiable {
         guard let (client, identifier) = try store.cloudClient(for: device) else {
             throw URLError(.userAuthenticationRequired)
         }
-        var info = try await client.firmware(deviceID: identifier, install: build, attempt: attempt, live: live)
+        var info = try await client.firmware(deviceID: identifier, install: build, attempt: attempt,
+                                             live: live, downloadOnly: downloadOnly)
         if build == nil, info.newer != nil, info.reason == "busy", info.commandPending == nil, !info.installing {
             let status = try? await client.status(deviceID: identifier)
             info.commandPending = status?.commandPending

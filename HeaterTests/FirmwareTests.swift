@@ -131,6 +131,60 @@ final class FirmwareTests: XCTestCase {
         XCTAssertEqual(indicators.fan, .running)
     }
 
+    func testStagedDownloadNeedsExplicitPermissionAndCannotTurnIntoInstall() throws {
+        let json = #"{"installed":{"version":"1.20.0","build":47},"latest":{"version":"1.21.0","build":48},"phase":"idle","canInstall":false,"canDownload":true,"stagedOTA":true,"reason":"unsafe","detail":"radio_stale","progress":0}"#
+        var state = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))
+        let download = try XCTUnwrap(state.proposal)
+        XCTAssertTrue(download.downloadOnly)
+        XCTAssertFalse(download.live)
+        XCTAssertNil(state.offer)
+        state.commandPending = true
+        XCTAssertNil(state.proposal)
+        state.commandPending = false
+        state.stagedOTA = nil
+        XCTAssertNil(state.proposal)
+        let ready = FirmwareInfo(installed: state.installed, latest: state.latest, phase: "downloaded",
+                                 reason: nil, canInstall: true, progress: 0, stagedOTA: true, downloaded: true)
+        let install = try XCTUnwrap(ready.proposal)
+        XCTAssertNotEqual(download, install)
+        XCTAssertTrue(install.fromStorage)
+        XCTAssertFalse(install.downloadOnly)
+        XCTAssertFalse(ready.confirmedInstallation)
+        var lost = ready
+        lost.downloaded = false
+        XCTAssertNotEqual(lost.proposal, install)
+        XCTAssertFalse(lost.savedOnController)
+    }
+
+    @MainActor func testSavedImageEndsWatchWithoutAnnouncingInstallation() throws {
+        let suite = "firmware-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = UUID()
+        let current = FirmwareInfo.Release(version: "1.20.0", build: 47)
+        let next = FirmwareInfo.Release(version: "1.21.0", build: 48)
+        var sending = FirmwareInfo(installed: current, latest: next, phase: "sending", reason: nil,
+                                   canInstall: false, progress: 100, attempt: "transfer", target: next,
+                                   runningTransfer: true, stagedOTA: true, awaitingActivation: true)
+        XCTAssertTrue(sending.allowsStop)
+        XCTAssertTrue(sending.message.contains("30 секунд"))
+        FirmwareTracker(defaults: defaults).receive(sending, for: id)
+        sending.stagedOTA = nil
+        XCTAssertFalse(sending.allowsStop)
+        let tracker = FirmwareTracker(defaults: defaults)
+        XCTAssertTrue(tracker.pending(id))
+        let done = FirmwareInfo(installed: current, latest: next, phase: "downloaded", reason: "unsafe",
+                                canInstall: false, progress: 0, attempt: "transfer", target: next,
+                                detail: "radio_stale", stagedOTA: true, downloaded: true)
+        tracker.receive(done, for: id)
+        XCTAssertNil(tracker.notice)
+        XCTAssertFalse(tracker.pending(id))
+        XCTAssertFalse(FirmwareTracker(defaults: defaults).pending(id))
+        XCTAssertTrue(done.savedOnController)
+        XCTAssertNil(done.proposal)
+        XCTAssertFalse(done.allowsStop)
+    }
+
     func testRecoveryIsOfferedOnlyForAnUnconfirmedCommand() throws {
         let json = #"{"installed":{"version":"1.8.3","build":24},"latest":{"version":"1.8.4","build":25},"phase":"installed","reason":"busy","canInstall":false,"progress":0}"#
         var info = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))

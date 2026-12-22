@@ -428,7 +428,7 @@ struct DemoView: View {
                         online: context.date.timeIntervalSince(start) >= 5 ? start.addingTimeInterval(5) : nil)
                 }
                 FirmwareScreen(name: name, demo: true, info: info, error: nil, pending: info.installing,
-                               restart: restart, sending: false, refresh: {}, install: { _, _ in demoUpdateStarted = Date() })
+                               restart: restart, sending: false, refresh: {}, install: { _ in demoUpdateStarted = Date() })
             }
         } label: {
             Label("Обновление прошивки", systemImage: "arrow.down.circle")

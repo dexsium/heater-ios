@@ -29,6 +29,21 @@ final class FuelTests: XCTestCase {
         XCTAssertNil(try sample(current: "AUTO", serverRate: 200).currentRate)
     }
 
+    func testEventPreviewKeepsFiveNewestAndPreservesEarlierEvents() {
+        for count in [0, 1, 5, 6, 100] {
+            let events = (0..<count).reversed().map {
+                HeaterActivity.Event(id: $0, at: 1000, text: "Событие")
+            }
+            let activity = HeaterActivity(daily: nil, hours: nil, points: [], events: events,
+                                          jobs: [], seconds: 0, revision: 0)
+            let recent = activity.recentEvents.map(\.id)
+            let earlier = activity.earlierEvents.map(\.id)
+            XCTAssertEqual(recent.count, min(5, count))
+            XCTAssertEqual(recent + earlier, events.map(\.id))
+            XCTAssertEqual(activity.events.count, count)
+        }
+    }
+
     func testHoursRemainCompatibleWithLegacyHistory() throws {
         let old = Data(#"{"seconds":610,"revision":0,"points":[],"events":[],"jobs":[]}"#.utf8)
         let legacy = try JSONDecoder().decode(HeaterActivity.self, from: old)
@@ -83,6 +98,7 @@ final class FuelTests: XCTestCase {
         XCTAssertEqual(day.end, 1800050400)
         XCTAssertTrue(day.partial)
         XCTAssertEqual(day.starts, 1)
+        XCTAssertEqual(activity.hours?.starts, 8)
         XCTAssertEqual(day.gaps, 1)
         XCTAssertEqual(day.running, 3)
         XCTAssertEqual(day.journalSeconds, 4)

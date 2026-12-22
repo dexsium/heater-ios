@@ -21,6 +21,11 @@ struct FirmwareInfo: Decodable, Equatable {
     // Older relays return only the broad reason and require a separate status read.
     var commandPending: Bool? = nil
     var detail: String? = nil
+    var stagedOTA: Bool? = nil
+    var canDownload: Bool? = nil
+    var downloaded: Bool? = nil
+    var downloadOnly: Bool? = nil
+    var awaitingActivation: Bool? = nil
     var newer: Release? {
         guard let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
@@ -61,6 +66,29 @@ struct FirmwareInfo: Decodable, Equatable {
     }
     var transferPercent: Int { min(99, max(0, progress)) }
     var installing: Bool { phase == "sending" || phase == "rebooting" }
+    var allowsStop: Bool {
+        phase == "sending" && runningTransfer == true && (stagedOTA == true || progress < 99)
+    }
+    var savedOnController: Bool {
+        stagedOTA == true && downloaded == true && newer != nil && !installing && reason != "offline"
+    }
+    // Bind confirmation to the exact action and state the owner saw.
+    struct Proposal: Equatable {
+        let current, release: Release
+        let live, downloadOnly, fromStorage: Bool
+    }
+    var proposal: Proposal? {
+        guard let installed, let newer, commandPending != true,
+              ["idle", "failed", "installed", "downloaded"].contains(phase) else { return nil }
+        if canDownload == true {
+            guard stagedOTA == true, !canInstall, canInstallRunning != true,
+                  downloaded != true, reason != "offline", detail != "report_stale" else { return nil }
+            return Proposal(current: installed, release: newer, live: false, downloadOnly: true, fromStorage: false)
+        }
+        guard offer != nil else { return nil }
+        return Proposal(current: installed, release: newer, live: canInstallRunning == true,
+                        downloadOnly: false, fromStorage: savedOnController)
+    }
     var needsRecovery: Bool {
         newer != nil && !installing && reason == "busy" && commandPending == true &&
             (detail == nil || detail == "command")
@@ -72,13 +100,19 @@ struct FirmwareInfo: Decodable, Equatable {
         phase == "failed" ? Self.problem(failure ?? "interrupted") : nil
     }
     var offer: Release? {
-        guard canInstall || canInstallRunning == true, reason == nil, commandPending != true,
+        guard canInstall || canInstallRunning == true, reason == nil, commandPending != true, canDownload != true,
               detail == nil || (detail == "awaiting_main" && canInstallRunning == true),
-              ["idle", "failed", "installed"].contains(phase),
+              ["idle", "failed", "installed", "downloaded"].contains(phase),
               let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
     }
     var message: String {
+        if phase == "sending", awaitingActivation == true {
+            return "Файл проверен. Ждём свежего ответа отопителя до 30 секунд. Если ответа не будет, файл останется на пульте для ручной установки."
+        }
+        if phase == "sending", downloadOnly == true {
+            return "Скачиваем прошивку на пульт. Перезагрузки не будет."
+        }
         if phase == "sending", runningTransfer == true {
             return "Обогрев продолжается. До начала перезапуска можно прервать передачу кнопкой остановки отопителя."
         }
@@ -87,6 +121,12 @@ struct FirmwareInfo: Decodable, Equatable {
         if phase == "rebooting" { return "Пульт перезапускается. Ждём подтверждения новой версии." }
         if needsRecovery {
             return "Сервер ждёт подтверждения предыдущей команды. Если отопитель уже выключен или работает в штатном режиме, восстановите управление. Приложение сверит состояние без повтора команды."
+        }
+        if savedOnController && offer != nil {
+            return "Прошивка скачана и проверена. Для перезапуска пульта нажмите «Установить обновление»."
+        }
+        if proposal?.downloadOnly == true {
+            return "Можно скачать файл на пульт сейчас. Для установки потребуется отдельно подтвердить перезапуск, когда пульт проверит состояние отопителя."
         }
         switch detail {
         case "command": return "Пульт выполняет команду. Ждём подтверждения."

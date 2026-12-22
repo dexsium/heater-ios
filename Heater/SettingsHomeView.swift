@@ -307,7 +307,7 @@ private struct RadioDetailsView: View {
                         }
                     }
                 }
-                RadioReadings(status: latest, isLocal: isLocal)
+                RadioReadings(status: latest, isLocal: isLocal, device: device)
             }
         }.navigationTitle("Радиосвязь")
             .confirmationDialog("Привязать второй отопитель V1?", isPresented: $confirm, titleVisibility: .visible) {
@@ -413,7 +413,7 @@ private struct DiagnosticsView: View {
             }
             ControllerClimateDiagnostics(status: status)
             RadioReadings(status: needsLocalRadio ? localRadio ?? status : status,
-                          isLocal: needsLocalRadio && localRadio != nil)
+                          isLocal: needsLocalRadio && localRadio != nil, device: device)
         }.navigationTitle("Диагностика")
         .task(id: scenePhase) {
             // The dashboard is deselected during navigation. Keep this read-only

@@ -40,7 +40,8 @@ private struct FirmwareOverlay: View {
                     VStack(spacing: 20) {
                         FirmwareProgressPanel(info: info, pending: true, restart: updates.restart(id),
                                               disconnected: updates.errors[id] != nil)
-                        Text("Идёт обновление").font(.title.bold()).accessibilityIdentifier("resumedFirmwareTitle")
+                        Text(info.downloadOnly == true ? "Идёт загрузка" : "Идёт обновление")
+                            .font(.title.bold()).accessibilityIdentifier("resumedFirmwareTitle")
                         Text(store.devices.first { $0.id == id }?.name ?? "Отопитель")
                             .font(.title2.weight(.semibold))
                         if let target = info.target ?? info.latest {
@@ -106,10 +107,13 @@ struct FirmwareBadge: View {
         if ongoing {
             if updates.errors[deviceID] != nil { return "Уточняем ход обновления" }
             if info?.phase == "rebooting" { return "Пульт перезапускается" }
+            if info?.awaitingActivation == true { return "Ждём ответа отопителя" }
+            if let info, info.phase == "sending", info.downloadOnly == true { return "Загрузка · \(info.transferPercent) %" }
             if let info, info.phase == "sending" { return "Обновление · \(info.transferPercent) %" }
             return "Проверяем установку"
         }
         if info?.reason == "usb" { return "Обновление по USB" }
+        if updates.errors[deviceID] == nil, info?.savedOnController == true { return "Прошивка скачана на пульт" }
         return "Доступно обновление" + (info?.latest.map { " · \($0.version)" } ?? "")
     }
 }
@@ -129,7 +133,7 @@ struct FirmwareDevicePage: View {
                            error: updates.errors[deviceID], pending: updates.pending(deviceID),
                            restart: updates.restart(deviceID), sending: updates.submittingCommand(deviceID),
                            refresh: { await updates.refresh(device, store: store) },
-                           install: { release, live in await updates.install(release, on: device, store: store, live: live) },
+                           install: { proposal in await updates.install(proposal, on: device, store: store) },
                            restore: { await updates.restoreForUpdate(device, store: store) })
                 .task(id: scenePhase) {
                     if scenePhase == .active { await updates.refresh(device, store: store) }
@@ -176,10 +180,9 @@ struct FirmwareScreen: View {
     var restart: FirmwareRestart? = nil
     let sending: Bool
     let refresh: @MainActor () async -> Void
-    let install: @MainActor (FirmwareInfo.Release, Bool) async -> Void
+    let install: @MainActor (FirmwareInfo.Proposal) async -> Void
     var restore: (@MainActor () async -> String)? = nil
-    @State private var proposedLive = false
-    @State private var proposed: FirmwareInfo.Release?
+    @State private var proposed: FirmwareInfo.Proposal?
     @State private var confirm = false
     @State private var checking = false
     @State private var restoring = false
@@ -196,6 +199,13 @@ struct FirmwareScreen: View {
             Section(name) {
                 LabeledContent("Установлено", value: info?.installed?.label ?? "Нет данных")
                 LabeledContent("На сервере", value: info?.latest?.label ?? "Нет данных")
+                if error == nil, let info, info.savedOnController, let latest = info.latest {
+                    LabeledContent("Скачано на пульт", value: latest.label)
+                    if info.offer == nil {
+                        Text("Файл проверен. Автоматической установки не будет. Когда условия позволят, подтвердите установку вручную.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
             }
             Section {
                 if let error { Text(error).foregroundStyle(glow) }
@@ -203,7 +213,7 @@ struct FirmwareScreen: View {
                     if info?.canInstallRunning == true {
                         ProgressView("Ждём подтверждения режима отопителя…")
                     } else {
-                        ProgressView("Отправляем команду")
+                        ProgressView(info?.proposal?.downloadOnly == true ? "Запрашиваем загрузку" : "Отправляем команду")
                     }
                 } else if pending && info?.installing != true {
                     ProgressView("Проверяем состояние установки")
@@ -249,18 +259,23 @@ struct FirmwareScreen: View {
                     }.disabled(checking || sending || restoring)
                 }
                 if !pending, info?.newer != nil {
-                    Button("Установить обновление") {
-                        guard error == nil, !restoring, let release = info?.offer else { return }
+                    Button(info?.proposal?.downloadOnly == true ? "Скачать на пульт" : "Установить обновление") {
+                        guard error == nil, !restoring, let proposal = info?.proposal else { return }
                         offerChanged = false
-                        proposedLive = info?.canInstallRunning == true
-                        proposed = release
+                        proposed = proposal
                         confirm = true
-                    }.disabled(checking || sending || restoring || error != nil || info?.offer == nil)
+                    }.disabled(checking || sending || restoring || error != nil || info?.proposal == nil)
                 }
             } footer: {
-                Text(pending && info?.installing == true
-                    ? "Можно закрыть приложение. Пульт продолжит установку сам. Не отключайте питание до завершения обновления."
-                    : "Во время обновления не отключайте питание. Пульт проверит подпись и перезапустится. Wi-Fi и привязка сохранятся.")
+                if info?.stagedOTA == true {
+                    Text("Во время передачи и перезапуска не отключайте питание. После отключения питания файл может потребоваться скачать заново.")
+                } else if info?.installed?.build == 46, info?.newer != nil {
+                    Text("Пока на пульте сборка 46, для передачи прошивки нужны свежие ответы отопителя. Отдельная загрузка станет доступна после установки сборки 47.")
+                } else {
+                    Text(pending && info?.installing == true
+                        ? "Можно закрыть приложение. Пульт продолжит установку сам. Не отключайте питание до завершения обновления."
+                        : "Во время обновления не отключайте питание. Пульт проверит подпись и перезапустится. Wi-Fi и привязка сохранятся.")
+                }
             }
             if !pending, let failure = info?.previousFailure {
                 Section("Предыдущая попытка") {
@@ -271,22 +286,26 @@ struct FirmwareScreen: View {
         }
         .navigationTitle("Обновление прошивки")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Обновить пульт?", isPresented: $confirm, presenting: proposed) { release in
-            Button("Установить") {
-                let live = proposedLive
+        .alert(proposed?.downloadOnly == true ? "Скачать прошивку на пульт?" : "Обновить пульт?",
+               isPresented: $confirm, presenting: proposed) { proposal in
+            Button(proposal.downloadOnly ? "Скачать на пульт" : "Установить") {
                 guard error == nil, !pending, !restoring, !checking, !sending,
-                      release == info?.offer, live == (info?.canInstallRunning == true) else {
+                      proposal == info?.proposal else {
                     offerChanged = true
                     Task { await refresh() }
                     return
                 }
-                Task { await install(release, live) }
+                Task { await install(proposal) }
             }
             Button("Отмена", role: .cancel) {}
-        } message: { release in
-            Text(proposedLive
-                ? "Версия \(release.label). Пульт перезапустится без выключения отопителя. До восстановления связи управление с телефона будет недоступно. Оставьте штатный пульт под рукой."
-                : "Версия \(release.label). Во время установки управление будет недоступно. После начала передачи приложение можно закрыть.")
+        } message: { proposal in
+            if proposal.downloadOnly {
+                Text("Версия \(proposal.release.label). Пульт скачает и проверит файл без перезагрузки. Управление временно ограничено. Установку нужно будет подтвердить отдельно.")
+            } else {
+                Text(proposal.live
+                    ? "Версия \(proposal.release.label). Пульт перезапустится без выключения отопителя. До восстановления связи управление с телефона будет недоступно. Оставьте штатный пульт под рукой."
+                    : "Версия \(proposal.release.label). Во время установки управление будет недоступно. После начала передачи приложение можно закрыть.")
+            }
         }
         .refreshable { await refresh() }
     }
@@ -332,7 +351,9 @@ private struct FirmwareProgressPanel: View {
             }
         } else if pending, let info, info.phase == "sending" {
             VStack(spacing: 7) {
-                Text("Этап 1 из 2 · Передача").foregroundStyle(glow).font(.subheadline.weight(.semibold))
+                Text(info.awaitingActivation == true ? "Проверка перед перезапуском" :
+                     info.downloadOnly == true ? "Загрузка на пульт" : "Этап 1 из 2 · Передача")
+                    .foregroundStyle(glow).font(.subheadline.weight(.semibold))
                 FirmwareDial(phase: "sending", percent: info.transferPercent)
             }
         } else {

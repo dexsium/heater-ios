@@ -508,9 +508,9 @@ struct Dashboard: View {
     }
 
     private var canStopWhileUpdating: Bool {
-        guard let info = updates.states[deviceID], info.runningTransfer == true,
-              info.phase == "sending", info.progress < 99 else { return false }
-        return store.status?.fresh == true && store.status?.state == "RUNNING"
+        guard updates.states[deviceID]?.allowsStop == true, let status = store.status,
+              status.fresh, status.state == "RUNNING", let age = status.radioAgeMs else { return false }
+        return Double(age) + max(0, status.pulseAge) * 1000 < 10_000
     }
 
 }

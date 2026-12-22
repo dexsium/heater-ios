@@ -72,6 +72,10 @@ struct HeaterActivity: Decodable {
     let events: [Event]
     let jobs: [Job]
     let seconds, revision: Int
+
+    // The activity API returns newest IDs first, including events in the same second.
+    var recentEvents: ArraySlice<Event> { events.prefix(5) }
+    var earlierEvents: ArraySlice<Event> { events.dropFirst(recentEvents.count) }
 }
 
 struct ActivityView: View {
@@ -82,6 +86,7 @@ struct ActivityView: View {
     @State private var pinnedDay: Date?
     @State private var today = Date.now
     @State private var showLifetime = false
+    @State private var showEarlierEvents = false
     @State private var requestID: UUID?
     @State private var warning: String?
     @Environment(\.timeZone) private var timeZone
@@ -191,7 +196,7 @@ struct ActivityView: View {
                     meterDetails(hours)
                 }
             } else {
-                Text("Пока считаем по ответам на сервере. После установки прошивки 31 пульт будет накапливать время и без интернета.")
+                Text("Пока нет данных счётчика пульта. Моточасы рассчитаны по ответам, полученным сервером.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -214,7 +219,7 @@ struct ActivityView: View {
     }
 
     @ViewBuilder private func meterDetails(_ hours: HeaterActivity.Hours) -> some View {
-        LabeledContent("Запуски с прошивки 31", value: String(hours.starts))
+        LabeledContent("Запуски с начала учёта", value: String(hours.starts))
         if hours.legacy > 0 {
             LabeledContent("До перехода на счётчик пульта", value: FuelNumbers.duration(Double(hours.legacy)))
             LabeledContent("По счётчику пульта", value: HeaterActivity.Hours.clock(hours.measuredMilliseconds / 1000))
@@ -249,7 +254,7 @@ struct ActivityView: View {
                 }
             }
         } header: { Text("Работа по режимам") } footer: {
-            Text("Разбивка доступна с прошивки 31. В штатном AUTO пульт получает заданную температуру. При работе нашего климат-контроля учитываются подтверждённые ступени H1–H6.")
+            Text("В штатном AUTO пульт получает заданную температуру. При работе нашего климат-контроля учитываются подтверждённые ступени H1–H6.")
         }
         Section {
             phaseRow("Запуск", hours.milliseconds["START"] ?? 0, hours, .orange)
@@ -257,7 +262,7 @@ struct ActivityView: View {
             phaseRow("Работа", hours.runningMilliseconds, hours, .mint)
             phaseRow("Продувка", hours.milliseconds["PURGE"] ?? 0, hours, .cyan)
         } header: { Text("Время по этапам") } footer: {
-            Text("Каждый этап входит в моточасы один раз. Ожидание не учитывается. Разбивка ведётся с прошивки 31.")
+            Text("Каждый этап входит в моточасы один раз. Ожидание не учитывается.")
         }
     }
     private func phaseRow(_ title: String, _ ms: Int, _ hours: any ActivityTime, _ color: Color) -> some View {
@@ -275,15 +280,23 @@ struct ActivityView: View {
         }
         Section("События") {
             if data.events.isEmpty { Text("Пока нет событий").foregroundStyle(.secondary) }
-            ForEach(data.events) { event in
-                VStack(alignment: .leading) {
-                    Text(event.text)
-                    Text(Date(timeIntervalSince1970: Double(event.at)), format: .dateTime.day().month().hour().minute().second())
-                        .font(.caption).foregroundStyle(.secondary)
+            ForEach(data.recentEvents) { event in eventRow(event) }
+            if !data.earlierEvents.isEmpty {
+                DisclosureGroup("Предыдущие события (\(data.earlierEvents.count))", isExpanded: $showEarlierEvents) {
+                    ForEach(data.earlierEvents) { event in eventRow(event) }
                 }
             }
         }
     }
+    private func eventRow(_ event: HeaterActivity.Event) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(event.text)
+            Text(Date(timeIntervalSince1970: Double(event.at)), format: .dateTime.day().month().hour().minute().second())
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func graph(_ title: String, _ points: [HeaterActivity.Point], _ key: KeyPath<HeaterActivity.Point, Double?>) -> some View {
         VStack(alignment: .leading) {
             Text(title).font(.subheadline)

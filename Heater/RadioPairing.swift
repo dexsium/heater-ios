@@ -106,6 +106,7 @@ struct RadioProtocolPicker: View {
 struct RadioReadings: View {
     let status: HeaterStatus?
     var isLocal = false
+    var device: SavedDevice? = nil
     private var data: RadioDiagnostics? { status?.radio }
     var body: some View {
         Section("Радиосвязь с отопителем") {
@@ -134,10 +135,86 @@ struct RadioReadings: View {
                 LabeledContent("Сигнал Wi‑Fi", value: data.wifiSignal.map { "\($0) дБм" } ?? "Нет данных")
                 if let value = data.drops { LabeledContent("Обрывы Wi‑Fi", value: String(value)) }
                 if let value = data.recoveries { LabeledContent("Восстановления Wi‑Fi", value: String(value)) }
-                if let value = data.repairs { LabeledContent("Повторные подключения", value: String(value)) }
-                if let value = data.restarts { LabeledContent("Перезапуски связи с сервером", value: String(value)) }
-                if let code = data.reason, code > 0 { LabeledContent("Код последнего обрыва", value: String(code)) }
+                if let value = data.repairs { LabeledContent("Принудительные переподключения к Wi‑Fi", value: String(value)) }
+                if let value = data.restarts { LabeledContent("Перезапуски службы связи", value: String(value)) }
+                if let code = data.reason, code > 0 { LabeledContent("Код обрыва Wi‑Fi", value: String(code)) }
             }
+        }
+        if let device, device.validTarget, let server = device.cloudBaseURL, let id = device.cloudDeviceID {
+            ServerConnectionSection(device: device)
+                .id([device.id.uuidString, server, id])
+        }
+    }
+}
+
+private struct ServerConnectionSection: View {
+    @EnvironmentObject private var store: HeaterStore
+    @Environment(\.scenePhase) private var scene
+    let device: SavedDevice
+    @State private var report: LinkDiagnostics?
+    @State private var failed = false
+
+    var body: some View {
+        Section {
+            if let report, let counters = report.counters {
+                LabeledContent("Переподключения к серверу", value: String(counters.reconnects))
+                    .accessibilityIdentifier("serverReconnects")
+                LabeledContent("Неудачные попытки подключения", value: String(counters.dialFailures))
+                LabeledContent("Пропущенные ответы роутера", value: String(counters.gatewayMissed))
+                if let event = report.lastReconnect {
+                    LabeledContent("Причина последнего разрыва", value: event.cause)
+                    LabeledContent("Время восстановления", value: event.duration)
+                }
+                if let sample = report.latest {
+                    LabeledContent("Последний отчёт") {
+                        Text(sample.date, format: .dateTime.day().month().hour().minute().second())
+                    }
+                }
+                if report.stale {
+                    Label("Показаны последние сохранённые данные.", systemImage: "clock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } else if let build = report?.latest?.build, build < 46 {
+                Text("Для подробной диагностики связи нужна прошивка 46 или новее.")
+                    .foregroundStyle(.secondary)
+            } else if failed || report != nil {
+                Text("Нет данных о подключении пульта к серверу.").foregroundStyle(.secondary)
+            } else {
+                ProgressView("Получаем данные о связи")
+            }
+        } header: {
+            Text("Связь с сервером с момента включения")
+                .task(id: scene) { await observe() }
+        } footer: {
+            if report?.counters != nil {
+                Text("Соединение с сервером (WebSocket) может восстановиться без обрыва Wi‑Fi и перезапуска службы связи.")
+            }
+        }
+    }
+
+    @MainActor private func observe() async {
+        guard scene == .active else { return }
+        report = nil
+        failed = false
+        while !Task.isCancelled {
+            do {
+                guard let (client, id) = try store.cloudClient(for: device) else {
+                    failed = true
+                    return
+                }
+                let result = try await client.linkDiagnostics(deviceID: id)
+                guard !Task.isCancelled else { return }
+                report = result
+                failed = false
+                if let build = result.latest?.build, build < 46 { return }
+            } catch {
+                guard !Task.isCancelled else { return }
+                report = nil
+                failed = true
+                if case CloudClient.Failure.notFound = error { return }
+            }
+            do { try await Task.sleep(for: .seconds(failed ? 30 : 10)) }
+            catch { return }
         }
     }
 }
@@ -159,7 +236,8 @@ struct DeviceRadioReadings: View {
 
     var body: some View {
         RadioReadings(status: store.status?.radio != nil ? store.status : local ?? store.status,
-                      isLocal: local != nil && store.status?.radio == nil)
+                      isLocal: local != nil && store.status?.radio == nil,
+                      device: store.devices.first { $0.id == deviceID })
         .task(id: scenePhase) {
             guard scenePhase == .active else { local = nil; return }
             while !Task.isCancelled {
