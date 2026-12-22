@@ -324,7 +324,7 @@ final class CloudClient {
     }
 }
 
-private final class CloudNoRedirect: NSObject, URLSessionTaskDelegate {
+final class CloudNoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
@@ -357,14 +357,15 @@ enum CloudTokenStore {
             _ = SecItemAdd(item as CFDictionary, nil)
         }
     }
-    static func save(_ token: String, account: String) throws {
+    static func save(_ token: String, account: String, replaceExisting: Bool = true) throws {
         let data = Data(token.utf8)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         let attributes: [String: Any] = [kSecValueData as String: data,
                                          kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        // A transfer must never replace a key that appeared during the exchange.
+        let status = replaceExisting ? SecItemUpdate(query as CFDictionary, attributes as CFDictionary) : errSecItemNotFound
         if status == errSecItemNotFound {
             var item = query
             attributes.forEach { item[$0.key] = $0.value }

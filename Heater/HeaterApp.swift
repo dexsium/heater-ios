@@ -53,6 +53,9 @@ struct DeviceList: View {
     #endif
     @State private var restoring = false
     @State private var restoreMessage: String?
+    @State private var scanningAccount = false
+    @State private var transferCode: AccountTransferCode?
+    @State private var confirmTransfer = false
     @State private var visible = true
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
@@ -140,10 +143,14 @@ struct DeviceList: View {
                             }.accessibilityIdentifier("importSmartLife")
                         }
                         if store.devices.isEmpty {
-                            Button(restoring ? "Восстанавливаем…" : "Восстановить устройства") {
-                                Task { await restoreDevices() }
-                            }.disabled(restoring)
-                                .font(.footnote)
+                            if restoring {
+                                ProgressView("Восстанавливаем…")
+                            } else {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 16) { restoreActions }.fixedSize(horizontal: true, vertical: false)
+                                    VStack(spacing: 0) { restoreActions }
+                                }.font(.footnote)
+                            }
                         }
                         Text("Версия приложения \(Self.appVersion) · сборка \(Self.appBuild)")
                             .font(.footnote)
@@ -151,7 +158,7 @@ struct DeviceList: View {
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("appVersion")
-                    }.padding(.horizontal).padding(.bottom, 8).background(DashboardBackdrop.bottom)
+                    }.disabled(restoring).padding(.horizontal).padding(.bottom, 8).background(DashboardBackdrop.bottom)
                 }
                 .onAppear {
                     visible = true
@@ -196,26 +203,53 @@ struct DeviceList: View {
                 .sheet(isPresented: $addingHeater) { AddHeaterView() }
                 .sheet(isPresented: $smartSetup) { SmartLifeSetup(store: smart) }
                 .fullScreenCover(isPresented: $showingDemo) { DemoView() }
+                .fullScreenCover(isPresented: $scanningAccount, onDismiss: { confirmTransfer = transferCode != nil }) {
+                    QRScanner(purpose: .heaterAccount) { transferCode = AccountTransferCode($0) }
+                }
+                .alert("Войти по QR-коду?", isPresented: $confirmTransfer, presenting: transferCode) { code in
+                    Button("Войти") {
+                        transferCode = nil
+                        Task { await restoreDevices(using: code) }
+                    }
+                    Button("Отмена", role: .cancel) { transferCode = nil }
+                } message: { _ in
+                    Text("Этот iPhone получит доступ к управлению отопителями. Продолжайте, только если администратор выдал этот код лично вам.")
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { confirmTransfer = false; transferCode = nil }
+                }
                 .alert("Восстановление устройств", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
                     Button("Понятно") { restoreMessage = nil }
                 } message: { Text(restoreMessage ?? "") }
         }
     }
-    @MainActor private func restoreDevices() async {
-        guard !restoring else { return }
+    @ViewBuilder private var restoreActions: some View {
+        Button {
+            guard !restoring, store.devices.isEmpty else { return }
+            do {
+                try restoration.checkTransferAllowed()
+                scanningAccount = true
+            } catch { restoreMessage = ((error as? RestoreFailure) ?? .readKey).message }
+        } label: {
+            Label("Войти по QR-коду", systemImage: "qrcode.viewfinder").frame(minHeight: 44)
+        }.accessibilityIdentifier("signInByQR")
+        Button { Task { await restoreDevices() } } label: {
+            Text("Восстановить устройства").frame(minHeight: 44)
+        }
+    }
+
+    @MainActor private var restoration: DeviceRestoration {
+        DeviceRestoration(isEmpty: { store.devices.isEmpty }, restore: store.restoreCards)
+    }
+
+    @MainActor private func restoreDevices(using code: AccountTransferCode? = nil) async {
+        guard !restoring, store.devices.isEmpty else { return }
         restoring = true
         defer { restoring = false }
         do {
-            guard let token = try CloudTokenStore.load(account: CloudDefaults.address),
-                  let url = URL(string: CloudDefaults.address) else {
-                restoreMessage = "Ключ не найден. Проверьте ту же учётную запись Apple и связку ключей iCloud на обоих iPhone."
-                return
-            }
-            let client = try CloudClient(baseURL: url, ownerToken: token)
-            let remote = try await client.devices()
-            store.restoreCards(remote)
-            restoreMessage = remote.isEmpty ? "В этой учётной записи нет устройств." : "Устройства восстановлены. Их можно переименовать в настройках."
-        } catch { restoreMessage = "Не удалось восстановить устройства. Проверьте подключение к интернету и повторите." }
+            let found = try await restoration.run(using: code)
+            restoreMessage = found ? "Устройства восстановлены. Их можно переименовать в настройках." : "В этой учётной записи нет устройств."
+        } catch { restoreMessage = ((error as? RestoreFailure) ?? .devices).message }
     }
 }
 
