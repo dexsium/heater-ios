@@ -203,8 +203,12 @@ final class MaintenanceTests: XCTestCase {
         expectation(for: NSPredicate(format: "value == %@", "126 °C"), evaluatedWith: card)
         waitForExpectations(timeout: 10)
         capture("01-dashboard-before-refresh")
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.23))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 260)))
+        // The weather and history buttons move with the available height.
+        // Pull from the reading itself, clear of those controls on every phone.
+        XCTAssertTrue(card.isHittable)
+        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: 0, dy: min(260, app.frame.height * 0.36)))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         expectation(for: NSPredicate(format: "value == %@", "87 °C"), evaluatedWith: card)
         waitForExpectations(timeout: 12)
         capture("02-dashboard-after-refresh")
