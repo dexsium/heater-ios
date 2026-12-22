@@ -25,6 +25,13 @@ final class SmartLifeStore: ObservableObject {
     var plugClient: (any SmartLifeServing)? { service }
     var plugNamespace: UUID? { link?.namespace }
     var plugDefaults: UserDefaults = .standard
+    var plugAccount: SmartLifeAccount? { link?.account }
+    var archiveClient = PlugArchiveClient.live
+    var automaticMetering = false
+    var registration: Task<Void, Never>?
+    var registrationRetry = [String: Date]()
+    var archiveTickets = [String: UUID]()
+    @Published var archiveChanges = Set<String>()
 
     private let vault: any SmartLifeSaving
     private let makeClient: (SmartLifeAccount) -> any SmartLifeServing
@@ -83,7 +90,11 @@ final class SmartLifeStore: ObservableObject {
         guard !found.isEmpty else {
             return "Для этого UID нет устройств. Проверьте регион, привязку Smart Life и список All Devices в проекте Tuya."
         }
-        let next = SmartLifeLink(account: account, namespace: UUID())
+        guard archiveChanges.isEmpty else { return "Дождитесь настройки учёта расхода." }
+        if hasArchives && account != link?.account {
+            return "Для смены аккаунта сначала отключите Smart Life в приложении."
+        }
+        let next = SmartLifeLink(account: account, namespace: link?.account == account ? (link?.namespace ?? UUID()) : UUID())
         do { try vault.save(next) } catch { return Self.storageFailure }
         reset()
         link = next
@@ -99,6 +110,7 @@ final class SmartLifeStore: ObservableObject {
     }
 
     func disconnect() -> Bool {
+        guard !hasArchives && archiveChanges.isEmpty else { return false }
         do { try vault.forget() }
         catch { listError = Self.storageFailure; return false }
         cancelImport()
@@ -120,6 +132,10 @@ final class SmartLifeStore: ObservableObject {
         schemas.removeAll()
         plugs.removeAll()
         energy.removeAll()
+        registration?.cancel()
+        registration = nil
+        registrationRetry.removeAll()
+        archiveTickets.removeAll()
     }
 
     private func accept(_ newDevices: [SmartLifeDevice], for link: SmartLifeLink) {
@@ -133,6 +149,7 @@ final class SmartLifeStore: ObservableObject {
         let sockets = Set(cleaned.filter(\.isPlug).map(\.id))
         plugs = plugs.filter { sockets.contains($0.key) }
         energy = energy.filter { sockets.contains($0.key) }
+        archiveTickets = archiveTickets.filter { sockets.contains($0.key) || archiveChanges.contains($0.key) }
         if cleaned.map(\.id) != devices.map(\.id) ||
             zip(cleaned, devices).contains(where: {
                 $0.0.name != $0.1.name || $0.0.category != $0.1.category || $0.0.productName != $0.1.productName
@@ -142,6 +159,7 @@ final class SmartLifeStore: ObservableObject {
         devices = cleaned
         listError = nil
         checked = Date()
+        startMetering()
     }
 
     func refresh(force: Bool = false) async {

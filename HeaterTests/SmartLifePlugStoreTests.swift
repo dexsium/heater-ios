@@ -321,4 +321,117 @@ final class SmartLifePlugStoreTests: XCTestCase {
         XCTAssertNotNil(store.socket("right"))
         XCTAssertFalse(store.canControlPlug("left"))
     }
+
+    func testTariffBeforeEnergyAndFallbackDoNotDoubleBill() {
+        var energy = Snapshot()
+        let key = "20250303"
+        energy.tariff = 5
+        XCTAssertEqual(energy.priceText(day: key, watts: 1200), "6,00 ₽/ч")
+        XCTAssertEqual(energy.priceText(day: key, watts: nil), "5 ₽/кВт·ч")
+        energy.estimates[key] = 0.02
+        energy.coverage[key] = 60
+        XCTAssertEqual(energy.priceText(day: key, watts: 1200), "≈ 0,10 ₽")
+        XCTAssertEqual(energy.monthTotal(date(2025, 3, 3), today: date(2025, 3, 4)), 0.02)
+        XCTAssertNotNil(energy.estimateLabel("202503"))
+        energy.days[key] = 0
+        XCTAssertEqual(energy.priceText(day: key, watts: 1200), "0,00 ₽")
+        XCTAssertNil(energy.estimateLabel(key))
+        energy.months["202503"] = 0.5
+        XCTAssertNil(energy.estimateLabel("202503"))
+        XCTAssertEqual(energy.monthTotal(date(2025, 3, 3), today: date(2025, 3, 4)), 0.5)
+    }
+
+    func testCredentialsOnlyInBackgroundRegistration() throws {
+        for action in [PlugArchiveRequest.Action.history, .sample, .forget, .disable, .enable] {
+            let item = PlugArchiveRequest(action, account: account, id: "socket-id", year: 2026,
+                                          allowBackground: action != .enable, watts: 175, increment: 0.3)
+            let data = try JSONEncoder().encode(item)
+            let text = String(decoding: data, as: UTF8.self)
+            for value in ["secret", "demo", "socket-id", "clientID", "first"] {
+                XCTAssertFalse(text.contains(value))
+            }
+            XCTAssertEqual(item.meter.count, 64)
+            XCTAssertNotEqual(item.scope, PlugArchiveRequest(.history, account: other, id: "socket-id", year: 2026).scope)
+        }
+        let allowed = PlugArchiveRequest(.enable, account: account, id: "socket-id", year: 2026, allowBackground: true)
+        XCTAssertEqual(allowed.tuya?.deviceID, "socket-id")
+        XCTAssertEqual(allowed.tuya?.secret, account.secret)
+    }
+
+    @MainActor func testDisablingArchiveKeepsTariffAndLocalHistory() async throws {
+        let suite = "test.plug.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = PlugTestClient()
+        let store = SmartLifeStore(vault: PlugTestVault()) { _ in client }
+        store.plugDefaults = defaults
+        _ = await store.connect(account)
+        XCTAssertEqual(store.liveInterval("left"), 5)
+        await store.liveRead(id: "left")
+        await store.liveRead(id: "left")
+        XCTAssertEqual(client.reads, 1)
+        XCTAssertEqual(store.liveWatts("left"), 0)
+        XCTAssertTrue(store.setTariff(id: "left", text: "5,45"))
+        let stamp = date(2025, 3, 3)
+        let meter = try XCTUnwrap(store.localMeter(id: "left"))
+        defaults.removeObject(forKey: meter.key)
+        meter.sample(at: stamp, watts: 1200)
+        meter.sample(at: stamp.addingTimeInterval(30), watts: 1200)
+        var calls: [PlugArchiveRequest.Action] = []
+        store.archiveClient = PlugArchiveClient { request in
+            calls.append(request.action)
+            return PlugArchiveResponse(enabled: request.action != .disable, background: false,
+                                       days: ["20250303": 1.5], seconds: ["20250303": 3600], code: nil)
+        }
+        await store.syncArchive(id: "left", action: .history, date: stamp)
+        XCTAssertTrue(calls.isEmpty)
+        await store.syncArchive(id: "left", action: .enable, date: stamp)
+        await store.syncArchive(id: "left", action: .history, date: stamp)
+        XCTAssertTrue(store.archives("left"))
+        XCTAssertFalse(store.archives("right"))
+        XCTAssertEqual(store.energySnapshot(id: "left").dayTotal("20250303"), 1.5)
+        await store.syncArchive(id: "left", action: .disable, date: stamp)
+        XCTAssertEqual(calls, [.enable, .history, .disable])
+        XCTAssertFalse(store.archives("left"))
+        XCTAssertEqual(store.energySnapshot(id: "left").tariff, 5.45)
+        XCTAssertEqual(store.energySnapshot(id: "left").dayTotal("20250303"), 0.01)
+    }
+
+    @MainActor func testAutoRegistersImportedSocketOnlyOnceAndRetainsControls() async throws {
+        let suite = "test.plug.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = PlugTestClient()
+        client.list = Array(client.list.prefix(1)) + [
+            .init(id: "sensor", name: "Датчик", category: "wsdcg", online: true, productName: nil, status: [])
+        ]
+        let store = SmartLifeStore(vault: PlugTestVault()) { _ in client }
+        store.plugDefaults = defaults
+        store.automaticMetering = true
+        var sent = [PlugArchiveRequest]()
+        store.archiveClient = PlugArchiveClient { request in
+            sent.append(request)
+            return PlugArchiveResponse(enabled: true, background: true, days: [:], seconds: [:], code: nil)
+        }
+        _ = await store.connect(account)
+        await store.registration?.value
+        await store.refresh(force: true)
+        await store.registration?.value
+        XCTAssertEqual(sent.compactMap { $0.tuya?.deviceID }, ["left"])
+        XCTAssertTrue(store.energySnapshot(id: "left").background)
+        XCTAssertFalse(store.archives("sensor"))
+        await store.liveRead(id: "left")
+        XCTAssertTrue(store.canControlPlug("left"))
+        XCTAssertNotNil(store.plugState("left").toggle)
+        XCTAssertTrue(client.commands.isEmpty)
+        try await store.forgetArchives()
+        XCTAssertTrue(store.disconnect())
+    }
+
+    func testKnownOfflineIsExplicitGapNotZero() throws {
+        let item = PlugArchiveRequest(.sample, account: account, id: "socket", year: 2026)
+        let fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any]
+        XCTAssertTrue(fields?["watts"] is NSNull)
+        XCTAssertNil(fields?["tuya"])
+    }
 }

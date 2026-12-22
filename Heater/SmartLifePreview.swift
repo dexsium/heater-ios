@@ -8,7 +8,9 @@ extension SmartLifeStore {
             return SmartLifeStore(vault: SmartLifePreviewVault()) { _ in SmartLifePreviewClient() }
         }
         #endif
-        return SmartLifeStore()
+        let store = SmartLifeStore()
+        store.automaticMetering = true
+        return store
     }
 }
 

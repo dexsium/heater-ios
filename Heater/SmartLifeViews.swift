@@ -21,6 +21,7 @@ private struct SmartLifePresence: View {
 struct SmartLifeCards: View {
     @ObservedObject var store: SmartLifeStore
     let configure: () -> Void
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         if store.linked {
@@ -59,7 +60,7 @@ struct SmartLifeCards: View {
                             SmartLifePresence(device: device, stale: store.listError != nil || store.checked == nil)
                             if device.isPlug {
                                 let state = store.plugState(device.id)
-                                Text(verbatim: "Мощность · " + state.meter("cur_power"))
+                                Text(verbatim: "Мощность · " + store.powerLabel(device.id))
                                     .monospacedDigit().foregroundStyle(DashboardLayout.hint).font(.subheadline)
                                 if let issue = state.commandIssue ?? state.issue {
                                     Text(issue).font(.caption).foregroundStyle(smartAccent)
@@ -84,9 +85,12 @@ struct SmartLifeCards: View {
                 }
             }
             .background { HeaterCardSurface() }
-            .task(id: store.checked) {
+            .task(id: phase == .active ? store.checked : nil) {
                 guard device.isPlug, store.checked != nil else { return }
-                await store.readPlug(id: device.id)
+                while !Task.isCancelled && phase == .active {
+                    await store.liveRead(id: device.id)
+                    do { try await Task.sleep(for: .seconds(max(15, store.liveInterval(device.id)))) } catch { return }
+                }
             }
         }
     }
@@ -241,12 +245,17 @@ struct SmartLifeSetup: View {
             }
             .confirmationDialog("Отключить Smart Life на этом iPhone?", isPresented: $removing, titleVisibility: .visible) {
                 Button("Отключить", role: .destructive) {
-                    if store.disconnect() { dismiss() }
-                    else { failure = "Не удалось удалить доступ. Разблокируйте iPhone и повторите." }
+                    Task {
+                        do {
+                            try await store.forgetArchives()
+                            if store.disconnect() { dismiss() }
+                            else { failure = "Не удалось удалить доступ. Разблокируйте iPhone и повторите." }
+                        } catch { failure = "Не удалось отключить учёт на сервере. Проверьте интернет и повторите." }
+                    }
                 }
                 Button("Отмена", role: .cancel) {}
             } message: {
-                Text("Приложение удалит свои ключи и карточки Smart Life. В Smart Life устройства останутся. Для полного отзыва доступа отвяжите аккаунт в проекте Tuya.")
+                Text("Приложение остановит учёт, удалит серверные архивы розеток этого аккаунта, свои ключи и карточки Smart Life. В Smart Life устройства останутся. Для полного отзыва доступа отвяжите аккаунт в проекте Tuya.")
             }
             .fullScreenCover(isPresented: $scanner) {
                 SmartLifeScanner { payload in
@@ -281,10 +290,12 @@ struct SmartLifeSetup: View {
             }.disabled(store.loading)
             if store.loading { ProgressView() }
         } footer: {
-            Text("Новые устройства добавляются из Smart Life при синхронизации списка. Привязка к отопителю не требуется.")
+            Text("Розетки автоматически подключаются к учёту на сервере «Отопителя». Ключ проекта хранится там в зашифрованном виде. Чтобы сменить аккаунт и отозвать доступ сервера, отключите Smart Life.")
         }
         Section {
-            Button("Подключить другой аккаунт") { replacing = true }
+            if !store.hasArchives {
+                Button("Подключить другой аккаунт") { replacing = true }
+            }
             Button("Отключить Smart Life", role: .destructive) { removing = true }
         }
     }
@@ -299,7 +310,7 @@ struct SmartLifeSetup: View {
                 Label("Сканировать QR с компьютера", systemImage: "qrcode.viewfinder")
             }.disabled(store.importing)
         } footer: {
-            Text("Для окна переноса данных на компьютере. Сначала привяжите аккаунт на сайте Tuya через приложение Smart Life.")
+            Text("При импорте розеток ключ Tuya автоматически передаётся по HTTPS на сервер «Отопителя» для записи расхода при закрытом приложении.")
         }
     }
 
@@ -430,7 +441,7 @@ struct SmartLifeSetup: View {
         } header: {
             Text("Доступ Tuya")
         } footer: {
-            Text("Выберите тот же центр, в котором видны устройства в All Devices. Используйте кнопку копирования Client Secret. Кнопка вставки заменяет всё поле. Ключи сохраняются только в связке ключей этого iPhone. Запросы идут напрямую в Tuya.")
+            Text("Выберите тот же центр, в котором видны устройства в All Devices. Используйте кнопку копирования Client Secret. Кнопка вставки заменяет всё поле. Ключи сохраняются в связке ключей iPhone. Для круглосуточного учёта розеток приложение автоматически передаёт ключ проекта по HTTPS на сервер «Отопителя». Там он хранится в зашифрованном виде. Ключ может давать доступ к управлению устройствами.")
         }.disabled(store.importing)
         Section {
             if store.importing { ProgressView("Получаем список…") }

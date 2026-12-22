@@ -10,6 +10,45 @@ struct SmartLifeEnergySnapshot {
     var ticket = UUID()
     var monthChecked = [String: Date]()
     var yearChecked = [String: Date]()
+    var retryStatisticsAfter: Date?
+    var estimates = [String: Double]()
+    var coverage = [String: Int]()
+    var serverDates = Set<String>()
+    var serverIssue: String?
+    var serverChecked: Date?
+    var serverEnabled = false
+    var background = false
+    var serverLast: Date?
+    var serverHasPower = false
+
+    // A calendar bucket has exactly one source. A published Tuya total,
+    // including zero, replaces any estimate for the same period.
+    func dayTotal(_ key: String) -> Double? { days[key] ?? estimates[key] }
+
+    func estimateLabel(_ prefix: String) -> String? {
+        if prefix.count == 6 && months[prefix] != nil { return nil }
+        let matches = estimates.keys.filter { $0.hasPrefix(prefix) && days[$0] == nil }
+        guard !matches.isEmpty else { return nil }
+        let seconds = matches.reduce(0) { $0 + (coverage[$1] ?? 0) }
+        let span: String
+        if seconds < 60 { span = "\(seconds) с" }
+        else if seconds < 3600 { span = "\(seconds / 60) мин" }
+        else { span = "\(seconds / 3600) ч \(seconds / 60 % 60) мин" }
+        let origin = matches.allSatisfy { serverDates.contains($0) } ? "сервер" :
+            matches.allSatisfy { !serverDates.contains($0) } ? "iPhone" : "сервер и iPhone"
+        return "Оценка по мощности за \(span) · \(origin)"
+    }
+
+    func priceText(day: String, watts: Double?) -> String {
+        guard let tariff else { return "Задать тариф" }
+        if let total = dayTotal(day) {
+            return (days[day] == nil ? "≈ " : "") + Self.rubles(total * tariff)
+        }
+        // While waiting for two distinct samples a rate is meaningful,
+        // pretending to have already metered an entire day would not be.
+        if let watts { return Self.rubles(watts * tariff / 1000) + "/ч" }
+        return Self.format(tariff, max: 4) + " ₽/кВт·ч"
+    }
 
     static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -32,11 +71,16 @@ struct SmartLifeEnergySnapshot {
         guard let count = cal.range(of: .day, in: .month, for: month)?.count else { return nil }
         let last = key == current ? cal.component(.day, from: today) : count
         var sum = 0.0
+        var partial = false
+        var estimated = false
         for day in 1...last {
-            guard let value = days[key + String(format: "%02d", day)] else { return nil }
+            let date = key + String(format: "%02d", day)
+            guard let value = dayTotal(date) else { partial = true; continue }
+            if days[date] == nil { estimated = true }
             sum += value
         }
-        return sum
+        // A partial archive is always presented with the recorded duration.
+        return partial && !estimated ? nil : sum
     }
 
     static func parseTariff(_ text: String) -> Double? {

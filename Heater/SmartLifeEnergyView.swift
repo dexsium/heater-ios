@@ -28,7 +28,7 @@ struct SmartLifeEnergyView: View {
         let updated = byMonth ? snapshot.yearChecked[year] : snapshot.monthChecked[month]
         let hasReadings = byMonth ? snapshot.months.keys.contains { $0.hasPrefix(year) }
                                   : snapshot.days.keys.contains { $0.hasPrefix(month) }
-        let retry = !hasReadings || snapshot.issue != nil
+        let retry = (!hasReadings && !snapshot.estimates.keys.contains { $0.hasPrefix(byMonth ? year : month) }) || snapshot.issue != nil
         let dayKey = SmartLifeEnergySnapshot.key(today, period: .day)
         let requestID = phase == .active ? "\(deviceID)-\(month)-\(dayKey)" : ""
         ScrollView {
@@ -62,7 +62,7 @@ struct SmartLifeEnergyView: View {
                             .accessibilityHint(Text(verbatim: selectionTitle))
                         } else {
                             let day = SmartLifeEnergySnapshot.key(selected, period: .day)
-                            reading(selectionTitle, energy: snapshot.days[day], tariff: snapshot.tariff, large: false)
+                            reading(selectionTitle, energy: snapshot.dayTotal(day), tariff: snapshot.tariff, large: false, note: snapshot.estimateLabel(day))
                         }
                     }
                 }
@@ -72,7 +72,7 @@ struct SmartLifeEnergyView: View {
                         let total = snapshot.monthTotal(selected, today: today)
                         Label("Общий расход за месяц", systemImage: "bolt.fill")
                             .font(.headline).foregroundStyle(accent).accessibilityAddTraits(.isHeader)
-                        reading(dateText(selected, "LLLL yyyy"), energy: total, tariff: snapshot.tariff, large: true)
+                        reading(dateText(selected, "LLLL yyyy"), energy: total, tariff: snapshot.tariff, large: true, note: snapshot.estimateLabel(month))
                         if total == nil && !snapshot.loading {
                             Text("Нет месячного итога, а в данных по дням есть пропуски.")
                                 .font(.footnote).foregroundStyle(muted)
@@ -80,6 +80,7 @@ struct SmartLifeEnergyView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                PlugArchivePanel(store: store, deviceID: deviceID)
                 if let issue = snapshot.issue {
                     Label(issue, systemImage: "exclamationmark.circle")
                         .font(.footnote).foregroundStyle(accent)
@@ -117,20 +118,34 @@ struct SmartLifeEnergyView: View {
         }
         .task(id: requestID) {
             guard phase == .active else { return }
-            await reload(force: false)
+            while !Task.isCancelled {
+                await reload(force: false)
+                do { try await Task.sleep(for: .seconds(90)) } catch { return }
+            }
+        }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                today = Date()
+                await store.liveRead(id: deviceID)
+                do { try await Task.sleep(for: .seconds(store.liveInterval(deviceID))) } catch { return }
+            }
         }
     }
 
     private func reload(force: Bool) async {
+        await store.syncArchive(id: deviceID, action: .history, date: selected)
+        guard !Task.isCancelled else { return }
         await store.loadEnergy(id: deviceID, month: selected, force: force)
     }
 
-    private func reading(_ title: String, energy: Double?, tariff: Double?, large: Bool) -> some View {
+    private func reading(_ title: String, energy: Double?, tariff: Double?, large: Bool, note: String?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: title).font(.subheadline).foregroundStyle(muted)
-            Text(verbatim: energy.map(SmartLifeEnergySnapshot.kWh) ?? "Нет данных")
+            Text(verbatim: energy.map { (note == nil ? "" : "≈ ") + SmartLifeEnergySnapshot.kWh($0) } ?? "Нет данных")
                 .font(large ? .title.bold() : .title2.weight(.semibold)).monospacedDigit()
                 .accessibilityIdentifier(large ? "plugEnergyMonthTotal" : "plugEnergyDayTotal")
+            if let note { Text(note).font(.footnote).foregroundStyle(muted) }
             if let energy, let tariff {
                 Text("По текущему тарифу — \(SmartLifeEnergySnapshot.rubles(energy * tariff))")
                     .monospacedDigit().foregroundStyle(muted).font(.subheadline)
@@ -151,7 +166,7 @@ struct SmartLifeEnergyView: View {
         let values = (1...last).map { index -> Double? in
             guard let date = calendar.date(byAdding: unit, value: index - 1, to: start) else { return nil }
             if byMonth { return snapshot.monthTotal(date, today: today) }
-            return snapshot.days[SmartLifeEnergySnapshot.key(date, period: .day)]
+            return snapshot.dayTotal(SmartLifeEnergySnapshot.key(date, period: .day))
         }
         let amount = values[current - 1].map(SmartLifeEnergySnapshot.kWh) ?? "Нет данных"
         let ticks: [Double] = byMonth ? [1, 3, 5, 7, 9, 11] : [1, 5, 10, 15, 20, 25, Double(count)]

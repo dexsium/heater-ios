@@ -146,6 +146,7 @@ struct SmartLifePlugView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).padding(.top, 18).accessibilityIdentifier("plugInfo")
+                PlugArchivePanel(store: store, deviceID: deviceID).padding(.top, 16)
             }.padding(.horizontal, 16).padding(.bottom, 24)
         }
         .heaterPageBackground()
@@ -155,8 +156,18 @@ struct SmartLifePlugView: View {
         .task(id: phase) {
             guard phase == .active else { return }
             while !Task.isCancelled {
-                await update(force: false)
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                today = Date()
+                await store.liveRead(id: deviceID)
+                do { try await Task.sleep(for: .seconds(store.liveInterval(deviceID))) } catch { return }
+            }
+        }
+        .task(id: phase == .active ? SmartLifeEnergySnapshot.key(today, period: .day) : "") {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await store.syncArchive(id: deviceID, action: .history)
+                guard !Task.isCancelled else { return }
+                await store.loadEnergy(id: deviceID, month: Date(), force: false)
+                do { try await Task.sleep(for: .seconds(90)) } catch { return }
             }
         }
         .sheet(isPresented: $editTariff) { PlugTariffSheet(store: store, deviceID: deviceID) }
@@ -173,14 +184,17 @@ struct SmartLifePlugView: View {
     }
 
     private func meter(_ state: SmartLifePlugState, energy: SmartLifeEnergySnapshot) -> some View {
-        let daily = energy.days[SmartLifeEnergySnapshot.key(today, period: .day)]
-        let cost = daily.flatMap { kWh in energy.tariff.map { SmartLifeEnergySnapshot.rubles(kWh * $0) } }
+        let key = SmartLifeEnergySnapshot.key(today, period: .day)
+        let daily = energy.dayTotal(key)
+        let estimate = energy.estimateLabel(key)
+        let watts = store.liveWatts(deviceID)
+        let price = energy.priceText(day: key, watts: watts)
         return PlugPanel {
             HStack(spacing: 10) {
                 Image(systemName: "bolt").font(.title2.weight(.medium)).foregroundStyle(plugAmber)
                 Text("Мощность").foregroundStyle(plugHint)
                 Spacer(minLength: 0)
-                Text(verbatim: state.meter("cur_power")).monospacedDigit()
+                Text(verbatim: store.powerLabel(deviceID)).monospacedDigit()
                     .font(.title.bold()).lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
             }.padding(.bottom, 5).accessibilityElement(children: .combine)
             PlugLine()
@@ -190,11 +204,11 @@ struct SmartLifePlugView: View {
                 metric("Ток", value: state.meter("cur_current"))
             }.padding(.vertical, 6).fixedSize(horizontal: false, vertical: true)
             PlugLine()
-            PlugRow(title: "Расход энергии", value: state.meter("add_ele"), height: 32)
+            PlugRow(title: "Последний интервал", value: state.meter("add_ele"), height: 32)
                 .accessibilityHint("Последний интервал учёта розетки")
             PlugLine()
             Button { editTariff = true } label: {
-                PlugRow(title: "Стоимость", value: cost ?? (energy.tariff == nil ? "Задать тариф" : "—"),
+                PlugRow(title: daily == nil ? "Стоимость" : "Стоимость за сутки", value: price,
                         arrow: true, accent: energy.tariff == nil ? plugAmber : .white, height: 44)
             }.buttonStyle(.plain).accessibilityHint("Стоимость за сегодня. Изменить тариф за киловатт-час")
                 .accessibilityIdentifier("plugTariff")
@@ -202,11 +216,17 @@ struct SmartLifePlugView: View {
             NavigationLink {
                 SmartLifeEnergyView(store: store, deviceID: deviceID)
             } label: {
-                PlugRow(title: "Расход за сутки", value: daily.map(SmartLifeEnergySnapshot.kWh) ??
-                        (energy.loading ? "Загрузка…" : "Нет данных"), arrow: true, height: 44)
+                PlugRow(title: "Расход за сутки", value: daily.map { (estimate == nil ? "" : "≈ ") + SmartLifeEnergySnapshot.kWh($0) } ??
+                        (watts != nil ? "Идёт расчёт" : energy.loading ? "Загрузка…" : "Нет данных"), arrow: true, height: 44)
             }.buttonStyle(.plain).accessibilityHint("График по дням и месяцам").accessibilityIdentifier("plugHistory")
-            if let issue = energy.issue {
-                Text(issue).font(.caption).foregroundStyle(plugAmber).frame(maxWidth: .infinity, alignment: .leading)
+            if let estimate {
+                Text(verbatim: estimate).font(.caption).foregroundStyle(plugHint).frame(maxWidth: .infinity, alignment: .leading)
+            } else if let problem = energy.issue, daily == nil && watts == nil {
+                Text(problem).font(.caption).foregroundStyle(plugAmber).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let tariff = energy.tariff, let watts, daily != nil {
+                Text("Сейчас \(SmartLifeEnergySnapshot.rubles(watts * tariff / 1000))/ч при тарифе \(SmartLifeEnergySnapshot.format(tariff, max: 4)) ₽/кВт·ч")
+                    .font(.caption).foregroundStyle(plugHint).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
             }
         }
     }
@@ -229,7 +249,7 @@ struct SmartLifePlugView: View {
             Spacer(minLength: 4)
             Button { Task { await update(force: true) } } label: {
                 HStack(spacing: 8) {
-                    if state.loading { ProgressView().controlSize(.small).tint(plugAmber) }
+                    if state.loading && state.received == nil { ProgressView().controlSize(.small).tint(plugAmber) }
                     else { Image(systemName: "arrow.clockwise").foregroundStyle(plugAmber) }
                     Text("Обновить")
                 }.padding(.horizontal, 13).padding(.vertical, 4)
@@ -502,5 +522,42 @@ private struct PlugTimerSheet: View {
 
     private func submit(_ command: SmartLifePlugCommand) {
         Task { if await store.applyPlug(id: deviceID, command: command) { dismiss() } }
+    }
+}
+
+struct PlugArchivePanel: View {
+    @ObservedObject var store: SmartLifeStore
+    let deviceID: String
+
+    var body: some View {
+        let snapshot = store.energySnapshot(id: deviceID)
+        let busy = store.archiveChanges.contains(deviceID)
+        PlugPanel {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("Учёт на сервере", systemImage: "externaldrive.connected.to.line.below")
+                        .foregroundStyle(plugAmber).font(.headline)
+                    Spacer(minLength: 4)
+                    if busy { ProgressView().tint(plugAmber) }
+                }
+                if let issue = snapshot.serverIssue {
+                    Text(issue).font(.footnote).foregroundStyle(plugAmber)
+                }
+                if snapshot.background {
+                    Text("Учёт работает и при закрытом приложении. Сутки по Омску.")
+                } else if snapshot.serverEnabled {
+                    Text("Пока записываются показания с iPhone. Проверим фоновый доступ автоматически.")
+                } else {
+                    Text("Подключаем запись. До подключения расход рассчитывает iPhone.")
+                }
+                if let at = snapshot.serverLast {
+                    let stamp = at.formatted(.dateTime.day().month().hour().minute().second().locale(Locale(identifier: "ru_RU")))
+                    Text(snapshot.serverHasPower ? "Последняя запись · \(stamp)" : "Нет показаний · \(stamp)")
+                        .monospacedDigit()
+                }
+                Text("Сервер использует ключ проекта Tuya для чтения мощности. Управление идёт с iPhone.")
+                    .font(.caption)
+            }.font(.footnote).foregroundStyle(plugHint).frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

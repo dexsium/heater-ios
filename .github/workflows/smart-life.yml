@@ -19,7 +19,7 @@ jobs:
           set -euo pipefail
           PKG="$RUNNER_TEMP/SmartLifeTests"
           mkdir -p "$PKG/Sources/Heater" "$PKG/Tests/HeaterTests"
-          cp Heater/SmartLife{Models,API,Readings,Store,Vault,Commands,EnergyAPI,Plug,PlugStore}.swift "$PKG/Sources/Heater/"
+          cp Heater/SmartLife{Models,API,Readings,Store,Vault,Commands,EnergyAPI,Plug,PlugStore,LocalMeter,Archive}.swift "$PKG/Sources/Heater/"
           cp HeaterTests/SmartLife*Tests.swift "$PKG/Tests/HeaterTests/"
           cat > "$PKG/Package.swift" <<'SWIFT'
           // swift-tools-version:5.10

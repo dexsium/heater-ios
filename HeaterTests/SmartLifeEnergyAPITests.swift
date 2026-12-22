@@ -29,6 +29,18 @@ final class SmartLifeEnergyAPITests: XCTestCase {
         return SmartLifeAPI(account: account) { try await fixture.respond($0) }
     }
 
+    func testUnsubscribedStatisticsDoesNotSayExpired() async throws {
+        let fixture = EnergyFixture([#"{"success":false,"code":28841101}"#])
+        do {
+            _ = try await client(fixture).plugEnergy(id: "socket", period: .day, start: "20250201", end: "20250202")
+            XCTFail("Missing subscription expected")
+        } catch {
+            XCTAssertTrue(SmartLifeAPI.statisticsUnavailable(error))
+            XCTAssertTrue(error.localizedDescription.contains("не подключён"))
+            XCTAssertFalse(error.localizedDescription.contains("срок"))
+        }
+    }
+
     func testCalendarKeysAndDecimalEnergyDoNotDependOnLiveStatusOrOnlineFlag() async throws {
         let fixture = EnergyFixture([
             #"{"success":true,"result":{"days":{"20240228":"0","20240229":"2.341","20240301":4.5}}}"#,

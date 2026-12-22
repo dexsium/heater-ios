@@ -15,6 +15,37 @@ extension SmartLifeStore {
         return (0...180).contains(Date().timeIntervalSince(received))
     }
 
+    func liveWatts(_ id: String) -> Double? {
+        guard checked != nil, listError == nil, socket(id)?.online == true,
+              let state = plugs[id], state.issue == nil, let date = state.received,
+              (0...30).contains(Date().timeIntervalSince(date)) else { return nil }
+        return state.watts
+    }
+
+    func powerLabel(_ id: String) -> String {
+        liveWatts(id).map { SmartLifeEnergySnapshot.format($0, min: 1) + " Вт" } ?? "—"
+    }
+
+    func liveInterval(_ id: String) -> Int {
+        guard socket(id)?.online == true, listError == nil, plugs[id]?.issue == nil else { return 30 }
+        return 5
+    }
+
+    func liveRead(id: String) async {
+        guard !Task.isCancelled, !importing, socket(id) != nil else { return }
+        if listError != nil || checked == nil || Date().timeIntervalSince(checked ?? .distantPast) >= 60 {
+            await refresh(force: true)
+        }
+        guard !Task.isCancelled, !loading, !importing, socket(id) != nil else { return }
+        if listError != nil || socket(id)?.online != true {
+            recordMeter(id: id)
+            return
+        }
+        guard plugs[id]?.loading != true, plugs[id]?.saving != true else { return }
+        if let date = plugs[id]?.received, (0..<3).contains(Date().timeIntervalSince(date)) { return }
+        await readPlug(id: id, force: true)
+    }
+
     func readPlug(id: String, force: Bool = false) async {
         guard let client = plugClient, let device = socket(id), !Task.isCancelled else { return }
         var state = plugState(id)
@@ -37,10 +68,12 @@ extension SmartLifeStore {
             plugs[id]?.received = Date()
             plugs[id]?.issue = nil
             plugs[id]?.commandIssue = nil
+            recordMeter(id: id)
         } catch {
             guard plugs[id]?.ticket == ticket, !Task.isCancelled else { return }
             if state.received == nil { plugs[id]?.values = device.status }
             plugs[id]?.issue = Self.message(error)
+            recordMeter(id: id)
         }
     }
 
@@ -74,7 +107,7 @@ extension SmartLifeStore {
                     plugs[id]?.received = Date()
                 }
                 let actual = values.first { $0.code == command.code }?.value
-                if actual == command.value { return true }
+                if actual == command.value { recordMeter(id: id); return true }
                 if ["countdown", "countdown_1"].contains(command.code),
                    case .number(let target) = command.value, target > 0,
                    case .number(let remaining) = actual, remaining > 0, remaining <= target,
@@ -91,6 +124,7 @@ extension SmartLifeStore {
                 if state.value(command.code) != command.value,
                    fresh.first(where: { $0.code == command.code })?.value == command.value {
                     plugs[id]?.commandIssue = nil
+                    recordMeter(id: id)
                     return true
                 }
             } else if plugs[id]?.ticket == ticket {
@@ -106,10 +140,39 @@ extension SmartLifeStore {
         return "smartlife.rate.v1." + Data(hash).base64EncodedString()
     }
 
+    func localMeter(id: String) -> SmartLifeLocalMeter? {
+        guard let key = tariffKey(id) else { return nil }
+        return SmartLifeLocalMeter(defaults: plugDefaults, key: "history." + key)
+    }
+
+    func recordMeter(id: String, at: Date = Date()) {
+        guard let meter = localMeter(id: id) else { return }
+        let state = plugState(id)
+        let valid = checked != nil && listError == nil && state.issue == nil && socket(id)?.online == true
+        meter.sample(at: at, watts: valid ? state.watts : nil)
+        var snapshot = energySnapshot(id: id)
+        let history = meter.history()
+        for (day, amount) in history.days where !snapshot.serverDates.contains(day) {
+            snapshot.estimates[day] = amount
+            snapshot.coverage[day] = history.seconds[day]
+        }
+        energy[id] = snapshot
+        if (valid || socket(id)?.online == false), archives(id), let token = plugNamespace {
+            Task { [weak self] in
+                guard let self, self.plugNamespace == token else { return }
+                await self.syncArchive(id: id, action: .sample)
+            }
+        }
+    }
+
     func energySnapshot(id: String) -> SmartLifeEnergySnapshot {
         if let snapshot = energy[id] { return snapshot }
         var snapshot = SmartLifeEnergySnapshot()
         if let key = tariffKey(id) { snapshot.tariff = plugDefaults.object(forKey: key) as? Double }
+        if let history = localMeter(id: id)?.history() {
+            snapshot.estimates = history.days
+            snapshot.coverage = history.seconds
+        }
         return snapshot
     }
 
@@ -139,6 +202,7 @@ extension SmartLifeStore {
         let year = String(key.prefix(4))
         let end = key == current ? SmartLifeEnergySnapshot.key(now, period: .day) : key + String(count)
         var snapshot = energySnapshot(id: id)
+        if !force, let retry = snapshot.retryStatisticsAfter, now < retry { return }
         func due(_ date: Date?) -> Bool {
             guard !force, let date, cal.isDate(now, inSameDayAs: date) else { return true }
             return now.timeIntervalSince(date) >= 300
@@ -153,6 +217,7 @@ extension SmartLifeStore {
         snapshot.ticket = ticket
         snapshot.loading = true
         snapshot.issue = nil
+        snapshot.retryStatisticsAfter = nil
         energy[id] = snapshot
         defer { if energy[id]?.ticket == ticket { energy[id]?.loading = false } }
         var issues = [String]()
@@ -169,6 +234,11 @@ extension SmartLifeStore {
             } catch {
                 guard energy[id]?.ticket == ticket, !Task.isCancelled else { return }
                 issues.append(Self.message(error))
+                if SmartLifeAPI.statisticsUnavailable(error) {
+                    energy[id]?.issue = issues[0]
+                    energy[id]?.retryStatisticsAfter = now.addingTimeInterval(6 * 3600)
+                    return
+                }
             }
         }
         if fetchMonths {
@@ -184,10 +254,16 @@ extension SmartLifeStore {
                 if fetchDays, energy[id]?.monthChecked[key] == now {
                     energy[id]?.months.removeValue(forKey: key)
                 }
+                if SmartLifeAPI.statisticsUnavailable(error) {
+                    energy[id]?.retryStatisticsAfter = now.addingTimeInterval(6 * 3600)
+                }
                 let message = Self.message(error)
                 if !issues.contains(message) { issues.append(message) }
             }
         }
-        if !issues.isEmpty { energy[id]?.issue = issues.joined(separator: "\n") }
+        if !issues.isEmpty {
+            energy[id]?.issue = issues.joined(separator: "\n")
+            if energy[id]?.retryStatisticsAfter == nil { energy[id]?.retryStatisticsAfter = now.addingTimeInterval(90) }
+        }
     }
 }

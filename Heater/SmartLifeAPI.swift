@@ -387,6 +387,11 @@ actor SmartLifeAPI: SmartLifeServing {
         case statistics = "Расход энергии"
     }
 
+    static func statisticsUnavailable(_ error: Error) -> Bool {
+        guard let rejection = error as? Rejection, rejection.stage == .statistics else { return false }
+        return [.access, .subscription, .quota, .incompatible].contains(rejection.reason)
+    }
+
     private struct Rejection: LocalizedError {
         let stage: Stage
         let reason: Failure
@@ -401,7 +406,9 @@ actor SmartLifeAPI: SmartLifeServing {
         var errorDescription: String? {
             let reference = code.map { "код \($0)" } ?? "HTTP \(http)"
             let hint: String
-            if reason == .access && stage == .command {
+            if code == 28841101 || code == 28841106 {
+                hint = stage == .statistics ? "К проекту Tuya не подключён архив расхода." : "К проекту Tuya не подключён этот API."
+            } else if reason == .access && stage == .command {
                 hint = "Проверьте право управления этой розеткой в проекте Tuya."
             } else if reason == .access && stage == .statistics {
                 hint = "Проверьте доступ проекта Tuya к статистике устройства."
