@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       alternateSimulator:
-        description: 'Дополнительная проверка кнопки на симуляторе iOS 26'
+        description: 'Дополнительная проверка кнопки или жестов на графиках на симуляторе iOS 26'
         type: boolean
         default: false
       maintenance:
@@ -25,9 +25,9 @@ permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: ${{ inputs.power && inputs.alternateSimulator && 'macos-26' || 'xcode-27' }}
+    runs-on: ${{ (inputs.power || inputs.history) && inputs.alternateSimulator && 'macos-26' || 'xcode-27' }}
     env:
-      SIM_MAJOR: ${{ inputs.power && inputs.alternateSimulator && '26' || '27' }}
+      SIM_MAJOR: ${{ (inputs.power || inputs.history) && inputs.alternateSimulator && '26' || '27' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Проверка окружения
@@ -86,7 +86,7 @@ jobs:
           if-no-files-found: warn
       - name: Тестирование на подготовленном симуляторе
         if: success() || (!cancelled() && inputs.power && hashFiles('Power.xcresult/Info.plist') != '')
-        timeout-minutes: ${{ inputs.power && 14 || 65 }}
+        timeout-minutes: ${{ (inputs.power || inputs.history) && 14 || 65 }}
         env:
           FOCUSED: ${{ inputs.maintenance }}
           HISTORY: ${{ inputs.history }}
@@ -95,6 +95,8 @@ jobs:
           TEST_ARGS=()
           if [[ "$POWER" == "true" ]]; then
             TEST_ARGS+=(-only-testing:HeaterUITests/PowerHoldTests)
+          elif [[ "$HISTORY" == "true" && "$SIM_MAJOR" == "26" ]]; then
+            TEST_ARGS+=(-only-testing:HeaterUITests/SmartLifeSensorChartTests -test-timeouts-enabled YES -maximum-test-execution-time-allowance 180)
           elif [[ "$HISTORY" == "true" ]]; then
             TEST_ARGS+=(-only-testing:HeaterTests/SensorCurveTests -only-testing:HeaterTests/FirmwareTests -only-testing:HeaterUITests/SmartLifeSensorChartTests -only-testing:HeaterUITests/MaintenanceTests/testDemoFirmwareInstallAndConfirmation)
           elif [[ "$FOCUSED" == "true" ]]; then
@@ -106,8 +108,9 @@ jobs:
         run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Heater.app Heater-simulator.app.zip
       - name: Экспорт снимков из результатов тестирования
         if: always()
+        timeout-minutes: 2
         run: |
-          if [ -d TestResults.xcresult ]; then
+          if [ -f TestResults.xcresult/Info.plist ]; then
             mkdir -p Screenshots
             xcrun xcresulttool export attachments --path TestResults.xcresult --output-path Screenshots || true
           fi
