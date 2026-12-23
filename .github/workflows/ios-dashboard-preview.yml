@@ -6,6 +6,10 @@ on:
         description: 'Снять экраны пульта на демонстрационных данных без XCTest'
         type: boolean
         default: false
+      powerOnly:
+        description: 'При включённом dashboard снять обе кнопки в покое и через 1,5 секунды'
+        type: boolean
+        default: false
       smartlifeOnly:
         description: 'При включённом dashboard снять список, розетку, параметры и расход Smart Life'
         type: boolean
@@ -82,7 +86,9 @@ jobs:
           ID="$SIMULATOR_ID"
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Heater.app
           pages=(smartlife smartlife-detail smartlife-setup)
-          if [[ "${{ inputs.smartlifeOnly }}" == true ]]; then
+          if [[ "${{ inputs.powerOnly }}" == true ]]; then
+            pages=(21 21-half 10 10-half)
+          elif [[ "${{ inputs.smartlifeOnly }}" == true ]]; then
             pages=(smartlife-plug smartlife-plug-info smartlife-plug-chart smartlife)
           else
             pages+=(21 22 11 10 12)
@@ -92,8 +98,9 @@ jobs:
               xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
                 -ui-test-empty -ui-mock-api -ui-smartlife "-ui-$page"
             else
-              xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios \
-                -ui-test-empty -ui-mock-api -ui-preview-dashboard -ui-demo-page "$page"
+              options=(-ui-test-empty -ui-mock-api -ui-preview-dashboard -ui-demo-page "${page%-half}")
+              if [[ "$page" == *-half ]]; then options+=(-ui-power-half); fi
+              xcrun simctl launch --terminate-running-process "$ID" ru.heater.ios "${options[@]}"
             fi
             # Keep the first meaningful frame even on busy virtual phones.
             for attempt in {1..18}; do
@@ -108,7 +115,7 @@ jobs:
             fi
             xcrun simctl io "$ID" screenshot "Preview/dashboard-$page.png"
             test "$(stat -f%z "Preview/dashboard-$page.png")" -gt 160000
-            if [[ "$page" != 21 && "$page" != smartlife* ]]; then
+            if [[ "$page" != 21 && "$page" != smartlife* && "${{ inputs.powerOnly }}" != true ]]; then
               sleep 0.5
               xcrun simctl io "$ID" screenshot "Preview/motion-$page.png"
             fi

@@ -49,6 +49,19 @@ final class PowerTouchView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // Render a deterministic frame in the demo gallery without arming a command.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let flags = ProcessInfo.processInfo.arguments
+        guard device == nil, flags.contains("-ui-mock-api"), flags.contains("-ui-preview-dashboard"),
+              flags.contains("-ui-power-half") else { return }
+        var sample = PowerHold()
+        sample.begin(at: 0)
+        show(sample.advance(at: 1.5, inside: true))
+    }
+    #endif
+
     func configure(device: SavedDevice?, enabled: Bool, action: @escaping () -> Void) {
         let sameDevice: Bool
         if let previous = self.device, let device {
