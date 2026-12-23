@@ -1,6 +1,7 @@
 import XCTest
 @testable import Heater
 
+#if os(iOS)
 private final class AutoUpdateStub: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -16,8 +17,10 @@ private final class AutoUpdateStub: URLProtocol {
     }
     override func stopLoading() {}
 }
+#endif
 
 final class FirmwareTests: XCTestCase {
+    #if os(iOS)
     func testAutoUpdateIsModuleOnlyAndRequiresAMatchingResponse() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [AutoUpdateStub.self]
@@ -35,6 +38,8 @@ final class FirmwareTests: XCTestCase {
             XCTFail("A heater channel cannot own the firmware setting")
         } catch CloudClient.Failure.invalidDevice {}
     }
+
+    #endif
 
     @MainActor func testAutoUpdateBefore53IsConfirmedPerModuleAndRollsBackOnFailure() async throws {
         let suite = "auto-update-" + UUID().uuidString

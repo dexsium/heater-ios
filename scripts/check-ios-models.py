@@ -64,8 +64,14 @@ let package = Package(name: "Heater", targets: [
             # pass their own temporary root and never read the default path.
             read('MeasurementStore').replace(
                 'URL.applicationSupportDirectory', 'FileManager.default.temporaryDirectory'),
+            read('SmartLifeSensorStore', 'struct SensorHistory:'),
+            read('SensorChartWindow'),
             read('FirmwareUpdateView'),
-            read('FirmwareTracker', '    private var polling:', close=True),
+            read('FirmwareTracker', '    private var polling:'),
+            # Include the actual platform-independent persistence logic. The
+            # URLSession client is exercised separately on the iOS simulator.
+            '    func saveAutoUpdate(' + read('FirmwareTracker').split(
+                '    func saveAutoUpdate(', 1)[1].split('\n    }', 1)[0] + '\n    }\n}',
             read('RemoteMeterView', '\n}\n', close=True),
             read('HeaterNotifications', '@MainActor final class HeaterNotifications'),
             push_models(),
@@ -76,7 +82,8 @@ let package = Package(name: "Heater", targets: [
         ]
         (src / 'Models.swift').write_text('\n'.join(models), encoding='utf-8')
         for filename in ('SettingsConnectionTests.swift', 'ScheduleTests.swift', 'FirmwareTests.swift', 'FuelTests.swift', 'InboxTests.swift',
-                         'PushDeliveryTests.swift', 'MeasurementHistoryTests.swift', 'PowerHoldTimingTests.swift'):
+                         'PushDeliveryTests.swift', 'MeasurementHistoryTests.swift', 'PowerHoldTimingTests.swift',
+                         'SensorCurveTests.swift'):
             suite = (root / 'HeaterTests' / filename).read_text(encoding='utf-8')
             if filename == 'PushDeliveryTests.swift':
                 suite = suite.replace('import UserNotifications', 'import Foundation')
