@@ -235,6 +235,15 @@ final class CloudClient {
                                  method: build == nil ? "GET" : "POST", body: data)
     }
 
+    func setFirmwareAutoUpdate(deviceID: String, enabled: Bool) async throws {
+        guard !HeaterRoute.hasSlotSuffix(deviceID) else { throw Failure.invalidDevice }
+        struct Setting: Codable { let enabled: Bool }
+        let body = try JSONEncoder().encode(Setting(enabled: enabled))
+        let result: Setting = try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/firmware/auto-update",
+                                                method: "PUT", body: body)
+        guard result.enabled == enabled else { throw Failure.response }
+    }
+
     func requestPower(deviceID: String, commandID: UUID, desiredOn: Bool) async throws -> CloudPowerResponse {
         let body = try JSONSerialization.data(withJSONObject: ["command_id": commandID.uuidString, "desired_on": desiredOn])
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/power", method: "POST", body: body)

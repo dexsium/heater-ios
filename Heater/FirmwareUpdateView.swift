@@ -26,6 +26,11 @@ struct FirmwareInfo: Decodable, Equatable {
     var downloaded: Bool? = nil
     var downloadOnly: Bool? = nil
     var awaitingActivation: Bool? = nil
+    // Capability of the installed controller, never of the offered image.
+    var moduleOTA: Bool? = nil
+    var imageVerified: Bool? = nil
+    // Missing on older relays. A missing value must not overwrite an owner's choice.
+    var autoUpdate: Bool? = nil
     var newer: Release? {
         guard let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
@@ -51,7 +56,7 @@ struct FirmwareInfo: Decodable, Equatable {
         case "activation": return "Пульт не смог выбрать новый раздел для загрузки."
         case "rejected": return "Пульт отклонил прошивку до начала записи."
         case "finalize": return "Пульт не смог завершить проверку или включить новую прошивку."
-        case "conflict": return "Сервер не начал эту установку. Когда режим отопителя позволит обновление, подтвердите установку вручную ещё раз."
+        case "conflict": return "Сервер не начал установку. Проверьте состояние пульта и подтвердите обновление заново."
         case "not_found": return "Сервер не нашёл пульт или пока не поддерживает обновления."
         case "authentication": return "Нет доступа к пульту. Проверьте подключение к удалённому управлению."
         case "not_accepted": return "Сервер не подтвердил запуск обновления. Проверьте версию и повторите попытку."
@@ -64,10 +69,26 @@ struct FirmwareInfo: Decodable, Equatable {
         guard phase == "installed", failure == nil, let installed else { return false }
         return installed == (target ?? latest)
     }
-    var transferPercent: Int { min(99, max(0, progress)) }
+    // Completing a file transfer does not confirm that the new firmware booted.
+    var verifiedTransfer: Bool {
+        phase == "sending" && progress >= 100 &&
+            (moduleOTA == true ? imageVerified == true : awaitingActivation == true)
+    }
+    var transferPercent: Int { verifiedTransfer ? 100 : min(99, max(0, progress)) }
     var installing: Bool { phase == "sending" || phase == "rebooting" }
+    var waitingForHeaterActivation: Bool {
+        verifiedTransfer && moduleOTA != true && downloadOnly != true
+    }
+    var submissionMessage: String {
+        if proposal?.downloadOnly == true { return "Запрашиваем загрузку" }
+        if moduleOTA != true, stagedOTA != true, canInstallRunning == true {
+            return "Ждём подтверждения режима отопителя…"
+        }
+        return "Отправляем команду"
+    }
     var allowsStop: Bool {
-        phase == "sending" && runningTransfer == true && (stagedOTA == true || progress < 99)
+        // The dashboard independently requires a fresh RUNNING reading before sending a stop.
+        phase == "sending" && (moduleOTA == true || (runningTransfer == true && (stagedOTA == true || progress < 99)))
     }
     var savedOnController: Bool {
         stagedOTA == true && downloaded == true && newer != nil && !installing && reason != "offline"
@@ -75,7 +96,7 @@ struct FirmwareInfo: Decodable, Equatable {
     // Bind confirmation to the exact action and state the owner saw.
     struct Proposal: Equatable {
         let current, release: Release
-        let live, downloadOnly, fromStorage: Bool
+        let live, downloadOnly, fromStorage, moduleOTA: Bool
     }
     var proposal: Proposal? {
         guard let installed, let newer, commandPending != true,
@@ -83,11 +104,12 @@ struct FirmwareInfo: Decodable, Equatable {
         if canDownload == true {
             guard stagedOTA == true, !canInstall, canInstallRunning != true,
                   downloaded != true, reason != "offline", detail != "report_stale" else { return nil }
-            return Proposal(current: installed, release: newer, live: false, downloadOnly: true, fromStorage: false)
+            return Proposal(current: installed, release: newer, live: false, downloadOnly: true,
+                            fromStorage: false, moduleOTA: moduleOTA == true)
         }
         guard offer != nil else { return nil }
         return Proposal(current: installed, release: newer, live: canInstallRunning == true,
-                        downloadOnly: false, fromStorage: savedOnController)
+                        downloadOnly: false, fromStorage: savedOnController, moduleOTA: moduleOTA == true)
     }
     var needsRecovery: Bool {
         newer != nil && !installing && reason == "busy" && commandPending == true &&
@@ -99,28 +121,46 @@ struct FirmwareInfo: Decodable, Equatable {
     var previousFailure: String? {
         phase == "failed" ? Self.problem(failure ?? "interrupted") : nil
     }
+    // Older radio diagnostics cannot veto an explicit server grant for a module-only update.
+    private var readinessDetail: String? {
+        if moduleOTA == true, let detail, ["radio_stale", "awaiting_main", "transitional", "heater_error"].contains(detail) {
+            return nil
+        }
+        return detail
+    }
     var offer: Release? {
         guard canInstall || canInstallRunning == true, reason == nil, commandPending != true, canDownload != true,
-              detail == nil || (detail == "awaiting_main" && canInstallRunning == true),
+              readinessDetail == nil || (readinessDetail == "awaiting_main" && canInstallRunning == true),
               ["idle", "failed", "installed", "downloaded"].contains(phase),
               let installed, let latest, installed.build > 0, latest.build > installed.build else { return nil }
         return latest
     }
     var message: String {
-        if phase == "sending", awaitingActivation == true {
+        if waitingForHeaterActivation {
             return "Файл проверен. Ждём свежего ответа отопителя до 30 секунд. Если ответа не будет, файл останется на пульте для ручной установки."
+        }
+        if verifiedTransfer {
+            return downloadOnly == true ? "Файл передан и проверен. Перезагрузки не будет."
+                : "Файл передан. Готовим перезапуск пульта."
         }
         if phase == "sending", downloadOnly == true {
             return "Скачиваем прошивку на пульт. Перезагрузки не будет."
+        }
+        if moduleOTA == true, phase == "sending" {
+            return "Передаём прошивку на пульт. Если отопитель работает и отвечает, до перезапуска его можно остановить."
         }
         if phase == "sending", runningTransfer == true {
             return "Обогрев продолжается. До начала перезапуска можно прервать передачу кнопкой остановки отопителя."
         }
         if phase == "sending" { return "Передача прошивки на пульт" }
+        if phase == "rebooting", moduleOTA == true { return "Пульт перезапускается. Управление с телефона временно недоступно." }
         if phase == "rebooting", runningTransfer == true { return "Пульт перезапускается и уточняет состояние отопителя по радио." }
         if phase == "rebooting" { return "Пульт перезапускается. Ждём подтверждения новой версии." }
         if needsRecovery {
             return "Сервер ждёт подтверждения предыдущей команды. Если отопитель уже выключен или работает в штатном режиме, восстановите управление. Приложение сверит состояние без повтора команды."
+        }
+        if moduleOTA == true, offer != nil {
+            return "Можно обновить пульт без ответа отопителя. На время перезапуска управление с телефона прервётся."
         }
         if savedOnController && offer != nil {
             return "Прошивка скачана и проверена. Для перезапуска пульта нажмите «Установить обновление»."
@@ -128,7 +168,7 @@ struct FirmwareInfo: Decodable, Equatable {
         if proposal?.downloadOnly == true {
             return "Можно скачать файл на пульт сейчас. Для установки потребуется отдельно подтвердить перезапуск, когда пульт проверит состояние отопителя."
         }
-        switch detail {
+        switch readinessDetail {
         case "command": return "Пульт выполняет команду. Ждём подтверждения."
         case "recording": return "Идёт запись или отправка ответов V1. Установка станет доступна после завершения."
         case "reset": return "Идёт сброс настроек пульта. Дождитесь завершения."
@@ -138,6 +178,9 @@ struct FirmwareInfo: Decodable, Equatable {
         case "heater_error": return "Отопитель сообщил об ошибке. Проверьте её на экране пульта."
         case "module_busy": return "Пульт пока занят. Готовность проверяется автоматически."
         case "awaiting_main":
+            if stagedOTA == true {
+                return "Пульт проверит режим отопителя перед перезапуском. Для загрузки файла ответ отопителя не требуется."
+            }
             return offer == nil ? "Ждём подтверждения режима отопителя по радио."
                 : "Обновление доступно без выключения отопителя. Перед передачей прошивки сервер подождёт до 16 секунд, пока пульт подтвердит режим по радио."
         default: break
@@ -146,6 +189,7 @@ struct FirmwareInfo: Decodable, Equatable {
         switch reason {
         case "offline": return "Сервер пока не получает данные пульта. Проверка продолжится автоматически."
         case "usb": return "Для первого обновления нужна прошивка с поддержкой обновлений через интернет. Установите её по USB."
+        case "unsafe" where moduleOTA == true: return "Пульт пока не готов к обновлению. Проверка продолжится автоматически."
         case "unsafe": return "Нужны свежие данные и устойчивое состояние без ошибок. До сборки 21 обновление возможно только после остановки отопителя."
         case "busy": return "Пульт занят выполнением команды или настройкой. Приложение повторит проверку автоматически."
         case "empty": return "На сервере пока нет опубликованной прошивки."

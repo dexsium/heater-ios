@@ -110,7 +110,8 @@ struct SensorSeries {
     let limits: ClosedRange<Double>?
     let ticks: [Double]
 
-    init(_ readings: [SensorReading], day: DateInterval, metric: SensorMetric, gap: TimeInterval) {
+    init(_ readings: [SensorReading], day: DateInterval, metric: SensorMetric, gap: TimeInterval,
+         reduceForDisplay: Bool = true) {
         var low = Double.infinity, high = -Double.infinity
         var segment = 0
         var output = [Point]()
@@ -120,7 +121,7 @@ struct SensorSeries {
         // Keep the envelope and ends of each pixel column. Selection and daily
         // extrema still use the original, full-resolution measurements.
         func flush() {
-            if pending.count <= 4 { output.append(contentsOf: pending) }
+            if !reduceForDisplay || pending.count <= 4 { output.append(contentsOf: pending) }
             else if let first = pending.first, let last = pending.last,
                     let minY = pending.min(by: { $0.y < $1.y }),
                     let maxY = pending.max(by: { $0.y < $1.y }) {

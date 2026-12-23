@@ -54,6 +54,8 @@ struct FirmwareNotice: Codable, Identifiable {
     @Published private(set) var states: [UUID: FirmwareInfo] = [:]
     @Published private(set) var errors: [UUID: String] = [:]
     @Published private(set) var submitting: Set<UUID> = []
+    @Published private(set) var savingAutoUpdate: [UUID: Bool] = [:]
+    @Published private(set) var autoUpdateErrors: [UUID: String] = [:]
     @Published var resumedID: UUID?
     private var firstRead = Set<UUID>()
     private var reads = Set<UUID>()
@@ -93,11 +95,15 @@ struct FirmwareNotice: Codable, Identifiable {
     func receive(_ state: FirmwareInfo, for id: UUID, now: Date = Date()) {
         checked[id] = now
         errors[id] = nil
+        if autoUpdateErrors[id] != nil, let confirmed = state.autoUpdate, confirmed != states[id]?.autoUpdate {
+            autoUpdateErrors[id] = nil
+        }
         states[id] = state
         let watch = journal.watches[id]
         let reopening = firstRead.remove(id) != nil
         if state.installing {
-            if reopening && !submitting.contains(id) && resumedID == nil {
+            let startedOnServer = state.autoUpdate == true && watch == nil
+            if (reopening || startedOnServer) && !submitting.contains(id) && resumedID == nil {
                 resumedID = id
             }
             guard let target = state.target ?? watch?.target ?? state.latest else { return }
@@ -177,12 +183,14 @@ struct FirmwareNotice: Codable, Identifiable {
         journal.seen = journal.seen.filter { ids.contains($0.key) }
         journal.notices.removeAll { !ids.contains($0.deviceID) }
         states = states.filter { ids.contains($0.key) }
+        autoUpdateErrors = autoUpdateErrors.filter { ids.contains($0.key) }
         save()
         checked.removeAll()
         while !Task.isCancelled {
             for device in devices where device.cloudDeviceID != nil || simulated {
                 let id = device.id
-                let interval: TimeInterval = pending(id) ? 2 : (errors[id] == nil ? 60 : 15)
+                let automatic = states[id]?.autoUpdate == true && states[id]?.moduleOTA == true
+                let interval: TimeInterval = pending(id) ? 2 : (automatic || errors[id] != nil ? 15 : 60)
                 if Date().timeIntervalSince(checked[id] ?? .distantPast) >= interval {
                     Task { await self.refresh(device, store: store) }
                 }
@@ -201,13 +209,44 @@ struct FirmwareNotice: Codable, Identifiable {
         do {
             let state = try await query(device, store: store, build: nil, attempt: nil)
             guard submission == lastSubmission[id], previous == journal.watches[id]?.attempt, !submitting.contains(id),
-                  store.devices.contains(where: { $0.id == id }) else { return }
+                  store.devices.contains(where: { $0.id == id && $0.cloudDeviceID == device.cloudDeviceID }) else { return }
             receive(state, for: id)
         } catch {
             guard !Task.isCancelled, !submitting.contains(id), submission == lastSubmission[id],
                   previous == journal.watches[id]?.attempt else { return }
             checked[id] = Date()
             errors[id] = describe(error, pending: pending(id))
+        }
+    }
+
+    func setAutoUpdate(_ enabled: Bool, for device: SavedDevice, store: HeaterStore) async {
+        guard !device.isSecond, !simulated, store.devices.contains(where: { $0.sameAddress(as: device) }) else { return }
+        await saveAutoUpdate(enabled, for: device.id) {
+            guard let (client, id) = try store.cloudClient(for: device) else {
+                throw URLError(.userAuthenticationRequired)
+            }
+            try await client.setFirmwareAutoUpdate(deviceID: id, enabled: enabled)
+            guard store.devices.contains(where: { $0.sameAddress(as: device) }) else { throw CancellationError() }
+        }
+    }
+
+    // Keep progress polling active during PUT. Only the switch shows the pending choice.
+    func saveAutoUpdate(_ enabled: Bool, for id: UUID, persist: @MainActor () async throws -> Void) async {
+        guard let current = states[id]?.autoUpdate, current != enabled,
+              savingAutoUpdate[id] == nil, !submitting.contains(id), errors[id] == nil else { return }
+        savingAutoUpdate[id] = enabled
+        autoUpdateErrors[id] = nil
+        defer {
+            // A GET already in flight must not replace the result of this write.
+            lastSubmission[id] = UUID().uuidString
+            savingAutoUpdate[id] = nil
+            checked[id] = nil
+        }
+        do {
+            try await persist()
+            states[id]?.autoUpdate = enabled
+        } catch {
+            autoUpdateErrors[id] = "Не удалось подтвердить настройку на сервере. Проверьте подключение и повторите попытку."
         }
     }
 
@@ -232,7 +271,7 @@ struct FirmwareNotice: Codable, Identifiable {
     func install(_ proposal: FirmwareInfo.Proposal, on device: SavedDevice, store: HeaterStore) async {
         let id = device.id
         let release = proposal.release
-        guard !device.isSecond, !pending(id), !submitting.contains(id) else { return }
+        guard !device.isSecond, !pending(id), !submitting.contains(id), savingAutoUpdate[id] == nil else { return }
         guard errors[id] == nil, states[id]?.proposal == proposal else {
             errors[id] = "Условия установки изменились. Проверьте состояние пульта."
             checked[id] = nil

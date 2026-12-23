@@ -110,6 +110,13 @@ extension SmartLifeStore {
     }
 
     func sensorHistory(id: String, endingAt end: Date, startingAt start: Date? = nil) async -> SensorHistory {
+        #if DEBUG && targetEnvironment(simulator)
+        let flags = ProcessInfo.processInfo.arguments
+        if id == "previewSensor", flags.contains("-ui-smartlife-chart-history"),
+           flags.contains("-ui-smartlife"), flags.contains("-ui-test-empty") {
+            return .chartFixture(start: start, end: end)
+        }
+        #endif
         guard let account = plugAccount, let token = plugNamespace, sensor(id) != nil else {
             return SensorHistory(issue: "Датчик недоступен.")
         }

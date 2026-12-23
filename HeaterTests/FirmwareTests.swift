@@ -1,7 +1,106 @@
 import XCTest
 @testable import Heater
 
+private final class AutoUpdateStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        XCTAssertEqual(request.httpMethod, "PUT")
+        XCTAssertEqual(request.url?.path, "/v1/devices/room/firmware/auto-update")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + String(repeating: "x", count: 48))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"enabled":true}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 final class FirmwareTests: XCTestCase {
+    func testAutoUpdateIsModuleOnlyAndRequiresAMatchingResponse() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AutoUpdateStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = try CloudClient(baseURL: XCTUnwrap(URL(string: "https://heater.example")),
+                                     ownerToken: String(repeating: "x", count: 48), session: session)
+        try await client.setFirmwareAutoUpdate(deviceID: "room", enabled: true)
+        do {
+            try await client.setFirmwareAutoUpdate(deviceID: "room", enabled: false)
+            XCTFail("Mismatched confirmation")
+        } catch CloudClient.Failure.response {}
+        do {
+            try await client.setFirmwareAutoUpdate(deviceID: "room_h2", enabled: true)
+            XCTFail("A heater channel cannot own the firmware setting")
+        } catch CloudClient.Failure.invalidDevice {}
+    }
+
+    @MainActor func testAutoUpdateBefore53IsConfirmedPerModuleAndRollsBackOnFailure() async throws {
+        let suite = "auto-update-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tracker = FirmwareTracker(defaults: defaults)
+        let a = UUID(), b = UUID()
+        let raw = #"{"installed":{"version":"1.25.0","build":52},"latest":{"version":"1.26.0","build":53},"phase":"idle","canInstall":true,"progress":0,"autoUpdate":false}"#
+        let state = try JSONDecoder().decode(FirmwareInfo.self, from: Data(raw.utf8))
+        tracker.receive(state, for: a)
+        tracker.receive(state, for: b)
+        await tracker.saveAutoUpdate(true, for: a) {
+            XCTAssertEqual(tracker.savingAutoUpdate[a], true)
+            await tracker.saveAutoUpdate(true, for: a) { XCTFail("Duplicate write") }
+            tracker.receive(state, for: a)
+        }
+        XCTAssertEqual(tracker.states[a]?.autoUpdate, true)
+        XCTAssertEqual(tracker.states[b]?.autoUpdate, false)
+        XCTAssertFalse(tracker.pending(a))
+        XCTAssertFalse(try XCTUnwrap(tracker.states[a]?.proposal).moduleOTA)
+        await tracker.saveAutoUpdate(false, for: a) { throw URLError(.timedOut) }
+        XCTAssertEqual(tracker.states[a]?.autoUpdate, true)
+        XCTAssertNil(tracker.savingAutoUpdate[a])
+        XCTAssertNotNil(tracker.autoUpdateErrors[a])
+        XCTAssertNil(tracker.errors[a])
+        await tracker.saveAutoUpdate(false, for: a) {}
+        XCTAssertEqual(tracker.states[a]?.autoUpdate, false)
+        XCTAssertNil(tracker.autoUpdateErrors[a])
+        var legacy = state
+        legacy.autoUpdate = nil
+        tracker.receive(legacy, for: b)
+        await tracker.saveAutoUpdate(true, for: b) { XCTFail("Unsupported server") }
+    }
+
+    @MainActor func testServerStartedUpdateSurvivesDisablingAndRelaunch() throws {
+        let suite = "auto-update-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tracker = FirmwareTracker(defaults: defaults)
+        let id = UUID()
+        let current = FirmwareInfo.Release(version: "1.26.0", build: 53)
+        let target = FirmwareInfo.Release(version: "1.27.0", build: 54)
+        var sending = FirmwareInfo(installed: current, latest: target, phase: "sending", reason: nil,
+                                   canInstall: false, progress: 80, attempt: "automatic", target: target,
+                                   moduleOTA: true, autoUpdate: true)
+        tracker.receive(sending, for: id)
+        XCTAssertEqual(tracker.resumedID, id)
+        tracker.resumedID = nil
+        sending.autoUpdate = false
+        tracker.receive(sending, for: id)
+        XCTAssertTrue(tracker.pending(id))
+        XCTAssertNil(tracker.resumedID)
+        let reopened = FirmwareTracker(defaults: defaults)
+        let result = FirmwareInfo(installed: target, latest: target, phase: "installed", reason: "current",
+                                  canInstall: false, progress: 100, attempt: "automatic", target: target,
+                                  moduleOTA: true, autoUpdate: false)
+        reopened.receive(result, for: id)
+        XCTAssertFalse(reopened.pending(id))
+        let notice = try XCTUnwrap(reopened.notice)
+        XCTAssertEqual(notice.target, target)
+        XCTAssertNil(notice.failure)
+        reopened.acknowledge(notice)
+        reopened.receive(result, for: id)
+        XCTAssertNil(reopened.notice)
+    }
+
     private func estimateReadings(_ overrides: [String: Any] = [:]) throws -> [HeaterStatus] {
         var fields: [String: Any] = [
             "online": true, "version": "V1", "state": "RUNNING", "mode": "MANUAL",
@@ -129,6 +228,95 @@ final class FirmwareTests: XCTestCase {
         let indicators = HeaterIndicators(try JSONDecoder().decode(HeaterStatus.self, from: Data(stale.utf8)))
         XCTAssertEqual(indicators.pump, .fuel)
         XCTAssertEqual(indicators.fan, .running)
+    }
+
+    func testModuleOTAUsesServerPermissionAndBindsConfirmationToCapability() throws {
+        let json = #"{"installed":{"version":"1.26.0","build":53},"latest":{"version":"1.27.0","build":54},"phase":"idle","canInstall":true,"moduleOTA":true,"progress":0}"#
+        var state = try JSONDecoder().decode(FirmwareInfo.self, from: Data(json.utf8))
+        let proposal = try XCTUnwrap(state.proposal)
+        XCTAssertTrue(proposal.moduleOTA)
+        XCTAssertFalse(proposal.live)
+        XCTAssertFalse(proposal.downloadOnly)
+        XCTAssertFalse(state.waitingForReadiness)
+        XCTAssertTrue(state.message.contains("без ответа отопителя"))
+        XCTAssertTrue(state.message.contains("управление"))
+        state.detail = "radio_stale"
+        XCTAssertEqual(state.proposal, proposal)
+        state.moduleOTA = nil
+        XCTAssertNil(state.proposal)
+        state.detail = nil
+        XCTAssertNotEqual(state.proposal, proposal)
+        state.moduleOTA = true
+        state.commandPending = true
+        XCTAssertNil(state.proposal)
+        state.commandPending = false
+        state.detail = "report_stale"
+        XCTAssertNil(state.proposal)
+        var live = FirmwareInfo(installed: state.installed, latest: state.latest, phase: "idle",
+                                reason: nil, canInstall: false, progress: 0, moduleOTA: true)
+        XCTAssertNil(live.proposal)
+        live.canInstallRunning = true
+        XCTAssertTrue(try XCTUnwrap(live.proposal).live)
+        XCTAssertFalse(live.submissionMessage.contains("отопителя"))
+    }
+
+    func testModuleOTAReportsFileVerificationSeparatelyFromBoot() throws {
+        let current = FirmwareInfo.Release(version: "1.26.0", build: 53)
+        let next = FirmwareInfo.Release(version: "1.27.0", build: 54)
+        func sending(_ percent: Int) -> FirmwareInfo {
+            FirmwareInfo(installed: current, latest: next, phase: "sending", reason: nil,
+                         canInstall: false, progress: percent, runningTransfer: true, stagedOTA: true,
+                         awaitingActivation: true, moduleOTA: true, imageVerified: true)
+        }
+        for percent in [0, 40, 99] {
+            let state = sending(percent)
+            XCTAssertEqual(state.transferPercent, percent)
+            XCTAssertFalse(state.verifiedTransfer)
+            XCTAssertFalse(state.waitingForHeaterActivation)
+            XCTAssertFalse(state.message.contains("Ждём"))
+            XCTAssertTrue(state.allowsStop)
+        }
+        var verified = sending(100)
+        verified.awaitingActivation = false
+        XCTAssertEqual(verified.transferPercent, 100)
+        XCTAssertTrue(verified.message.contains("Готовим перезапуск"))
+        XCTAssertTrue(verified.allowsStop)
+        verified.stagedOTA = nil
+        XCTAssertTrue(verified.allowsStop)
+        verified.runningTransfer = false
+        XCTAssertTrue(verified.allowsStop)
+        XCTAssertFalse(verified.message.contains("Обогрев продолжается"))
+        verified.moduleOTA = nil
+        XCTAssertFalse(verified.allowsStop)
+        verified.moduleOTA = true
+        XCTAssertFalse(verified.confirmedInstallation)
+        verified.imageVerified = false
+        XCTAssertEqual(verified.transferPercent, 99)
+        let reboot = FirmwareInfo(installed: next, latest: next, phase: "rebooting", reason: nil,
+                                  canInstall: false, progress: 100, runningTransfer: true, moduleOTA: true)
+        XCTAssertFalse(reboot.allowsStop)
+        XCTAssertFalse(reboot.confirmedInstallation)
+        XCTAssertFalse(reboot.message.contains("радио"))
+    }
+
+    func testStagedRadioCheckOnlyAfterFileIsVerifiedEvenWhenTargetIs53() {
+        let current = FirmwareInfo.Release(version: "1.25.0", build: 52)
+        let next = FirmwareInfo.Release(version: "1.26.0", build: 53)
+        let offer = FirmwareInfo(installed: current, latest: next, phase: "idle", reason: nil,
+                                 canInstall: false, progress: 0, canInstallRunning: true,
+                                 detail: "awaiting_main", stagedOTA: true)
+        XCTAssertEqual(offer.proposal?.moduleOTA, false)
+        XCTAssertTrue(offer.message.contains("перед перезапуском"))
+        XCTAssertFalse(offer.submissionMessage.contains("отопителя"))
+        for percent in [60, 99, 100] {
+            let state = FirmwareInfo(installed: current, latest: next, phase: "sending", reason: nil,
+                                     canInstall: false, progress: percent, stagedOTA: true,
+                                     awaitingActivation: true, moduleOTA: false)
+            XCTAssertEqual(state.waitingForHeaterActivation, percent == 100)
+            XCTAssertEqual(state.message.contains("30 секунд"), percent == 100)
+            XCTAssertEqual(state.transferPercent, percent)
+            XCTAssertFalse(state.confirmedInstallation)
+        }
     }
 
     func testStagedDownloadNeedsExplicitPermissionAndCannotTurnIntoInstall() throws {

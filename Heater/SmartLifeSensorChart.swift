@@ -26,56 +26,6 @@ enum SmartLifeSensorMetric: String {
 
 private let sensorDay: TimeInterval = 24 * 60 * 60
 
-private struct SensorChartWindow {
-    struct Sample {
-        let time: Date
-        let value: Double
-        let position: Double
-    }
-
-    let interval: DateInterval
-    let series: SensorSeries
-    let ticks: [Double]
-    let samples: [Sample]
-    let mean: Double?
-
-    init(_ points: [SensorArchivePoint], window: DateInterval, metric: SmartLifeSensorMetric) {
-        let field: SensorMetric = metric == .temperature ? .temperature : .humidity
-        let rows = points.compactMap { point -> SensorReading? in
-            let time = Date(timeIntervalSince1970: TimeInterval(point.at))
-            guard window.start <= time, time <= window.end else { return nil }
-            return SensorReading(time: time, temperature: point.temperature, humidity: point.humidity)
-        }.sorted { $0.time < $1.time }
-        // Keep missing values in the plot to split the line, but never offer
-        // them for selection or include them in the mean.
-        interval = window
-        let plot = SensorSeries(rows, day: window, metric: field, gap: 10 * 60)
-        series = plot
-        // Keep the relative humidity axis inside its physical bounds.
-        if metric == .humidity {
-            let step = plot.ticks[1] - plot.ticks[0]
-            let lower = max(0, min(plot.ticks[0], 100 - 3 * step))
-            ticks = step > 33 ? [0, 25, 50, 75, 100] : (0...3).map { lower + Double($0) * step }
-        } else {
-            ticks = plot.ticks
-        }
-        let measured = rows.compactMap { row -> Sample? in
-            guard let value = field.value(row) else { return nil }
-            return Sample(time: row.time, value: value,
-                          position: row.time.timeIntervalSince(window.start) / window.duration)
-        }
-        samples = measured
-        mean = measured.isEmpty ? nil : measured.reduce(0.0) { $0 + $1.value } / Double(measured.count)
-    }
-
-    func nearest(_ time: Date?) -> Int? {
-        guard let time else { return samples.indices.last }
-        return samples.indices.min {
-            abs(samples[$0].time.timeIntervalSince(time)) < abs(samples[$1].time.timeIntervalSince(time))
-        }
-    }
-}
-
 struct SmartLifeSensorChart: View {
     @ObservedObject var store: SmartLifeStore
     let deviceID: String
@@ -84,11 +34,10 @@ struct SmartLifeSensorChart: View {
     @Environment(\.timeZone) private var zone
     @State private var now = Date()
     @State private var chosenDay: Date?
-    @State private var selected: Date?
     @State private var report: Report?
     @State private var issue: String?
 
-    private struct Request: Equatable {
+    private struct Request: Hashable {
         let account: UUID?
         let device: String
         let metric: SmartLifeSensorMetric
@@ -99,6 +48,7 @@ struct SmartLifeSensorChart: View {
     private struct Report {
         let request: Request
         let window: SensorChartWindow
+        let drawing: SensorChartDrawing
         let background: Bool
     }
 
@@ -135,10 +85,10 @@ struct SmartLifeSensorChart: View {
                         periodBar
                         if let report, report.request == key {
                             let window = report.window
-                            if let index = window.nearest(selected) {
-                                reading(window.samples[index])
-                                plot(window, index: index)
-                                Text("Коснитесь графика, чтобы выбрать показание. Разрывы означают пропуски в записи.")
+                            if !window.series.points.isEmpty {
+                                SensorHistoryPlot(metric: metric, window: window, drawing: report.drawing)
+                                    .id(key)
+                                Text("Коснитесь графика и проведите пальцем, чтобы посмотреть показания. Разрывы означают пропуски в записи.")
                                     .font(.caption).foregroundStyle(DashboardLayout.hint)
                             } else {
                                 Label(issue == nil ? "За эти сутки нет показаний" : "Показания недоступны",
@@ -189,13 +139,15 @@ struct SmartLifeSensorChart: View {
                 guard !Task.isCancelled, request == key else { return }
                 issue = result.issue
                 // A failed refresh must not wipe the last successful chart.
-                if result.issue == nil || report?.request != key || report?.window.samples.isEmpty == true {
+                if result.issue == nil || report?.request != key || report?.window.series.points.isEmpty == true {
                     // Calendar days can last 23 or 25 hours. Only the rolling
                     // view uses a fixed duration. Leave the future of today blank.
                     let period = key.day ?? DateInterval(start: until.addingTimeInterval(-sensorDay), end: until)
-                    let window = SensorChartWindow(result.points, window: period, metric: key.metric)
-                    if let selected, selected < window.interval.start { self.selected = nil }
-                    report = Report(request: key, window: window, background: result.background)
+                    let field: SensorMetric = key.metric == .temperature ? .temperature : .humidity
+                    let window = SensorChartWindow(result.points, window: period, metric: field)
+                    report = Report(request: key, window: window,
+                                    drawing: SensorChartDrawing(window, calendar: calendar),
+                                    background: result.background)
                 }
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
             }
@@ -236,20 +188,7 @@ struct SmartLifeSensorChart: View {
     }
 
     private func move(to day: Date?) {
-        selected = nil
         chosenDay = day.map { calendar.startOfDay(for: max(earliestDay, min(now, $0))) }
-    }
-
-    private func reading(_ sample: SensorChartWindow.Sample) -> some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 10) {
-                Image(systemName: metric.symbol).foregroundStyle(metric.tint).accessibilityHidden(true)
-                Text(verbatim: metric.text(sample.value)).monospacedDigit()
-            }
-            .font(.largeTitle.bold()).lineLimit(1).minimumScaleFactor(0.65)
-            Text(verbatim: date(sample.time, "d MMMM, HH:mm:ss"))
-                .font(.subheadline).monospacedDigit().foregroundStyle(DashboardLayout.hint)
-        }.accessibilityElement(children: .combine)
     }
 
     private func statistic(_ name: String, _ value: Double) -> some View {
@@ -261,78 +200,6 @@ struct SmartLifeSensorChart: View {
         .frame(minHeight: 32).accessibilityElement(children: .combine)
     }
 
-    private func plot(_ window: SensorChartWindow, index: Int) -> some View {
-        let chosen = window.samples[index]
-        let ticks = window.ticks
-        let baseline = ticks[0]
-        let top = ticks[ticks.count - 1]
-        return Chart {
-            ForEach(window.series.points) { point in
-                if point.isolated {
-                    PointMark(x: .value("Время", point.x), y: .value(metric.title, point.y))
-                        .symbolSize(24).foregroundStyle(metric.tint)
-                } else {
-                    AreaMark(x: .value("Время", point.x), yStart: .value("Основание", baseline),
-                             yEnd: .value(metric.title, point.y), series: .value("Участок", point.segment))
-                        .foregroundStyle(LinearGradient(colors: [metric.tint.opacity(0.26), .clear],
-                                                        startPoint: .top, endPoint: .bottom))
-                    LineMark(x: .value("Время", point.x), y: .value(metric.title, point.y),
-                             series: .value("Участок", point.segment))
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(metric.tint)
-                }
-            }
-            RuleMark(x: .value("Выбрано", chosen.position))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4])).foregroundStyle(.white.opacity(0.7))
-            PointMark(x: .value("Время", chosen.position), y: .value(metric.title, chosen.value))
-                .symbolSize(84).foregroundStyle(.white)
-            PointMark(x: .value("Время", chosen.position), y: .value(metric.title, chosen.value))
-                .symbolSize(42).foregroundStyle(metric.tint)
-        }
-        .chartLegend(.hidden)
-        .chartXScale(domain: 0.0...1.0, range: .plotDimension(padding: 6))
-        .chartYScale(domain: baseline...top, range: .plotDimension(padding: 6))
-        .chartXAxis {
-            AxisMarks(values: [0.125, 0.375, 0.625, 0.875]) { tick in
-                AxisGridLine().foregroundStyle(DashboardLayout.rule.opacity(0.22))
-                if let x = tick.as(Double.self) {
-                    AxisValueLabel {
-                        Text(verbatim: date(window.interval.start.addingTimeInterval(x * window.interval.duration), "HH:mm"))
-                            .font(.caption2).monospacedDigit().foregroundStyle(DashboardLayout.hint)
-                    }
-                }
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .leading, values: ticks) { tick in
-                AxisGridLine().foregroundStyle(DashboardLayout.rule.opacity(0.4))
-                AxisValueLabel().foregroundStyle(DashboardLayout.hint)
-            }
-        }
-        .chartOverlay { proxy in
-            GeometryReader { geo in
-                Color.clear.contentShape(Rectangle()).onTapGesture { location in
-                    guard let frame = proxy.plotFrame else { return }
-                    let plot = geo[frame]
-                    guard plot.contains(location), let x: Double = proxy.value(atX: location.x - plot.minX) else { return }
-                    let requested = window.interval.start.addingTimeInterval(x * window.interval.duration)
-                    if let nearest = window.nearest(requested) {
-                        selected = nearest == window.samples.count - 1 ? nil : window.samples[nearest].time
-                    }
-                }
-            }
-        }
-        .frame(height: 222)
-        .accessibilityElement(children: .ignore)
-        .accessibilityIdentifier("sensorChart-" + metric.rawValue)
-        .accessibilityLabel(Text("График. " + metric.title))
-        .accessibilityValue(Text(date(chosen.time, "d MMMM, HH:mm:ss") + ", " + metric.text(chosen.value)))
-        .accessibilityAdjustableAction { direction in
-            let next = index + (direction == .increment ? 1 : -1)
-            if window.samples.indices.contains(next) { selected = window.samples[next].time }
-        }
-    }
-
     private func date(_ value: Date, _ format: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ru_RU")
@@ -340,5 +207,189 @@ struct SmartLifeSensorChart: View {
         formatter.timeZone = zone
         formatter.dateFormat = format
         return formatter.string(from: value)
+    }
+}
+
+/// Prepared once per archive refresh. The fill closes each individual line
+/// against the lower tick. No segment or control point crosses a missing value.
+private struct SensorChartDrawing {
+    let line: Path
+    let fill: Path
+    let singletons: [CGPoint]
+    let axisLabels: [Double: String]
+    let timestamp: DateFormatter
+
+    init(_ window: SensorChartWindow, calendar: Calendar) {
+        let baseline = window.ticks[0]
+        let top = window.ticks[window.ticks.count - 1]
+        func point(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: x, y: (top - y) / (top - baseline))
+        }
+        var stroke = Path(), area = Path(), run = Path()
+        var dots: [CGPoint] = []
+        var firstX = 0.0
+        for (i, sample) in window.series.points.enumerated() {
+            if sample.isolated {
+                dots.append(point(sample.x, sample.y))
+                continue
+            }
+            if run.isEmpty {
+                firstX = sample.x
+                run.move(to: point(sample.x, sample.y))
+            }
+            if i < window.spans.count, let span = window.spans[i] {
+                let third = (span.right.x - span.left.x) / 3
+                run.addCurve(to: point(span.right.x, span.right.y),
+                             control1: point(span.left.x + third, span.control1),
+                             control2: point(span.right.x - third, span.control2))
+            } else {
+                stroke.addPath(run)
+                run.addLine(to: point(sample.x, baseline))
+                run.addLine(to: point(firstX, baseline))
+                run.closeSubpath()
+                area.addPath(run)
+                run = Path()
+            }
+        }
+        line = stroke
+        fill = area
+        singletons = dots
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "HH:mm"
+        var labels = [Double: String]()
+        for x in Self.axisPositions { labels[x] = formatter.string(from: window.time(at: x)) }
+        axisLabels = labels
+        formatter.dateFormat = "d MMMM, HH:mm:ss"
+        timestamp = formatter
+    }
+
+    static let axisPositions = [0.125, 0.375, 0.625, 0.875]
+
+    func curves(in rect: CGRect, color: Color) -> some View {
+        Canvas { context, _ in
+            let scale = CGAffineTransform(a: rect.width, b: 0, c: 0, d: rect.height,
+                                          tx: rect.minX, ty: rect.minY)
+            context.fill(fill.applying(scale), with: .linearGradient(
+                Gradient(colors: [color.opacity(0.26), .clear]),
+                startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+            context.stroke(line.applying(scale), with: .color(color),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            for dot in singletons {
+                let center = dot.applying(scale)
+                let bounds = CGRect(x: center.x - 2.75, y: center.y - 2.75, width: 5.5, height: 5.5)
+                context.fill(Path(ellipseIn: bounds), with: .color(color))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Keep touch updates local to the plot. A change of device, metric or period
+/// creates a new plot; a background refresh preserves the selected instant.
+private struct SensorHistoryPlot: View {
+    let metric: SmartLifeSensorMetric
+    let window: SensorChartWindow
+    let drawing: SensorChartDrawing
+    @State private var selected: Date?
+
+    var body: some View {
+        if let chosen = window.selection(at: selected) {
+            let time = drawing.timestamp.string(from: chosen.time)
+            let value = chosen.value.map { (chosen.estimated ? "≈" : "") + metric.text($0) } ?? "Нет данных"
+            VStack(spacing: 12) {
+                VStack(spacing: 4) {
+                    HStack(spacing: 10) {
+                        Image(systemName: metric.symbol).foregroundStyle(metric.tint).accessibilityHidden(true)
+                        Text(verbatim: value).monospacedDigit()
+                    }
+                    .font(.largeTitle.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                    Text(verbatim: time)
+                        .font(.subheadline).monospacedDigit().foregroundStyle(DashboardLayout.hint)
+                }.accessibilityElement(children: .combine)
+                plot(chosen)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier("sensorChart-" + metric.rawValue)
+                    .accessibilityLabel(Text("График. " + metric.title))
+                    .accessibilityValue(Text(verbatim: time + ", " + value))
+                    .accessibilityAdjustableAction { direction in
+                        if let next = window.adjacentSample(to: chosen.time, forward: direction == .increment) {
+                            selected = next
+                        }
+                    }
+            }
+            .transaction { transaction in
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
+            .onChange(of: window.interval) { _, interval in
+                if let selected, selected < interval.start || selected > interval.end { self.selected = nil }
+            }
+        }
+    }
+
+    private func plot(_ chosen: SensorChartWindow.Selection) -> some View {
+        let ticks = window.ticks
+        let baseline = ticks[0], top = ticks[ticks.count - 1]
+        return Chart {
+            RuleMark(x: .value("Выбрано", chosen.position))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4])).foregroundStyle(.white.opacity(0.7))
+            if let value = chosen.value {
+                PointMark(x: .value("Время", chosen.position), y: .value(metric.title, value))
+                    .symbolSize(84).foregroundStyle(.white)
+                PointMark(x: .value("Время", chosen.position), y: .value(metric.title, value))
+                    .symbolSize(42).foregroundStyle(metric.tint)
+            }
+        }
+        .chartLegend(.hidden)
+        .chartXScale(domain: 0.0...1.0, range: .plotDimension(padding: 6))
+        .chartYScale(domain: baseline...top, range: .plotDimension(padding: 6))
+        .chartXAxis {
+            AxisMarks(values: SensorChartDrawing.axisPositions) { tick in
+                AxisGridLine().foregroundStyle(DashboardLayout.rule.opacity(0.22))
+                if let x = tick.as(Double.self), let label = drawing.axisLabels[x] {
+                    AxisValueLabel {
+                        Text(verbatim: label)
+                            .font(.caption2).monospacedDigit().foregroundStyle(DashboardLayout.hint)
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: ticks) { _ in
+                AxisGridLine().foregroundStyle(DashboardLayout.rule.opacity(0.4))
+                AxisValueLabel().foregroundStyle(DashboardLayout.hint)
+            }
+        }
+        .chartBackground { proxy in
+            GeometryReader { geo in
+                if let anchor = proxy.plotFrame,
+                   let left = proxy.position(forX: 0.0), let right = proxy.position(forX: 1.0),
+                   let upper = proxy.position(forY: top), let lower = proxy.position(forY: baseline) {
+                    let frame = geo[anchor]
+                    drawing.curves(in: CGRect(x: frame.minX + left, y: frame.minY + upper,
+                                              width: right - left, height: lower - upper), color: metric.tint)
+                }
+            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                if let anchor = proxy.plotFrame,
+                   let left = proxy.position(forX: 0.0), let right = proxy.position(forX: 1.0), right > left {
+                    let frame = geo[anchor]
+                    SensorChartScrubber { x in
+                        selected = window.time(at: Double((x - left) / (right - left)))
+                    }
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+                }
+            }
+        }
+        .frame(height: 222)
     }
 }

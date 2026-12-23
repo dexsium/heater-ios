@@ -49,7 +49,7 @@ private struct FirmwareOverlay: View {
                         }
                         if let error = updates.errors[id] {
                             Text(error).foregroundStyle(.secondary)
-                        } else if info.phase != "rebooting" || info.runningTransfer == true {
+                        } else if info.phase != "rebooting" || info.runningTransfer == true || info.moduleOTA == true {
                             Text(info.message).foregroundStyle(.secondary)
                         }
                         Text("Можно закрыть приложение. Не отключайте питание пульта.")
@@ -107,7 +107,8 @@ struct FirmwareBadge: View {
         if ongoing {
             if updates.errors[deviceID] != nil { return "Уточняем ход обновления" }
             if info?.phase == "rebooting" { return "Пульт перезапускается" }
-            if info?.awaitingActivation == true { return "Ждём ответа отопителя" }
+            if info?.waitingForHeaterActivation == true { return "Файл передан · Ждём ответа отопителя" }
+            if info?.verifiedTransfer == true { return "Файл передан · 100 %" }
             if let info, info.phase == "sending", info.downloadOnly == true { return "Загрузка · \(info.transferPercent) %" }
             if let info, info.phase == "sending" { return "Обновление · \(info.transferPercent) %" }
             return "Проверяем установку"
@@ -134,7 +135,10 @@ struct FirmwareDevicePage: View {
                            restart: updates.restart(deviceID), sending: updates.submittingCommand(deviceID),
                            refresh: { await updates.refresh(device, store: store) },
                            install: { proposal in await updates.install(proposal, on: device, store: store) },
-                           restore: { await updates.restoreForUpdate(device, store: store) })
+                           restore: { await updates.restoreForUpdate(device, store: store) },
+                           savingAutoUpdate: updates.savingAutoUpdate[deviceID],
+                           autoUpdateError: updates.autoUpdateErrors[deviceID],
+                           setAutoUpdate: { await updates.setAutoUpdate($0, for: device, store: store) })
                 .task(id: scenePhase) {
                     if scenePhase == .active { await updates.refresh(device, store: store) }
                 }
@@ -182,6 +186,10 @@ struct FirmwareScreen: View {
     let refresh: @MainActor () async -> Void
     let install: @MainActor (FirmwareInfo.Proposal) async -> Void
     var restore: (@MainActor () async -> String)? = nil
+    var savingAutoUpdate: Bool? = nil
+    var autoUpdateError: String? = nil
+    var setAutoUpdate: (@MainActor (Bool) async -> Void)? = nil
+    @State private var demoAutoUpdate = false
     @State private var proposed: FirmwareInfo.Proposal?
     @State private var confirm = false
     @State private var checking = false
@@ -210,15 +218,11 @@ struct FirmwareScreen: View {
             Section {
                 if let error { Text(error).foregroundStyle(glow) }
                 else if sending {
-                    if info?.canInstallRunning == true {
-                        ProgressView("Ждём подтверждения режима отопителя…")
-                    } else {
-                        ProgressView(info?.proposal?.downloadOnly == true ? "Запрашиваем загрузку" : "Отправляем команду")
-                    }
+                    ProgressView(info?.submissionMessage ?? "Отправляем команду")
                 } else if pending && info?.installing != true {
                     ProgressView("Проверяем состояние установки")
                 } else if let info {
-                    if info.phase != "rebooting" || info.runningTransfer == true {
+                    if info.phase != "rebooting" || info.runningTransfer == true || info.moduleOTA == true {
                         Text(info.message)
                     } else {
                         Label("Передача прошивки завершена", systemImage: "checkmark.circle.fill")
@@ -264,11 +268,13 @@ struct FirmwareScreen: View {
                         offerChanged = false
                         proposed = proposal
                         confirm = true
-                    }.disabled(checking || sending || restoring || error != nil || info?.proposal == nil)
+                    }.disabled(checking || sending || restoring || savingAutoUpdate != nil || error != nil || info?.proposal == nil)
                 }
             } footer: {
-                if info?.stagedOTA == true {
-                    Text("Во время передачи и перезапуска не отключайте питание. После отключения питания файл может потребоваться скачать заново.")
+                if info?.moduleOTA == true {
+                    Text("Не отключайте питание пульта до конца обновления. Во время перезапуска используйте штатный пульт.")
+                } else if info?.stagedOTA == true {
+                    Text("Для передачи файла ответ отопителя не нужен. Перед перезапуском пульт ждёт свежего ответа до 30 секунд. Не отключайте питание пульта.")
                 } else if info?.installed?.build == 46, info?.newer != nil {
                     Text("Пока на пульте сборка 46, для передачи прошивки нужны свежие ответы отопителя. Отдельная загрузка станет доступна после установки сборки 47.")
                 } else {
@@ -283,6 +289,7 @@ struct FirmwareScreen: View {
                     Text(failure).foregroundStyle(.secondary).accessibilityIdentifier("previousFirmwareFailure")
                 }
             }
+            autoUpdateSection
         }
         .navigationTitle("Обновление прошивки")
         .navigationBarTitleDisplayMode(.inline)
@@ -301,6 +308,8 @@ struct FirmwareScreen: View {
         } message: { proposal in
             if proposal.downloadOnly {
                 Text("Версия \(proposal.release.label). Пульт скачает и проверит файл без перезагрузки. Управление временно ограничено. Установку нужно будет подтвердить отдельно.")
+            } else if proposal.moduleOTA {
+                Text("Версия \(proposal.release.label). Пульт перезапустится независимо от состояния отопителя. До восстановления связи управление с телефона будет недоступно. Оставьте штатный пульт под рукой.")
             } else {
                 Text(proposal.live
                     ? "Версия \(proposal.release.label). Пульт перезапустится без выключения отопителя. До восстановления связи управление с телефона будет недоступно. Оставьте штатный пульт под рукой."
@@ -308,6 +317,44 @@ struct FirmwareScreen: View {
             }
         }
         .refreshable { await refresh() }
+    }
+
+    private var autoUpdateSection: some View {
+        Section {
+            Toggle("Обновлять автоматически", isOn: demo ? $demoAutoUpdate : Binding(
+                get: { savingAutoUpdate ?? info?.autoUpdate ?? false },
+                set: { enabled in
+                    guard let setAutoUpdate else { return }
+                    Task { await setAutoUpdate(enabled) }
+                }
+            ))
+            .disabled(!demo && (info?.autoUpdate == nil || setAutoUpdate == nil || savingAutoUpdate != nil ||
+                                error != nil || sending || restoring))
+            .accessibilityIdentifier("firmwareAutoUpdate")
+            if savingAutoUpdate != nil {
+                ProgressView("Сохраняем на сервере…")
+            } else if let autoUpdateError {
+                Text(autoUpdateError).foregroundStyle(glow)
+            }
+        } footer: {
+            if demo {
+                Text("В деморежиме настройка не отправляется на сервер.")
+            } else if let info, info.autoUpdate == nil {
+                Text("Сервер пока не поддерживает автоматическое обновление.")
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let info, info.moduleOTA != true {
+                        Text("Сборку 53 установите вручную. Настройку для следующих версий можно сохранить уже сейчас.")
+                    }
+                    Text("При включённой настройке сервер устанавливает новые версии даже при закрытом приложении. Если пульт занят или отопитель сообщил об аварии, сервер отложит установку.")
+                    Text("Пульт может перезапуститься во время обогрева. Управление с телефона временно прервётся.")
+                    if info?.phase == "failed" || info?.savedOnController == true {
+                        Text("Для этой версии подтвердите установку вручную.")
+                    }
+                    if pending { Text("Выключение этой настройки не прервёт начатое обновление.") }
+                }
+            }
+        }
     }
 }
 
@@ -351,7 +398,7 @@ private struct FirmwareProgressPanel: View {
             }
         } else if pending, let info, info.phase == "sending" {
             VStack(spacing: 7) {
-                Text(info.awaitingActivation == true ? "Проверка перед перезапуском" :
+                Text(info.verifiedTransfer ? "Файл передан и проверен" :
                      info.downloadOnly == true ? "Загрузка на пульт" : "Этап 1 из 2 · Передача")
                     .foregroundStyle(glow).font(.subheadline.weight(.semibold))
                 FirmwareDial(phase: "sending", percent: info.transferPercent)
@@ -368,7 +415,7 @@ struct FirmwareDial: View {
     let phase: String
     let percent: Int
     @State private var spin = false
-    private var value: Int { phase == "installed" ? 100 : min(max(0, percent), 99) }
+    private var value: Int { phase == "installed" ? 100 : min(max(0, percent), phase == "sending" ? 100 : 99) }
     private var quantified: Bool { phase == "sending" || phase == "rebooting" || phase == "installed" }
     private var spoken: String {
         if phase == "rebooting" { return "Перезапуск, оценка \(value) процентов" }

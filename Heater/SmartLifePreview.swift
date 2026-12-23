@@ -15,6 +15,39 @@ extension SmartLifeStore {
 }
 
 #if DEBUG && targetEnvironment(simulator)
+extension SensorHistory {
+    // Relative to the requested window so the UI tests also work across midnight
+    // and on dates with 23 or 25 hours. Only the completed windows have a gap.
+    static func chartFixture(start: Date?, end: Date) -> SensorHistory {
+        let upper = Int(end.timeIntervalSince1970)
+        let lower = Int(start?.timeIntervalSince1970 ?? end.timeIntervalSince1970 - 86_400)
+        if let start, Calendar.current.isDateInToday(start) {
+            return SensorHistory(points: [
+                SensorArchivePoint(at: lower, temperature: 4.9, humidity: 41.8)
+            ], background: true)
+        }
+
+        let duration = upper - lower
+        guard duration > 0 else { return SensorHistory() }
+        var points = [SensorArchivePoint]()
+        var offset = 0
+        while offset < duration {
+            defer { offset += offset.isMultiple(of: 900) ? 540 : 360 }
+            let fraction = Double(offset) / Double(duration)
+            guard !(0.35...0.68).contains(fraction) else { continue }
+            let left = fraction < 0.35
+            let slope = min(1.0, max(0.0, (fraction - 0.89) / 0.1))
+            let peak = fraction < 0.14 ? pow(sin(.pi * fraction / 0.14), 2) : 0
+            let trough = (0.68...0.77).contains(fraction) ? pow(sin(.pi * (fraction - 0.68) / 0.09), 2) : 0
+            points.append(SensorArchivePoint(at: lower + offset,
+                temperature: left ? 7.7 + 4 * peak : -2.8 - 0.3 * slope - 3 * trough,
+                humidity: left ? 35.6 + 16 * peak : 64.5 + 0.7 * slope - 20 * trough))
+        }
+        points.append(SensorArchivePoint(at: upper, temperature: -3.1, humidity: 65.2))
+        return SensorHistory(points: points, background: true)
+    }
+}
+
 private struct SmartLifePreviewVault: SmartLifeSaving {
     func load() throws -> SmartLifeLink? {
         SmartLifeLink(account: SmartLifeAccount(region: .centralEurope, clientID: "preview",

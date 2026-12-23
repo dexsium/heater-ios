@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      history:
+        description: 'Графики датчиков и обновление пульта'
+        type: boolean
+        default: false
       power:
         description: 'Удержание кнопки запуска и остановки, демо и имитация таймаута'
         type: boolean
@@ -85,11 +89,14 @@ jobs:
         timeout-minutes: ${{ inputs.power && 14 || 65 }}
         env:
           FOCUSED: ${{ inputs.maintenance }}
+          HISTORY: ${{ inputs.history }}
           POWER: ${{ inputs.power }}
         run: |
           TEST_ARGS=()
           if [[ "$POWER" == "true" ]]; then
             TEST_ARGS+=(-only-testing:HeaterUITests/PowerHoldTests)
+          elif [[ "$HISTORY" == "true" ]]; then
+            TEST_ARGS+=(-only-testing:HeaterTests/SensorCurveTests -only-testing:HeaterTests/FirmwareTests -only-testing:HeaterUITests/SmartLifeSensorChartTests -only-testing:HeaterUITests/MaintenanceTests/testDemoFirmwareInstallAndConfirmation)
           elif [[ "$FOCUSED" == "true" ]]; then
             TEST_ARGS+=(-only-testing:HeaterTests -only-testing:HeaterUITests/MaintenanceTests)
           fi
