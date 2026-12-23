@@ -54,6 +54,7 @@ let package = Package(name: "Heater", targets: [
 ''', encoding='utf-8')
         models = [
             'import Foundation',
+            read('PowerHoldButton', 'final class PowerTouchView:'),
             read('DeviceConnection'),
             read('FuelModel'),
             read('RadioExchange'),
@@ -75,7 +76,7 @@ let package = Package(name: "Heater", targets: [
         ]
         (src / 'Models.swift').write_text('\n'.join(models), encoding='utf-8')
         for filename in ('SettingsConnectionTests.swift', 'ScheduleTests.swift', 'FirmwareTests.swift', 'FuelTests.swift', 'InboxTests.swift',
-                         'PushDeliveryTests.swift', 'MeasurementHistoryTests.swift'):
+                         'PushDeliveryTests.swift', 'MeasurementHistoryTests.swift', 'PowerHoldTimingTests.swift'):
             suite = (root / 'HeaterTests' / filename).read_text(encoding='utf-8')
             if filename == 'PushDeliveryTests.swift':
                 suite = suite.replace('import UserNotifications', 'import Foundation')
