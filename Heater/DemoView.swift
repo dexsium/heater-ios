@@ -292,12 +292,16 @@ struct DemoView: View {
     private func demoPower(_ layout: DashboardLayout) -> some View {
         Group {
             switch page {
-            case .off: Button("Запустить отопитель") { page = .starting }
+            case .off, .running, .power:
+                PowerHoldButton(layout: layout, stop: running) {
+                    page = running ? .stopping : .starting
+                }
+                .disabled(showPages || showHistory || showClimate || showFaultGuide)
             case .pumpFault: Button("Показать без ошибки") { page = .off }
             case .starting: Button("Показать работу") { page = .running }
             case .stopping: Button("Показать режим ожидания") { page = .off }
             case .noResponse: Button("Проверить связь") { page = .running }
-            default: Button("Остановить отопитель") { page = .stopping }
+            default: EmptyView()
             }
         }.buttonStyle(DashboardPowerStyle(layout: layout, stop: running))
     }

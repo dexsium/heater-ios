@@ -281,7 +281,7 @@ final class MaintenanceTests: XCTestCase {
             waitForExpectations(timeout: 8)
             capture("dial-" + number)
         }
-        app.buttons["Запустить отопитель"].tap()
+        app.buttons["Запустить отопитель"].press(forDuration: 3.3)
         XCTAssertTrue(app.buttons["Показать работу"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Увеличить"].isEnabled)
         capture("dial-starting")
@@ -289,7 +289,7 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(app.buttons["Остановить отопитель"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Уменьшить"].isEnabled)
         capture("dial-running")
-        app.buttons["Остановить отопитель"].tap()
+        app.buttons["Остановить отопитель"].press(forDuration: 3.3)
         XCTAssertTrue(app.buttons["Показать режим ожидания"].waitForExistence(timeout: 5))
         capture("dial-purge")
     }

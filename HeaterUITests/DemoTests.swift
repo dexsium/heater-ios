@@ -182,7 +182,8 @@ final class DemoTests: XCTestCase {
             }
         }
         assertLocked()
-        app.buttons["Запустить отопитель"].tap()
+        app.buttons["Запустить отопитель"].press(forDuration: 3.3)
+        XCTAssertTrue(app.buttons["Показать работу"].waitForExistence(timeout: 5))
         assertLocked()
         app.buttons["Показать работу"].tap()
         XCTAssertTrue(automatic.isSelected)
@@ -198,7 +199,8 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["settingValue"].label, "H4")
         minus.tap()
         XCTAssertEqual(app.staticTexts["settingValue"].label, "H3")
-        app.buttons["Остановить отопитель"].tap()
+        app.buttons["Остановить отопитель"].press(forDuration: 3.3)
+        XCTAssertTrue(app.buttons["Показать режим ожидания"].waitForExistence(timeout: 5))
         assertLocked()
         app.buttons["Показать режим ожидания"].tap()
         assertLocked()

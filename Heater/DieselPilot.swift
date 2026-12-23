@@ -341,6 +341,16 @@ struct DieselPilotAPI: HeaterAPI {
             observe(device: device, status: nil)
         }
     }
+    struct PowerRequest {
+        let deviceID: UUID
+        let turnOn: Bool
+        var sending = false
+        var label: String {
+            guard sending else { return "Проверяем состояние…" }
+            return turnOn ? "Запускаем…" : "Останавливаем…"
+        }
+    }
+    @Published private(set) var powerRequest: PowerRequest?
     @Published var commandProgress: String?
     @Published var localRoute = false
     var confirmationDelay: UInt64 = 1_500_000_000
@@ -363,11 +373,14 @@ struct DieselPilotAPI: HeaterAPI {
         busy = true
         message = nil
         commandProgress = "Проверяем состояние"
-        defer { busy = false; commandProgress = nil }
+        defer { powerRequest = nil; busy = false; commandProgress = nil }
         let shown = status
         let liveDevice = devices.contains { $0.id == device.id }
         guard device.validTarget, (screenID == nil || liveDevice), screenID == nil || screenID == device.id,
               !liveDevice || devices.contains(where: { $0.sameAddress(as: device) }) else { return }
+        if value == "power", let desiredPower {
+            powerRequest = PowerRequest(deviceID: device.id, turnOn: desiredPower)
+        }
         let start = ProcessInfo.processInfo.systemUptime
         func stillSelected() -> Bool {
             (screenID == nil || screenID == device.id) && (!liveDevice || devices.contains {
@@ -440,6 +453,9 @@ struct DieselPilotAPI: HeaterAPI {
             awaiting = "Ждём подтверждения отопителя"
         }
         commandProgress = fast && route.cloud != nil ? awaiting : "Отправляем команду"
+        if value == "power" {
+            powerRequest = PowerRequest(deviceID: device.id, turnOn: target, sending: true)
+        }
         do {
             let id = UUID()
             if let lan = route.lan {

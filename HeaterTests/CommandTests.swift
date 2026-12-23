@@ -31,6 +31,33 @@ private actor FakeAPI: HeaterAPI {
 }
 
 final class CommandTests: XCTestCase {
+    @MainActor func testPowerLabelFollowsWriteAndNeverChangesTelemetry() async throws {
+        for start in [true, false] {
+            let state = start ? "OFF" : "RUNNING"
+            let api = try FakeAPI(#"{"state":"\#(state)","radioValid":true,"radioAgeMs":100}"#,
+                                  loseResponse: true, delay: 100_000_000)
+            let store = HeaterStore(api: api)
+            store.confirmationDelay = 1_000_000
+            let device = SavedDevice(name: "Тест", host: "192.0.2.1")
+            await api.delayPoll()
+            let request = Task { await store.command("power", device: device, desiredPower: start) }
+            while await api.reads() == 0 { await Task.yield() }
+            XCTAssertEqual(store.powerRequest?.label, "Проверяем состояние…")
+            for _ in 0..<200 where !((store.powerRequest?.sending) ?? false) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(store.powerRequest?.label, start ? "Запускаем…" : "Останавливаем…")
+            XCTAssertEqual(store.powerRequest?.deviceID, device.id)
+            XCTAssertEqual(store.status?.state, state)
+            await request.value
+            XCTAssertNil(store.powerRequest)
+            XCTAssertEqual(store.status?.state, state)
+            XCTAssertNotNil(store.message)
+            let sent = await api.count()
+            XCTAssertEqual(sent, 1)
+        }
+    }
+
     @MainActor func testPollDoesNotSwallowCommand() async throws {
         let api = try FakeAPI(#"{"state":"OFF","radioValid":true,"radioAgeMs":10}"#, loseResponse: true)
         let store = HeaterStore(api: api)

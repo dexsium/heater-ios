@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      power:
+        description: 'Удержание кнопки запуска и остановки, демо и имитация таймаута'
+        type: boolean
+        default: false
       maintenance:
         description: 'Только модульные тесты и проверка обновления и сброса'
         type: boolean
@@ -47,13 +51,32 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl status_bar "$ID" override --time '9:41' --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100
+      - name: Проверка таймера, заливки и однократной отправки
+        if: inputs.power
+        timeout-minutes: 12
+        run: |
+          xcodebuild test-without-building -parallel-testing-enabled NO -scheme Heater \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build \
+            -only-testing:HeaterTests/PowerHoldInteractionTests -only-testing:HeaterTests/CommandTests \
+            -resultBundlePath Power.xcresult CODE_SIGNING_ALLOWED=NO
+          mkdir -p PowerScreens
+          xcrun xcresulttool export attachments --path Power.xcresult --output-path PowerScreens
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.power
+        with:
+          name: power-progress
+          path: PowerScreens
+          if-no-files-found: warn
       - name: Тестирование на подготовленном симуляторе
-        timeout-minutes: 65
+        timeout-minutes: ${{ inputs.power && 14 || 65 }}
         env:
           FOCUSED: ${{ inputs.maintenance }}
+          POWER: ${{ inputs.power }}
         run: |
           TEST_ARGS=()
-          if [[ "$FOCUSED" == "true" ]]; then
+          if [[ "$POWER" == "true" ]]; then
+            TEST_ARGS+=(-only-testing:HeaterUITests/PowerHoldTests)
+          elif [[ "$FOCUSED" == "true" ]]; then
             TEST_ARGS+=(-only-testing:HeaterTests -only-testing:HeaterUITests/MaintenanceTests)
           fi
           xcodebuild test-without-building -parallel-testing-enabled NO "${TEST_ARGS[@]}" -scheme Heater -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"

@@ -529,7 +529,10 @@ struct Dashboard: View {
     }
 
     @ViewBuilder private func power(_ device: SavedDevice, _ layout: DashboardLayout) -> some View {
-        if updates.pending(deviceID) && !canStopWhileUpdating {
+        if let request = store.powerRequest, request.deviceID == deviceID {
+            PowerHoldButton(layout: layout, stop: !request.turnOn, pending: request.label) {}
+                .disabled(true)
+        } else if updates.pending(deviceID) && !canStopWhileUpdating {
             Group {
                 if updates.errors[deviceID] != nil {
                     Text("Проверяем связь с сервером")
@@ -543,9 +546,12 @@ struct Dashboard: View {
                 .background { DashboardGlass(layout: layout) }
         } else if online, let status = store.status, status.stablePower {
             let stop = status.state == "RUNNING"
-            Button(stop ? "Остановить отопитель" : "Запустить отопитель") {
+            PowerHoldButton(layout: layout, stop: stop, device: device) {
+                guard online, !powerBlocked, store.status?.stablePower == true,
+                      store.status?.state == (stop ? "RUNNING" : "OFF"),
+                      !updates.pending(deviceID) || canStopWhileUpdating else { return }
                 Task { await store.command("power", device: device, desiredPower: !stop) }
-            }.buttonStyle(DashboardPowerStyle(layout: layout, stop: stop)).disabled(store.busy)
+            }.disabled(powerBlocked)
         } else {
             Text(transitionMessage)
                 .font(.headline).foregroundStyle(.secondary)
@@ -554,6 +560,11 @@ struct Dashboard: View {
                 .background { DashboardGlass(layout: layout) }
                 .accessibilityIdentifier("unknownHeaterState")
         }
+    }
+
+    private var powerBlocked: Bool {
+        store.busy || store.message != nil || showSettings || showClimate ||
+            showFaultGuide || showHistory || showWeather || scenePhase != .active
     }
 
     private var canStopWhileUpdating: Bool {

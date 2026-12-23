@@ -368,6 +368,21 @@ private struct BatteryMark: View {
     }
 }
 
+struct DashboardPowerBackground: View {
+    let layout: DashboardLayout
+    let stop: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: layout.radius)
+        if stop { shape.fill(Color(red: 0.85, green: 0.19, blue: 0.12)) }
+        else {
+            shape.fill(DashboardLayout.blue).overlay {
+                shape.strokeBorder(LinearGradient(colors: [.cyan, .blue], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
+            }
+        }
+    }
+}
+
 struct DashboardPowerStyle: ButtonStyle {
     let layout: DashboardLayout
     var stop = false
@@ -377,14 +392,7 @@ struct DashboardPowerStyle: ButtonStyle {
             .font(.system(size: 46 * layout.x, weight: .bold)).lineLimit(1).minimumScaleFactor(0.72)
             .frame(maxWidth: .infinity, minHeight: layout.action)
             .foregroundStyle(.white)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: layout.radius)
-                if stop { shape.fill(Color(red: 0.85, green: 0.19, blue: 0.12)) }
-                else {
-                    shape.fill(DashboardLayout.blue)
-                    shape.strokeBorder(LinearGradient(colors: [.cyan, .blue], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
-                }
-            }
+            .background { DashboardPowerBackground(layout: layout, stop: stop) }
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.48)
             .contentShape(Rectangle())
     }
