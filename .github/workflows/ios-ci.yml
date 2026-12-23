@@ -9,6 +9,10 @@ on:
         description: 'Удержание кнопки запуска и остановки, демо и имитация таймаута'
         type: boolean
         default: false
+      alternateSimulator:
+        description: 'Дополнительная проверка кнопки на симуляторе iOS 26'
+        type: boolean
+        default: false
       maintenance:
         description: 'Только модульные тесты и проверка обновления и сброса'
         type: boolean
@@ -17,7 +21,9 @@ permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.power && inputs.alternateSimulator && 'macos-26' || 'xcode-27' }}
+    env:
+      SIM_MAJOR: ${{ inputs.power && inputs.alternateSimulator && '26' || '27' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Проверка окружения
@@ -32,14 +38,18 @@ jobs:
           git -C "$RUNNER_TEMP/XcodeGen" checkout 21ac9944b0ab546a07422dbed86f33dd2ebd76f8
           swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --product xcodegen
           "$RUNNER_TEMP/XcodeGen/.build/release/xcodegen" generate
-      - name: Выбор симулятора iOS 27
+      - name: Выбор симулятора iOS
         run: |
-          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; phones=[x for k,v in d.items() if "iOS-27-" in k for x in v if x["name"].startswith("iPhone") and x["isAvailable"]]; print(next((x["udid"] for x in phones if x["name"]=="iPhone 15"),phones[0]["udid"]))')
+          # Only the temporary simulator project changes. Device builds use project.yml unchanged.
+          if [[ "$SIM_MAJOR" == 26 ]]; then
+            sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = 27.0;/IPHONEOS_DEPLOYMENT_TARGET = 26.0;/g' Heater.xcodeproj/project.pbxproj
+          fi
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,os,sys; d=json.load(sys.stdin)["devices"]; phones=[x for k,v in d.items() if "iOS-"+os.environ["SIM_MAJOR"]+"-" in k for x in v if x["name"].startswith("iPhone") and x["isAvailable"]]; print(next((x["udid"] for x in phones if x["name"]=="iPhone 15"),phones[0]["udid"]))')
           xcrun simctl list devices available | grep "$ID"
           ID=$(xcrun simctl clone "$ID" "Heater-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
           echo "SIMULATOR_ID=$ID" >> "$GITHUB_ENV"
       - name: Проверка deployment target
-        run: xcodebuild -showBuildSettings -scheme Heater | grep 'IPHONEOS_DEPLOYMENT_TARGET = 27.0'
+        run: xcodebuild -showBuildSettings -scheme Heater | grep -F "IPHONEOS_DEPLOYMENT_TARGET = $SIM_MAJOR.0"
       - name: Сборка тестов до запуска симулятора
         timeout-minutes: 20
         run: |
@@ -59,6 +69,9 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build \
             -only-testing:HeaterTests/PowerHoldInteractionTests -only-testing:HeaterTests/CommandTests \
             -resultBundlePath Power.xcresult CODE_SIGNING_ALLOWED=NO
+      - name: Экспорт промежуточного кадра
+        if: always() && inputs.power && hashFiles('Power.xcresult/Info.plist') != ''
+        run: |
           mkdir -p PowerScreens
           xcrun xcresulttool export attachments --path Power.xcresult --output-path PowerScreens
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -68,6 +81,7 @@ jobs:
           path: PowerScreens
           if-no-files-found: warn
       - name: Тестирование на подготовленном симуляторе
+        if: success() || (!cancelled() && inputs.power && hashFiles('Power.xcresult/Info.plist') != '')
         timeout-minutes: ${{ inputs.power && 14 || 65 }}
         env:
           FOCUSED: ${{ inputs.maintenance }}
