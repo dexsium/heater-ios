@@ -71,16 +71,19 @@ private actor SmartLifePreviewClient: SmartLifeServing {
         let count = Int(end.suffix(2)) ?? 1
         let now = Date()
         let current = SmartLifeEnergySnapshot.key(now, period: .month)
+        func dailyEnergy(_ day: Int) -> Double {
+            Double((day * 7) % 13 + 5) / 4
+        }
         var data = [String: Double]()
         for index in 1...count {
             let code = prefix + String(format: "%02d", index)
             if period == .day {
-                data[code] = Double((index * 7) % 13 + 5) / 4
+                data[code] = dailyEnergy(index)
             } else {
                 let cal = SmartLifeEnergySnapshot.calendar
                 let date = cal.date(from: DateComponents(year: Int(prefix), month: index)) ?? now
                 let days = code == current ? cal.component(.day, from: now) : cal.range(of: .day, in: .month, for: date)?.count ?? 30
-                data[code] = (1...days).reduce(0.0) { $0 + Double(($1 * 7) % 13 + 5) / 4 }
+                data[code] = (1...days).reduce(0.0) { $0 + dailyEnergy($1) }
             }
         }
         return data
