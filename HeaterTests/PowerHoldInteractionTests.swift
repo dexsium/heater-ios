@@ -62,7 +62,11 @@ final class PowerHoldInteractionTests: XCTestCase {
             ForEach([false, true], id: \.self) { stop in
                 PowerHoldButton(layout: layout, stop: stop) { XCTFail("No command at the midpoint") }
             }
-        }.padding(.horizontal, layout.inset).background(DashboardBackdrop())
+        }
+        .padding(.horizontal, layout.inset)
+        .background(DashboardBackdrop())
+        // A separate UIKit hosting window has no SwiftUI WindowGroup to supply this.
+        .environment(\.scenePhase, .active)
         window.rootViewController = UIHostingController(rootView: screen)
         window.isHidden = false
         defer { window.isHidden = true }
@@ -75,6 +79,7 @@ final class PowerHoldInteractionTests: XCTestCase {
         let buttons = find(window)
         XCTAssertEqual(buttons.count, 2)
         for button in buttons {
+            XCTAssertTrue(button.isUserInteractionEnabled)
             button.beginHold(at: 10)
             button.advanceHold(at: 11.5, inside: true)
             let bar = try XCTUnwrap(button.layer.sublayers?.first)
