@@ -298,15 +298,17 @@ private struct DeviceRow: View {
             }
             Spacer()
             if let climate = status?.controllerClimate {
-                VStack(alignment: .trailing, spacing: 4) {
-                    HStack(spacing: 5) {
+                Grid(alignment: .trailing, horizontalSpacing: 5, verticalSpacing: 6) {
+                    GridRow {
                         Image(systemName: SmartLifeSensorMetric.temperature.symbol)
-                            .foregroundStyle(SmartLifeSensorMetric.temperature.tint).accessibilityHidden(true)
+                            .foregroundStyle(SmartLifeSensorMetric.temperature.tint)
+                            .frame(width: 16).accessibilityHidden(true)
                         Text(climate.temperatureText)
                     }
-                    HStack(spacing: 5) {
+                    GridRow {
                         Image(systemName: SmartLifeSensorMetric.humidity.symbol)
-                            .foregroundStyle(SmartLifeSensorMetric.humidity.tint).accessibilityHidden(true)
+                            .foregroundStyle(SmartLifeSensorMetric.humidity.tint)
+                            .frame(width: 16).accessibilityHidden(true)
                         Text(climate.humidityText)
                     }
                 }

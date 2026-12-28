@@ -7,7 +7,7 @@ struct SmartLifeSensorSummary: View {
     let state: SmartLifeSensorState
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
+        Grid(alignment: .trailing, horizontalSpacing: 5, verticalSpacing: 6) {
             reading(.temperature, state.temperature)
             reading(.humidity, state.humidity)
         }
@@ -17,8 +17,9 @@ struct SmartLifeSensorSummary: View {
     }
 
     private func reading(_ metric: SmartLifeSensorMetric, _ value: Double?) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: metric.symbol).foregroundStyle(metric.tint).accessibilityHidden(true)
+        GridRow {
+            Image(systemName: metric.symbol).foregroundStyle(metric.tint)
+                .frame(width: 16).accessibilityHidden(true)
             Text(metric.text(value)).foregroundStyle(.white)
         }
         .accessibilityElement(children: .ignore)
