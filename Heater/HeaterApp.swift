@@ -116,18 +116,14 @@ struct DeviceList: View {
             }
             .heaterPageBackground().navigationTitle("Мои устройства")
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { InboxBell() }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showingDemo = true } label: {
-                            Text("Демо")
-                                .font(.body.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .frame(minWidth: 56, minHeight: 44)
-                                .contentShape(Rectangle())
+                    ToolbarItem(placement: .topBarTrailing) { InboxBell() }
+                    #if DEBUG
+                    ToolbarItem(placement: .topBarLeading) {
+                        if ProcessInfo.processInfo.arguments.contains("-ui-test-empty") {
+                            Button("Демо") { showingDemo = true }.accessibilityIdentifier("openDemo")
                         }
-                        .accessibilityIdentifier("openDemo")
-                        .accessibilityHint("Открывает демонстрацию без управления вашим отопителем")
                     }
+                    #endif
                 }
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 10) {
@@ -293,15 +289,29 @@ private struct DeviceRow: View {
                     Text("№\(number) · ESP32\(device.moduleID.map { " " + String($0.suffix(4)) } ?? "")")
                         .font(.caption.weight(.semibold)).foregroundStyle(amber)
                 }
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    if let stateColor {
+                        Circle().fill(stateColor).frame(width: 7, height: 7).accessibilityHidden(true)
+                    }
+                    Text(detail).foregroundStyle(stateColor ?? .secondary)
+                }.font(.caption)
             }
             Spacer()
             if let climate = status?.controllerClimate {
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(climate.temperatureText)
-                    Text(climate.humidityText)
+                    HStack(spacing: 5) {
+                        Image(systemName: SmartLifeSensorMetric.temperature.symbol)
+                            .foregroundStyle(SmartLifeSensorMetric.temperature.tint).accessibilityHidden(true)
+                        Text(climate.temperatureText)
+                    }
+                    HStack(spacing: 5) {
+                        Image(systemName: SmartLifeSensorMetric.humidity.symbol)
+                            .foregroundStyle(SmartLifeSensorMetric.humidity.tint).accessibilityHidden(true)
+                        Text(climate.humidityText)
+                    }
                 }
-                .foregroundStyle(amber)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
                 .monospacedDigit()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Наш пульт, температура \(climate.temperatureText), влажность \(climate.humidityText)")
@@ -332,7 +342,16 @@ private struct DeviceRow: View {
         guard attempted else { return "Проверка связи…" }
         guard connected else { return issue?.label ?? "Модуль недоступен" }
         guard let status, status.fresh else { return "Модуль в сети · Нет ответа отопителя" }
+        if status.state == "OFF" { return "В ожидании" }
         return status.russianState
+    }
+    private var stateColor: Color? {
+        guard connected, let status, status.fresh else { return nil }
+        switch status.state {
+        case "RUNNING": return .green
+        case "OFF": return .blue
+        default: return nil
+        }
     }
 }
 

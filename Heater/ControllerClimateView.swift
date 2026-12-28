@@ -4,7 +4,6 @@ struct DashboardClimateView: View {
     let layout: DashboardLayout
     let climate: DashboardClimate
     let exchanger: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
     let openHistory: (() -> Void)?
     var weather: DashboardWeather? = nil
@@ -118,8 +117,6 @@ struct DashboardClimateView: View {
                                                 startPoint: .top, endPoint: .bottom), lineWidth: 3.2 * s)
                 .shadow(color: color.opacity(frost ? 0.94 : 0.48), radius: 11 * s)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.8), value: blend)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: frost)
     }
 }
 

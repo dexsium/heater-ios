@@ -313,7 +313,26 @@ private struct HistoryGraph: View {
                 let next = index + (direction == .increment ? 1 : -1)
                 if data.rows.indices.contains(next) { select(data.rows[next].time) }
             }
+            if let limits = series.limits {
+                let values = data.rows.compactMap { metric.value($0) }.filter(\.isFinite)
+                if !values.isEmpty {
+                    VStack(spacing: 8) {
+                        statistic("Минимум", limits.lowerBound)
+                        Divider()
+                        statistic("Среднее по замерам", values.reduce(0, +) / Double(values.count))
+                        Divider()
+                        statistic("Максимум", limits.upperBound)
+                    }.padding(.top, 4)
+                }
+            }
         }.padding(14).background { HeaterCardSurface() }
+    }
+    private func statistic(_ title: String, _ value: Double) -> some View {
+        HStack {
+            Text(title).foregroundStyle(HistoryStyle.muted)
+            Spacer()
+            Text(metric.text(value)).foregroundStyle(HistoryStyle.text).monospacedDigit()
+        }.font(.subheadline)
     }
     private var heading: some View { Text(metric.title).font(.callout.bold()).foregroundStyle(metric.color) }
     private var limits: some View { Text(range).font(.caption2).monospacedDigit().foregroundStyle(HistoryStyle.muted) }
