@@ -328,7 +328,7 @@ private struct PlugCounterSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } } }
             .onAppear {
                 if let counter = store.energySnapshot(id: deviceID).counter {
-                    reading = SmartLifeEnergySnapshot.format(counter.reading, max: 4)
+                    reading = String(format: "%.4f", locale: Locale(identifier: "ru_RU"), counter.reading)
                     at = Date(timeIntervalSince1970: TimeInterval(counter.at))
                 }
             }
