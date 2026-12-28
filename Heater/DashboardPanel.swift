@@ -31,6 +31,7 @@ struct DashboardPanel<Notice: View, Power: View>: View {
     var screens: (() -> Void)? = nil
     var attach: (() -> Void)? = nil
     var openHistory: (() -> Void)? = nil
+    var openFuel: (() -> Void)? = nil
     var recordingText: String? = nil
     @ViewBuilder let notice: () -> Notice
     @ViewBuilder let power: () -> Power
@@ -63,7 +64,12 @@ struct DashboardPanel<Notice: View, Power: View>: View {
                                          openHistory: openHistory, weather: weather, onWeather: onWeather)
                         .accessibilityElement(children: .contain).accessibilityIdentifier("ambientTemperatureCard")
                         .modifier(DashboardRefreshAction())
-                    DashboardFuelCard(layout: layout, fuel: fuel)
+                    Button(action: { openFuel?() }) {
+                        DashboardFuelCard(layout: layout, fuel: fuel)
+                            .contentShape(Rectangle())
+                    }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Открыть раздел топлива")
                         .padding(.bottom, layout.fuelGap)
                     controls
                     grid

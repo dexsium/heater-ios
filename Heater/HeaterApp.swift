@@ -296,7 +296,16 @@ private struct DeviceRow: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if let value = status?.roomTemperature { Text("\(value)°C").foregroundStyle(amber) }
+            if let climate = status?.controllerClimate {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(climate.temperatureText)
+                    Text(climate.humidityText)
+                }
+                .foregroundStyle(amber)
+                .monospacedDigit()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Наш пульт, температура \(climate.temperatureText), влажность \(climate.humidityText)")
+            }
             Image(systemName: "chevron.right").foregroundStyle(.secondary)
         }.padding().background { HeaterCardSurface() }
         .contentShape(Rectangle())
@@ -342,6 +351,7 @@ struct Dashboard: View {
     @State private var showFaultGuide = false
     @State private var showClimate = false
     @State private var showHistory = false
+    @State private var showFuel = false
     @State private var showWeather = false
     @StateObject private var fuel = DashboardFuelStore()
     @StateObject private var weather: WeatherStore
@@ -379,7 +389,7 @@ struct Dashboard: View {
                         fault: HeaterFaultState(status: status),
                         openFaultGuide: { showFaultGuide = true },
                         back: { dismiss() }, settings: { showSettings = true }, attach: attachTestSensor,
-                        openHistory: { showHistory = true }, recordingText: recording,
+                        openHistory: { showHistory = true }, openFuel: { showFuel = true }, recordingText: recording,
                         notice: {
                             if !device.isSecond { FirmwareBadge(deviceID: deviceID) }
                             if let control = status?.climateControl, control.enabled || [6,7,8,10,11,12,13].contains(control.reason) {
@@ -419,6 +429,7 @@ struct Dashboard: View {
                         MeasurementHistoryView(source: .device(device, store))
                     }
                     .navigationDestination(isPresented: $showSettings) { SettingsHomeView(deviceID: deviceID) }
+                    .navigationDestination(isPresented: $showFuel) { FuelView(device: device) }
                 // A sheet keeps the dashboard's single status poll alive while reading the guide.
                 .sheet(isPresented: $showClimate) { ClimateControlView(device: device) }
                 .sheet(isPresented: $showWeather) { WeatherSettings(weather: weather) }
@@ -563,7 +574,7 @@ struct Dashboard: View {
     }
 
     private var powerBlocked: Bool {
-        store.busy || store.message != nil || showSettings || showClimate ||
+        store.busy || store.message != nil || showSettings || showFuel || showClimate ||
             showFaultGuide || showHistory || showWeather || scenePhase != .active
     }
 
