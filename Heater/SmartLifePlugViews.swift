@@ -125,6 +125,7 @@ struct SmartLifePlugView: View {
     @Environment(\.scenePhase) private var phase
     @State private var editTariff = false
     @State private var editTimer = false
+    @State private var editCounter = false
     @State private var today = Date()
 
     var body: some View {
@@ -137,6 +138,27 @@ struct SmartLifePlugView: View {
                 PlugHeading("Показания").padding(.top, 8)
                 meter(state, energy: store.energySnapshot(id: deviceID))
                 readingTime(state)
+                PlugHeading("Счётчик электроэнергии").padding(.top, 12)
+                Button { editCounter = true } label: {
+                    PlugPanel {
+                        if let counter = store.energySnapshot(id: deviceID).counter {
+                            VStack(spacing: 0) {
+                                PlugRow(title: "Начальное показание", value: SmartLifeEnergySnapshot.kWh(counter.reading), arrow: true, height: 44)
+                                Text(Date(timeIntervalSince1970: TimeInterval(counter.at)), format: .dateTime.day().month().year().hour().minute())
+                                    .environment(\.timeZone, TimeZone(secondsFromGMT: 6 * 3600)!)
+                                    .font(.caption).foregroundStyle(plugHint).frame(maxWidth: .infinity, alignment: .leading)
+                                PlugLine()
+                                PlugRow(title: "Текущее показание", value: counter.covered > 0 ? "≈ " + SmartLifeEnergySnapshot.kWh(counter.current) : "Нет данных", height: 44)
+                                PlugLine()
+                                PlugRow(title: "Расход с начального показания", value: counter.covered > 0 ? "≈ " + SmartLifeEnergySnapshot.kWh(counter.energy) : "Нет данных", height: 44)
+                                Text("Расчёт по мощности розетки. Учтено \(counter.covered / 60) из \(counter.elapsed / 60) мин · время Омска.")
+                                    .font(.caption).foregroundStyle(plugHint).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        } else {
+                            PlugRow(title: "Задать начальное показание", arrow: true, height: 44)
+                        }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("plugCounter")
                 PlugHeading("Устройство").padding(.top, 6)
                 devicePanel(state)
                 NavigationLink {
@@ -171,6 +193,7 @@ struct SmartLifePlugView: View {
             }
         }
         .sheet(isPresented: $editTariff) { PlugTariffSheet(store: store, deviceID: deviceID) }
+        .sheet(isPresented: $editCounter) { PlugCounterSheet(store: store, deviceID: deviceID) }
         .sheet(isPresented: $editTimer) { PlugTimerSheet(store: store, deviceID: deviceID) }
     }
 
@@ -269,6 +292,46 @@ struct SmartLifePlugView: View {
                 PlugRow(title: "Таймер", value: seconds.map(SmartLifePlugState.duration) ?? "Недоступен",
                         arrow: editable, height: 40)
             }.buttonStyle(.plain).disabled(!editable || !store.canControlPlug(deviceID))
+        }
+    }
+}
+
+private struct PlugCounterSheet: View {
+    @ObservedObject var store: SmartLifeStore
+    let deviceID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var reading = ""
+    @State private var at = Date()
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Показание, кВт·ч", text: $reading).keyboardType(.decimalPad)
+                DatePicker("Дата и время · Омск", selection: $at, in: ...Date())
+                    .environment(\.timeZone, TimeZone(secondsFromGMT: 6 * 3600)!)
+                if let error { Text(error).foregroundStyle(.red) }
+                Button("Сохранить") {
+                    guard let value = SmartLifeEnergySnapshot.parseTariff(reading) else {
+                        error = "Введите корректное показание."; return
+                    }
+                    saving = true
+                    Task {
+                        do { try await store.savePlugCounter(id: deviceID, reading: value, at: at); dismiss() }
+                        catch { self.error = "Не удалось сохранить показание на сервере." }
+                        saving = false
+                    }
+                }.disabled(saving)
+            }
+            .navigationTitle("Начальное показание")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } } }
+            .onAppear {
+                if let counter = store.energySnapshot(id: deviceID).counter {
+                    reading = SmartLifeEnergySnapshot.format(counter.reading, max: 4)
+                    at = Date(timeIntervalSince1970: TimeInterval(counter.at))
+                }
+            }
         }
     }
 }

@@ -80,6 +80,24 @@ struct SmartLifeEnergyView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                if let counter = snapshot.counter {
+                    let parts = Calendar(identifier: .gregorian).dateComponents(in: TimeZone(secondsFromGMT: 6 * 3600)!, from: selected)
+                    let key = String(format: "%04d%02d", parts.year ?? 0, parts.month ?? 0)
+                    if let period = counter.months[key] {
+                        PlugPanel {
+                            VStack(spacing: 0) {
+                                PlugRow(title: "Начальное показание за период", value: "≈ " + SmartLifeEnergySnapshot.kWh(period.start), height: 44)
+                                Divider()
+                                PlugRow(title: "Конечное показание за период", value: "≈ " + SmartLifeEnergySnapshot.kWh(period.end), height: 44)
+                                Divider()
+                                PlugRow(title: "Расход за период", value: "≈ " + SmartLifeEnergySnapshot.kWh(period.energy), height: 44)
+                                Text("Расчёт по сохранённой мощности, время Омска. Учитываются доступные интервалы после начального показания.")
+                                    .font(.caption).foregroundStyle(muted).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                }
+
                 PlugArchivePanel(store: store, deviceID: deviceID)
                 if let issue = snapshot.issue {
                     Label(issue, systemImage: "exclamationmark.circle")

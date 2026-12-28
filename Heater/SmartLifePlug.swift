@@ -20,6 +20,7 @@ struct SmartLifeEnergySnapshot {
     var background = false
     var serverLast: Date?
     var serverHasPower = false
+    var counter: PlugCounter?
 
     // A calendar bucket has exactly one source. A published Tuya total,
     // including zero, replaces any estimate for the same period.

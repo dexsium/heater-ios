@@ -10,6 +10,18 @@ struct PlugArchiveResponse: Decodable, Sendable {
     var lastAt: Int? = nil
     var watts: Double? = nil
     var points: [SensorArchivePoint]? = nil
+    var counter: PlugCounter? = nil
+}
+
+struct PlugCounter: Decodable, Sendable {
+    struct Month: Decodable, Sendable {
+        let start, end, energy: Double
+        let seconds: Int
+    }
+    let at: Int
+    let reading, current, energy: Double
+    let covered, elapsed, lastAt: Int
+    let months: [String: Month]
 }
 
 enum PlugArchiveError: LocalizedError {
@@ -24,7 +36,7 @@ enum PlugArchiveError: LocalizedError {
 }
 
 struct PlugArchiveRequest: Encodable, Sendable {
-    enum Action: String, Encodable { case enable, sample, history, disable, forget }
+    enum Action: String, Encodable { case enable, sample, history, disable, forget, counter }
     struct Access: Encodable, Sendable {
         let clientID, secret, region, deviceID: String
     }
@@ -40,9 +52,11 @@ struct PlugArchiveRequest: Encodable, Sendable {
     let endingAt: Int?
     let temperature: Double?
     let humidity: Double?
+    var counterAt: Int? = nil
+    var counterReading: Double? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case scope, meter, year, action, tuya, watts, increment, kind, endingAt, temperature, humidity
+        case scope, meter, year, action, tuya, watts, increment, kind, endingAt, temperature, humidity, counterAt, counterReading
     }
     func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -51,6 +65,8 @@ struct PlugArchiveRequest: Encodable, Sendable {
         try fields.encode(year, forKey: .year)
         try fields.encode(action, forKey: .action)
         try fields.encodeIfPresent(tuya, forKey: .tuya)
+        try fields.encodeIfPresent(counterAt, forKey: .counterAt)
+        try fields.encodeIfPresent(counterReading, forKey: .counterReading)
         if climate {
             try fields.encode("climate", forKey: .kind)
             try fields.encodeIfPresent(endingAt, forKey: .endingAt)
@@ -153,6 +169,22 @@ private final class PlugArchiveRedirectGuard: NSObject, URLSessionTaskDelegate {
 #endif
 
 extension SmartLifeStore {
+    func savePlugCounter(id: String, reading: Double, at: Date) async throws {
+        guard let account = plugAccount, socket(id) != nil, archives(id),
+              reading.isFinite, (0...1_000_000_000).contains(reading), at <= Date() else {
+            throw PlugArchiveError.unavailable
+        }
+        let token = plugNamespace
+        var request = PlugArchiveRequest(.counter, account: account, id: id,
+            year: SmartLifeEnergySnapshot.calendar.component(.year, from: at))
+        request.counterAt = Int(at.timeIntervalSince1970)
+        request.counterReading = reading
+        let result = try await archiveClient.send(request)
+        guard token == plugNamespace, let counter = result.counter else { throw PlugArchiveError.unavailable }
+        var snapshot = energySnapshot(id: id)
+        snapshot.counter = counter
+        energy[id] = snapshot
+    }
     private func archiveKey(_ account: SmartLifeAccount) -> String {
         "plug-archive." + PlugArchiveRequest(.forget, account: account, id: "", year: 0).scope
     }
@@ -296,6 +328,7 @@ extension SmartLifeStore {
                 }
             }
             snapshot.serverEnabled = response.enabled
+            snapshot.counter = response.counter
             snapshot.background = response.background
             snapshot.serverChecked = Date()
             snapshot.serverLast = response.lastAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
