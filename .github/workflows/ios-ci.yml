@@ -25,9 +25,9 @@ permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: ${{ (inputs.power || inputs.history) && inputs.alternateSimulator && 'macos-26' || 'xcode-27' }}
+    runs-on: ${{ (inputs.power || inputs.history || inputs.maintenance) && inputs.alternateSimulator && 'macos-26' || 'xcode-27' }}
     env:
-      SIM_MAJOR: ${{ (inputs.power || inputs.history) && inputs.alternateSimulator && '26' || '27' }}
+      SIM_MAJOR: ${{ (inputs.power || inputs.history || inputs.maintenance) && inputs.alternateSimulator && '26' || '27' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Проверка окружения
