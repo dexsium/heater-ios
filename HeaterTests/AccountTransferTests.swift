@@ -6,6 +6,27 @@ final class AccountTransferTests: XCTestCase {
     private let owner = String(repeating: "A", count: 43)
     private var qr: String { "HeaterTransfer1." + raw }
 
+    @MainActor func testServerRelinkRequiresMatchingHeaterAndPreservesExistingKeyOnFailure() async throws {
+        let code = try XCTUnwrap(AccountTransferCode(qr))
+        var saved: String? = "old-token"
+        var ids: Set<String> = ["heater-one"]
+        var flow = ServerRelink(deviceIDs: { ids }, load: { saved }, save: { saved = $0 },
+                                exchange: { _ in "new-token" },
+                                fetch: { _ in [CloudDeviceSummary(deviceID: "other", moduleID: nil, slot: 1, parentID: nil)] })
+        do { try await flow.run(using: code); XCTFail("Expected mismatch") }
+        catch RestoreFailure.differentDevices {}
+        XCTAssertEqual(saved, "old-token")
+        flow.fetch = { _ in ids = ["changed"]; return [CloudDeviceSummary(deviceID: "heater-one", moduleID: nil, slot: 1, parentID: nil)] }
+        do { try await flow.run(using: code); XCTFail("Expected changed cards") }
+        catch RestoreFailure.existingOwner {}
+        XCTAssertEqual(saved, "old-token")
+        ids = ["heater-one"]
+        flow.fetch = { _ in [CloudDeviceSummary(deviceID: "heater-one", moduleID: nil, slot: 1, parentID: nil)] }
+        try await flow.run(using: code)
+        XCTAssertEqual(saved, "new-token")
+        XCTAssertEqual(ids, ["heater-one"])
+    }
+
     func testOnlyCanonicalAccountCodesReachTheFixedEndpoint() throws {
         let code = try XCTUnwrap(AccountTransferCode(qr))
         for bad in [raw, "HSL1." + raw, "https://example.com/" + qr, qr + "=", qr + "\n", " " + qr,

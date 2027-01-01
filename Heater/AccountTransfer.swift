@@ -61,7 +61,7 @@ struct AccountTransferCode {
 }
 
 enum RestoreFailure: Error, Equatable {
-    case existingOwner, existingDevices, noOwner, readKey, saveKey, rejected, rateLimited, exchange, devices
+    case existingOwner, existingDevices, noOwner, readKey, saveKey, rejected, rateLimited, exchange, devices, differentDevices
 
     var message: String {
         switch self {
@@ -74,7 +74,39 @@ enum RestoreFailure: Error, Equatable {
         case .rateLimited: return "Слишком много попыток входа. Попробуйте позже."
         case .exchange: return "Не удалось подтвердить вход. Проверьте интернет и повторите. Если код уже использован, запросите новый."
         case .devices: return "Ключ сохранён. Проверьте интернет и нажмите «Восстановить устройства» ещё раз."
+        case .differentDevices: return "В этой учётной записи нет сохранённого отопителя. Проверьте QR-код; прежние настройки сохранены."
         }
+    }
+}
+
+// Used only after explicit user confirmation. Existing cards and the old server
+// key remain intact; a QR for a different heater must never replace access.
+@MainActor struct ServerRelink {
+    let deviceIDs: () -> Set<String>
+    var load: () throws -> String? = { try CloudTokenStore.load(account: CloudDefaults.address) }
+    var save: (String) throws -> Void = { try CloudTokenStore.save($0, account: CloudDefaults.address) }
+    var exchange: (AccountTransferCode) async throws -> String = { try await $0.exchange() }
+    var fetch: (String) async throws -> [CloudDeviceSummary] = { token in
+        guard let url = URL(string: CloudDefaults.address) else { throw RestoreFailure.devices }
+        return try await CloudClient(baseURL: url, ownerToken: token).devices()
+    }
+
+    func run(using code: AccountTransferCode) async throws {
+        let expected = deviceIDs()
+        guard !expected.isEmpty else { throw RestoreFailure.existingDevices }
+        let previous: String?
+        do { previous = try load() } catch { throw RestoreFailure.readKey }
+        let token: String
+        do { token = try await exchange(code) }
+        catch let failure as RestoreFailure { throw failure }
+        catch { throw RestoreFailure.exchange }
+        let devices: [CloudDeviceSummary]
+        do { devices = try await fetch(token) } catch { throw RestoreFailure.exchange }
+        guard !expected.isDisjoint(with: Set(devices.map(\.deviceID))) else { throw RestoreFailure.differentDevices }
+        let current: String?
+        do { current = try load() } catch { throw RestoreFailure.readKey }
+        guard expected == deviceIDs(), current == previous else { throw RestoreFailure.existingOwner }
+        do { try save(token) } catch { throw RestoreFailure.saveKey }
     }
 }
 

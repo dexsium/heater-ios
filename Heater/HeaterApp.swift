@@ -56,6 +56,7 @@ struct DeviceList: View {
     @State private var restoring = false
     @State private var restoreMessage: String?
     @State private var scanningAccount = false
+    @State private var scanningServerRelink = false
     @State private var transferCode: AccountTransferCode?
     @State private var confirmTransfer = false
     @State private var visible = true
@@ -131,6 +132,12 @@ struct DeviceList: View {
                             .confirmationDialog("Добавить устройство", isPresented: $addOptions, titleVisibility: .visible) {
                                 Button("Подключить модуль") { adding = true }
                                 Button("Добавить отопитель") { addingHeater = true }
+                                if store.devices.contains(where: { $0.cloudDeviceID != nil }) {
+                                    Button("Восстановить связь с сервером") {
+                                        scanningServerRelink = true
+                                        scanningAccount = true
+                                    }
+                                }
                                 Button("Отмена", role: .cancel) {}
                             }
                         if !smart.linked {
@@ -207,7 +214,12 @@ struct DeviceList: View {
                 .alert("Войти по QR-коду?", isPresented: $confirmTransfer, presenting: transferCode) { code in
                     Button("Войти") {
                         transferCode = nil
-                        Task { await restoreDevices(using: code) }
+                        if scanningServerRelink {
+                            scanningServerRelink = false
+                            Task { await relinkServer(using: code) }
+                        } else {
+                            Task { await restoreDevices(using: code) }
+                        }
                     }
                     Button("Отмена", role: .cancel) { transferCode = nil }
                 } message: { _ in
@@ -226,6 +238,7 @@ struct DeviceList: View {
             guard !restoring, store.devices.isEmpty else { return }
             do {
                 try restoration.checkTransferAllowed()
+                scanningServerRelink = false
                 scanningAccount = true
             } catch { restoreMessage = ((error as? RestoreFailure) ?? .readKey).message }
         } label: {
@@ -248,6 +261,17 @@ struct DeviceList: View {
             let found = try await restoration.run(using: code)
             restoreMessage = found ? "Устройства восстановлены. Их можно переименовать в настройках." : "В этой учётной записи нет устройств."
         } catch { restoreMessage = ((error as? RestoreFailure) ?? .devices).message }
+    }
+
+    @MainActor private func relinkServer(using code: AccountTransferCode) async {
+        guard !restoring else { return }
+        restoring = true
+        defer { restoring = false }
+        let flow = ServerRelink(deviceIDs: { Set(store.devices.compactMap(\.cloudDeviceID)) })
+        do {
+            try await flow.run(using: code)
+            restoreMessage = "Доступ к серверу восстановлен. Сохранённые устройства остались на месте."
+        } catch { restoreMessage = ((error as? RestoreFailure) ?? .exchange).message }
     }
 }
 
