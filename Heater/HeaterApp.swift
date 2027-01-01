@@ -270,6 +270,9 @@ struct DeviceList: View {
         let flow = ServerRelink(deviceIDs: { Set(store.devices.compactMap(\.cloudDeviceID)) })
         do {
             try await flow.run(using: code)
+            PushDelivery.shared.activate(store)
+            smart.registrationRetry.removeAll()
+            smart.startMetering()
             restoreMessage = "Доступ к серверу восстановлен. Сохранённые устройства остались на месте."
         } catch { restoreMessage = ((error as? RestoreFailure) ?? .exchange).message }
     }
