@@ -49,8 +49,10 @@ struct LocalFirmwareLAN {
             throw URLError(.userAuthenticationRequired)
         }
         let message = "ota|\(challenge.challenge)|\(operation)|\(payload)"
-        let body = try JSONEncoder().encode(["challenge": challenge.challenge, "operation": operation,
-                                              "payload": payload, "proof": tag(message)])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let body = try encoder.encode(["challenge": challenge.challenge, "operation": operation,
+                                       "payload": payload, "proof": tag(message)])
         let replyData = try await post("/api/ota/request", body)
         let reply = try JSONDecoder().decode(Reply.self, from: replyData)
         guard valid(reply.proof, "ota-reply|\(challenge.challenge)|\(reply.payload)") else {
@@ -71,7 +73,8 @@ struct LocalFirmwareLAN {
             try Task.checkCancellation()
             let end = min(offset + 4096, package.image.count)
             let chunk = package.image.subdata(in: offset..<end).base64EncodedString()
-            let data = try JSONSerialization.data(withJSONObject: ["offset": offset, "data": chunk], options: [.sortedKeys])
+            let data = try JSONSerialization.data(withJSONObject: ["offset": offset, "data": chunk],
+                                                  options: [.sortedKeys, .withoutEscapingSlashes])
             guard let payload = String(data: data, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
             let next = try await request("chunk", payload: payload)
             guard next.offset == end else { throw URLError(.cannotParseResponse) }

@@ -14,6 +14,7 @@ private actor LocalOTAMock {
             .map { String(format: "%02x", $0) }.joined()
     }
     func respond(_ path: String, _ body: Data) throws -> Data {
+        XCTAssertLessThanOrEqual(body.count, 8192)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
         if path.hasSuffix("challenge") {
             let nonce = try XCTUnwrap(json["nonce"])
@@ -21,6 +22,7 @@ private actor LocalOTAMock {
                 "proof": tag("ota-challenge|\(nonce)|\(token)")])
         }
         let op = try XCTUnwrap(json["operation"]), payload = try XCTUnwrap(json["payload"])
+        XCTAssertLessThanOrEqual(payload.utf8.count, 6000)
         XCTAssertEqual(json["challenge"], token)
         XCTAssertEqual(json["proof"], tag("ota|\(token)|\(op)|\(payload)"))
         operations.append(op)
@@ -41,7 +43,7 @@ final class LocalFirmwareLANTests: XCTestCase {
         let mock = LocalOTAMock()
         let key = await mock.key, id = await mock.id
         let lan = LocalFirmwareLAN(id: id, key: key) { path, body in try await mock.respond(path, body) }
-        let image = Data([0xe9]) + Data(repeating: 1, count: 8199)
+        let image = Data([0xe9]) + Data(repeating: 0xff, count: 8199)
         let hash = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
         let manifest = LocalFirmwarePackage.Manifest(target: "heater-esp32-4m-v1", version: "1.33.0",
             build: 60, size: image.count, sha256: hash, signature: "test")
