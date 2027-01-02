@@ -23,6 +23,9 @@ struct LocalFirmwareSection: View {
             if let installedBuild, installedBuild < 59 {
                 Text("Для первого обновления по Wi‑Fi установите прошивку 59 обычным способом.")
                     .font(.footnote).foregroundStyle(.secondary)
+            } else if let installedBuild, let cached, cached.manifest.build <= installedBuild {
+                Text("На телефоне нет версии новее установленной.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             if busy { ProgressView(value: progress) }
             TextField("Локальный адрес пульта", text: $localAddress)
@@ -31,7 +34,9 @@ struct LocalFirmwareSection: View {
             Button("Скачать прошивку на телефон") { Task { await download() } }.disabled(busy)
             Button("Выбрать файл прошивки") { importing = true }.disabled(busy)
             Button("Установить через Wi‑Fi") { confirm = true }
-                .disabled(busy || cached == nil || (installedBuild.map { $0 < 59 } ?? false))
+                .disabled(busy || cached == nil || (installedBuild.map { current in
+                    current < 59 || (cached.map { $0.manifest.build <= current } ?? true)
+                } ?? false))
         } header: {
             Text("Резервное обновление по Wi‑Fi")
         } footer: {
