@@ -95,7 +95,7 @@ jobs:
         run: |
           TEST_ARGS=()
           if [[ "$MIGRATION" == "true" ]]; then
-            TEST_ARGS+=(-only-testing:HeaterTests/CloudClientTests -only-testing:HeaterTests/AccountTransferTests)
+            TEST_ARGS+=(-only-testing:HeaterTests/CloudClientTests -only-testing:HeaterTests/AccountTransferTests -only-testing:HeaterTests/LocalFirmwareLANTests -only-testing:HeaterTests/FirmwarePackageStoreTests)
           elif [[ "$POWER" == "true" ]]; then
             TEST_ARGS+=(-only-testing:HeaterUITests/PowerHoldTests)
           elif [[ "$HISTORY" == "true" && "$SIM_MAJOR" == "26" ]]; then
