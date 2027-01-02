@@ -21,10 +21,24 @@ on:
         description: 'Только модульные тесты и проверка обновления и сброса'
         type: boolean
         default: false
+      localUnit:
+        description: 'Автономный тест передачи локального OTA'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  local-unit:
+    if: inputs.localUnit
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Test authenticated offline transfer and maximum chunk
+        run: |
+          swiftc -parse-as-library Heater/LocalFirmwareLAN.swift scripts/local-ota-test.swift -o "$RUNNER_TEMP/local-ota-test"
+          "$RUNNER_TEMP/local-ota-test"
   simulator:
+    if: ${{ !inputs.localUnit }}
     runs-on: ${{ (inputs.power || inputs.history || inputs.maintenance) && inputs.alternateSimulator && 'macos-26' || 'xcode-27' }}
     env:
       SIM_MAJOR: ${{ (inputs.power || inputs.history || inputs.maintenance) && inputs.alternateSimulator && '26' || '27' }}
