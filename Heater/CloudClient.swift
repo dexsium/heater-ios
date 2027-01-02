@@ -1,5 +1,25 @@
 import Foundation
 import Security
+import CryptoKit
+
+// Package integrity here detects corruption. The controller must still verify
+// the publisher's signature before erasing or booting an image.
+struct LocalFirmwarePackage: Codable {
+    struct Manifest: Codable {
+        let target, version: String
+        let build, size: Int
+        let sha256, signature: String
+    }
+    let manifest: Manifest
+    let image: Data
+    func validated() throws -> LocalFirmwarePackage {
+        let digest = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
+        guard manifest.target == "heater-esp32-4m-v1", manifest.build > 0,
+              manifest.size > 0, manifest.size <= 0x140000, manifest.size == image.count,
+              image.first == 0xe9, manifest.sha256 == digest else { throw CloudClient.Failure.response }
+        return self
+    }
+}
 
 // Transport success alone does not confirm a physical state change.
 struct CloudDeviceRegistration: Codable {
@@ -163,11 +183,18 @@ final class CloudClient {
                           method: "GET", body: nil, query: Self.recordingQuery)
     }
 
-    func startRecording(deviceID: String, seconds: Int, tag: V1RecordingTag) async throws -> V1Recordings {
+    static func recordingBody(seconds: Int, tag: V1RecordingTag, passive: Bool = false) throws -> Data {
         guard [60, 180, 300].contains(seconds) else { throw Failure.invalidDevice }
         let attempt = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let body = try JSONSerialization.data(withJSONObject: ["attempt": attempt, "seconds": seconds,
-                                                                "tag": tag.rawValue] as [String: Any])
+        var fields: [String: Any] = ["attempt": attempt, "seconds": seconds, "tag": tag.rawValue]
+        // Existing servers reject even a false value for an unrecognised key.
+        if passive { fields["passive"] = true }
+        return try JSONSerialization.data(withJSONObject: fields)
+    }
+
+    func startRecording(deviceID: String, seconds: Int, tag: V1RecordingTag,
+                        passive: Bool = false) async throws -> V1Recordings {
+        let body = try Self.recordingBody(seconds: seconds, tag: tag, passive: passive)
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/v1-recordings",
                                  method: "POST", body: body, query: Self.recordingQuery)
     }
@@ -233,6 +260,12 @@ final class CloudClient {
         }
         return try await request(path: "/v1/devices/\(try validDeviceID(deviceID))/firmware",
                                  method: build == nil ? "GET" : "POST", body: data)
+    }
+
+    func localFirmwarePackage(deviceID: String) async throws -> LocalFirmwarePackage {
+        let package: LocalFirmwarePackage = try await request(
+            path: "/v1/devices/\(try validDeviceID(deviceID))/firmware/local-package", method: "GET", body: nil)
+        return try package.validated()
     }
 
     func setFirmwareAutoUpdate(deviceID: String, enabled: Bool) async throws {
@@ -316,6 +349,7 @@ final class CloudClient {
         request.httpMethod = method
         request.httpBody = body
         if path.hasSuffix("/status") { request.timeoutInterval = 3 }
+        if path.hasSuffix("/firmware/local-package") { request.timeoutInterval = 60 }
         // A live install may wait up to 16 seconds for a fresh V1 state page.
         if method == "POST", path.hasSuffix("/firmware") {
             request.timeoutInterval = 24
@@ -328,7 +362,8 @@ final class CloudClient {
         if response.statusCode == 404 { throw Failure.notFound }
         if response.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
         if path.hasSuffix("/adjustment") || path.hasSuffix("/firmware") || path.hasSuffix("/v1-recordings") || path.hasSuffix("/thermostat") || path.hasSuffix("/fuel") || path.hasSuffix("/schedule"), response.statusCode == 409 { throw Failure.conflict }
-        let limit = path.hasSuffix("/measurements") ? 524_288 :
+        let limit = path.hasSuffix("/firmware/local-package") ? 2_000_000 :
+            path.hasSuffix("/measurements") ? 524_288 :
             path.contains("/v1-recordings/") ? 1_500_000 :
             (["/devices", "/activity", "/schedule", "/diagnostics", "/link-diagnostics"].contains(where: { path.hasSuffix($0) }) ? 524_288 : 16_384)
         guard (200..<300).contains(response.statusCode), data.count <= limit else {

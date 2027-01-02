@@ -138,7 +138,8 @@ struct FirmwareDevicePage: View {
                            restore: { await updates.restoreForUpdate(device, store: store) },
                            savingAutoUpdate: updates.savingAutoUpdate[deviceID],
                            autoUpdateError: updates.autoUpdateErrors[deviceID],
-                           setAutoUpdate: { await updates.setAutoUpdate($0, for: device, store: store) })
+                           setAutoUpdate: { await updates.setAutoUpdate($0, for: device, store: store) },
+                           localDevice: device)
                 .task(id: scenePhase) {
                     if scenePhase == .active { await updates.refresh(device, store: store) }
                 }
@@ -189,6 +190,7 @@ struct FirmwareScreen: View {
     var savingAutoUpdate: Bool? = nil
     var autoUpdateError: String? = nil
     var setAutoUpdate: (@MainActor (Bool) async -> Void)? = nil
+    var localDevice: SavedDevice? = nil
     @State private var demoAutoUpdate = false
     @State private var proposed: FirmwareInfo.Proposal?
     @State private var confirm = false
@@ -290,6 +292,9 @@ struct FirmwareScreen: View {
                 }
             }
             autoUpdateSection
+            if !demo, let localDevice, !localDevice.isSecond {
+                LocalFirmwareSection(device: localDevice)
+            }
         }
         .navigationTitle("Обновление прошивки")
         .navigationBarTitleDisplayMode(.inline)

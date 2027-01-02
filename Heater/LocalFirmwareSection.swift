@@ -1,0 +1,73 @@
+import SwiftUI
+
+struct LocalFirmwareSection: View {
+    @EnvironmentObject private var store: HeaterStore
+    let device: SavedDevice
+    @State private var cached: LocalFirmwarePackage?
+    @State private var busy = false
+    @State private var confirm = false
+    @State private var progress = 0.0
+    @State private var message: String?
+    @State private var localAddress = ""
+
+    var body: some View {
+        Section("Резервное обновление по Wi‑Fi") {
+            if let cached {
+                LabeledContent("На телефоне", value: "\(cached.manifest.version) (\(cached.manifest.build))")
+            } else {
+                Text("Сохраните файл заранее, пока доступен сервер.").foregroundStyle(.secondary)
+            }
+            if busy { ProgressView(value: progress) }
+            TextField("Локальный адрес пульта", text: $localAddress)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
+            if let message { Text(message).font(.footnote) }
+            Button("Скачать прошивку на телефон") { Task { await download() } }.disabled(busy)
+            Button("Установить через Wi‑Fi") { confirm = true }.disabled(busy || cached == nil)
+        } footer: {
+            Text("Телефон и пульт должны быть в одной сети Wi‑Fi. Не закрывайте приложение и не отключайте питание до подтверждения установки.")
+        }
+        .task { localAddress = device.host; load() }
+        .alert("Установить прошивку через Wi‑Fi?", isPresented: $confirm) {
+            Button("Установить") { Task { await install() } }
+            Button("Отмена", role: .cancel) { }
+        } message: {
+            Text("Пульт проверит подпись и перезапустится. Во время перезапуска используйте штатный пульт отопителя.")
+        }
+    }
+
+    private func load() {
+        guard let id = device.cloudDeviceID else { return }
+        cached = try? FirmwarePackageStore().load(for: id)
+    }
+
+    @MainActor private func download() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        message = nil; progress = 0
+        do {
+            guard let (client, id) = try store.cloudClient(for: device) else { throw URLError(.userAuthenticationRequired) }
+            let localKey = try await client.localAccess(deviceID: id)
+            guard LANSession.bytes(localKey) != nil else { throw URLError(.cannotParseResponse) }
+            try CloudTokenStore.save(localKey, account: LANSession.account(id))
+            let package = try await client.localFirmwarePackage(deviceID: id)
+            try FirmwarePackageStore().save(package, for: id)
+            cached = package; progress = 1
+            message = "Файл сохранён на телефоне."
+        } catch { message = "Не удалось сохранить файл. Проверьте доступ к серверу и повторите." }
+    }
+
+    @MainActor private func install() async {
+        guard !busy, let cached else { return }
+        busy = true; defer { busy = false }
+        message = "Передаём прошивку на пульт…"; progress = 0
+        do {
+            let local = try LocalFirmwareLAN(device: device, host: localAddress)
+            try await local.upload(cached) { progress = $0 }
+            message = "Пульт перезапускается. Подтверждаем новую версию…"
+            try await local.activateAndConfirm(build: cached.manifest.build)
+            message = "Обновление подтверждено пультом."
+        } catch {
+            message = "Не удалось подтвердить обновление. Проверьте сеть и версию пульта; при повторе передача продолжится с сохранённого места."
+        }
+    }
+}

@@ -28,7 +28,7 @@ struct LANSession {
             }
         }
     }
-    private static func bytes(_ hex: String) -> Data? {
+    static func bytes(_ hex: String) -> Data? {
         guard hex.utf8.count == 64, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
         let chars = Array(hex.utf8)
         return Data(stride(from: 0, to: 64, by: 2).compactMap {

@@ -104,12 +104,16 @@ enum CloudProvisioner {
             "client_key": clientPrivate.publicKey.x963Representation.base64EncodedString(), "session_id": pairSession.sessionID])
     }
 
-    static func request(moduleHost: String, path: String, method: String, body: Data?) async throws -> Data {
+    static func request(moduleHost: String, path: String, method: String, body: Data?, port: Int? = nil) async throws -> Data {
         let host = moduleHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard DieselPilotAPI.allowedHost(host) else { throw Failure.invalidModule }
         var components = URLComponents()
         components.scheme = "http"
         components.host = host
+        if let port {
+            guard port == 8081, path.hasPrefix("/api/ota/") else { throw Failure.invalidModule }
+            components.port = port
+        }
         components.path = path
         guard let url = components.url else { throw Failure.invalidModule }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
