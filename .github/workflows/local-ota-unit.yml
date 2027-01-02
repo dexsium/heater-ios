@@ -1,0 +1,13 @@
+name: Local OTA client unit test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  local-ota:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Test authenticated offline transfer and worst-case chunk size
+        run: |
+          swiftc -parse-as-library Heater/LocalFirmwareLAN.swift scripts/local-ota-test.swift -o "$RUNNER_TEMP/local-ota-test"
+          "$RUNNER_TEMP/local-ota-test"
