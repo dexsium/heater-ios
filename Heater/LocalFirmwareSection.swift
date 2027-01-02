@@ -21,10 +21,10 @@ struct LocalFirmwareSection: View {
                 Text("Сохраните файл заранее, пока доступен сервер.").foregroundStyle(.secondary)
             }
             if let installedBuild, installedBuild < 59 {
-                Text("Для первого обновления по Wi‑Fi установите прошивку 59 обычным способом.")
+                Text("По последним данным сервера установлена версия до 59. Для обновления по Wi‑Fi на пульте нужна версия 59 или новее.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else if let installedBuild, let cached, cached.manifest.build <= installedBuild {
-                Text("На телефоне нет версии новее установленной.")
+                Text("По последним данным сервера файл не новее установленной версии.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if busy { ProgressView(value: progress) }
@@ -34,9 +34,7 @@ struct LocalFirmwareSection: View {
             Button("Скачать прошивку на телефон") { Task { await download() } }.disabled(busy)
             Button("Выбрать файл прошивки") { importing = true }.disabled(busy)
             Button("Установить через Wi‑Fi") { confirm = true }
-                .disabled(busy || cached == nil || (installedBuild.map { current in
-                    current < 59 || (cached.map { $0.manifest.build <= current } ?? true)
-                } ?? false))
+                .disabled(busy || cached == nil)
         } header: {
             Text("Резервное обновление по Wi‑Fi")
         } footer: {
