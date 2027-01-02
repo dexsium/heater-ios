@@ -3,6 +3,7 @@ import SwiftUI
 struct LocalFirmwareSection: View {
     @EnvironmentObject private var store: HeaterStore
     let device: SavedDevice
+    let installedBuild: Int?
     @State private var cached: LocalFirmwarePackage?
     @State private var busy = false
     @State private var confirm = false
@@ -17,12 +18,17 @@ struct LocalFirmwareSection: View {
             } else {
                 Text("Сохраните файл заранее, пока доступен сервер.").foregroundStyle(.secondary)
             }
+            if let installedBuild, installedBuild < 59 {
+                Text("Для первого обновления по Wi‑Fi установите прошивку 59 обычным способом.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if busy { ProgressView(value: progress) }
             TextField("Локальный адрес пульта", text: $localAddress)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
             if let message { Text(message).font(.footnote) }
             Button("Скачать прошивку на телефон") { Task { await download() } }.disabled(busy)
-            Button("Установить через Wi‑Fi") { confirm = true }.disabled(busy || cached == nil)
+            Button("Установить через Wi‑Fi") { confirm = true }
+                .disabled(busy || cached == nil || (installedBuild.map { $0 < 59 } ?? false))
         } footer: {
             Text("Телефон и пульт должны быть в одной сети Wi‑Fi. Не закрывайте приложение и не отключайте питание до подтверждения установки.")
         }

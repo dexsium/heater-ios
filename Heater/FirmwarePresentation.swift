@@ -293,7 +293,7 @@ struct FirmwareScreen: View {
             }
             autoUpdateSection
             if !demo, let localDevice, !localDevice.isSecond {
-                LocalFirmwareSection(device: localDevice)
+                LocalFirmwareSection(device: localDevice, installedBuild: info?.installed?.build)
             }
         }
         .navigationTitle("Обновление прошивки")
