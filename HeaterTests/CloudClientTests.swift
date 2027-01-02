@@ -45,7 +45,9 @@ final class CloudClientTests: XCTestCase {
         XCTAssertEqual(CloudDefaults.migrated(old + "/other"), old + "/other")
         XCTAssertEqual(CloudDefaults.migrated(CloudDefaults.retiredRussianAddress), CloudDefaults.address)
         XCTAssertEqual(CloudDefaults.migrated(CloudDefaults.retiredRussianAddress + "/"), CloudDefaults.address)
-        XCTAssertEqual(CloudDefaults.address, "https://heater.bscheker.ru:10444")
+        XCTAssertEqual(CloudDefaults.migrated(CloudDefaults.previousHeaterAddress), CloudDefaults.address)
+        XCTAssertEqual(CloudDefaults.migrated(CloudDefaults.previousHeaterAddress + "/"), CloudDefaults.address)
+        XCTAssertEqual(CloudDefaults.address, "https://heater.bscheker.ru")
     }
 
     func testRejectsUnencryptedAndCredentialURLs() throws {

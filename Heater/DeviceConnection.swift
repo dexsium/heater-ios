@@ -31,11 +31,12 @@ struct SavedDevice: Codable, Identifiable {
 }
 
 enum CloudDefaults {
-    static let address = "https://heater.bscheker.ru:10444"
+    static let address = "https://heater.bscheker.ru"
+    static let previousHeaterAddress = "https://heater.bscheker.ru:10444"
     static let retiredRussianAddress = "https://heater-45-92-160-227.sslip.io:10444"
     // Migration only. The previous host is never used as a network fallback.
     static let legacyAddress = "https://heater-162-35-229-162.sslip.io:10444"
-    static let previousAccounts = [retiredRussianAddress, retiredRussianAddress + "/", legacyAddress, legacyAddress + "/",
+    static let previousAccounts = [previousHeaterAddress, previousHeaterAddress + "/", retiredRussianAddress, retiredRussianAddress + "/", legacyAddress, legacyAddress + "/",
         "https://162.35.229.162:10443", "https://162.35.229.162:10443/"]
     static func migrated(_ value: String) -> String {
         previousAccounts.contains(value) ? address : value
