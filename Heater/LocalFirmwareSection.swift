@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LocalFirmwareSection: View {
     @EnvironmentObject private var store: HeaterStore
@@ -10,6 +11,7 @@ struct LocalFirmwareSection: View {
     @State private var progress = 0.0
     @State private var message: String?
     @State private var localAddress = ""
+    @State private var importing = false
 
     var body: some View {
         Section {
@@ -27,6 +29,7 @@ struct LocalFirmwareSection: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
             if let message { Text(message).font(.footnote) }
             Button("Скачать прошивку на телефон") { Task { await download() } }.disabled(busy)
+            Button("Выбрать файл прошивки") { importing = true }.disabled(busy)
             Button("Установить через Wi‑Fi") { confirm = true }
                 .disabled(busy || cached == nil || (installedBuild.map { $0 < 59 } ?? false))
         } header: {
@@ -35,6 +38,24 @@ struct LocalFirmwareSection: View {
             Text("Телефон и пульт должны быть в одной сети Wi‑Fi. Не закрывайте приложение и не отключайте питание до подтверждения установки.")
         }
         .task { localAddress = device.host; load() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            do {
+                let url = try result.get()
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                let values = try url.resourceValues(forKeys: [.fileSizeKey])
+                guard let count = values.fileSize, count > 0, count <= 2_000_000,
+                      let id = device.cloudDeviceID else { throw CloudClient.Failure.response }
+                let data = try Data(contentsOf: url)
+                guard data.count <= 2_000_000 else { throw CloudClient.Failure.response }
+                let package = try JSONDecoder().decode(LocalFirmwarePackage.self, from: data).validated()
+                try FirmwarePackageStore().save(package, for: id)
+                cached = package
+                message = "Файл сохранён на телефоне. Подпись проверит пульт перед записью."
+            } catch {
+                message = "Не удалось прочитать файл прошивки. Проверьте формат и повторите."
+            }
+        }
         .alert("Установить прошивку через Wi‑Fi?", isPresented: $confirm) {
             Button("Установить") { Task { await install() } }
             Button("Отмена", role: .cancel) { }
