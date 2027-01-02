@@ -54,7 +54,7 @@ struct LocalFirmwareLAN {
     @MainActor func upload(_ package: LocalFirmwarePackage, progress: @escaping (Double) -> Void) async throws {
         let package = try package.validated()
         let metadata = try JSONEncoder().encode(package.manifest)
-        guard let manifest = String(data: metadata, encoding: .utf8) else { throw URLError(.cannotEncodeContentData) }
+        guard let manifest = String(data: metadata, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
         let state = try await request("start", payload: manifest)
         var offset = state.offset
         guard offset >= 0, offset <= package.image.count,
@@ -64,7 +64,7 @@ struct LocalFirmwareLAN {
             let end = min(offset + 4096, package.image.count)
             let chunk = package.image.subdata(in: offset..<end).base64EncodedString()
             let data = try JSONSerialization.data(withJSONObject: ["offset": offset, "data": chunk], options: [.sortedKeys])
-            guard let payload = String(data: data, encoding: .utf8) else { throw URLError(.cannotEncodeContentData) }
+            guard let payload = String(data: data, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
             let next = try await request("chunk", payload: payload)
             guard next.offset == end else { throw URLError(.cannotParseResponse) }
             offset = end

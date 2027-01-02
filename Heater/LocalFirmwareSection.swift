@@ -12,7 +12,7 @@ struct LocalFirmwareSection: View {
     @State private var localAddress = ""
 
     var body: some View {
-        Section("Резервное обновление по Wi‑Fi") {
+        Section {
             if let cached {
                 LabeledContent("На телефоне", value: "\(cached.manifest.version) (\(cached.manifest.build))")
             } else {
@@ -29,6 +29,8 @@ struct LocalFirmwareSection: View {
             Button("Скачать прошивку на телефон") { Task { await download() } }.disabled(busy)
             Button("Установить через Wi‑Fi") { confirm = true }
                 .disabled(busy || cached == nil || (installedBuild.map { $0 < 59 } ?? false))
+        } header: {
+            Text("Резервное обновление по Wi‑Fi")
         } footer: {
             Text("Телефон и пульт должны быть в одной сети Wi‑Fi. Не закрывайте приложение и не отключайте питание до подтверждения установки.")
         }
