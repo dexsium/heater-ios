@@ -98,6 +98,8 @@ struct LocalFirmwareSection: View {
             message = "Пульт перезапускается. Подтверждаем новую версию…"
             try await local.activateAndConfirm(build: cached.manifest.build)
             message = "Обновление подтверждено пультом."
+        } catch let error as URLError where error.code == .userAuthenticationRequired {
+            message = "Не удалось подтвердить доступ к пульту. Проверьте адрес; когда сервер доступен, нажмите «Скачать прошивку на телефон»."
         } catch {
             message = "Не удалось подтвердить обновление. Проверьте сеть и версию пульта; при повторе передача продолжится с сохранённого места."
         }

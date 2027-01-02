@@ -6,8 +6,10 @@ struct LocalFirmwareLAN {
     private struct Challenge: Decodable { let id, challenge, proof: String }
     private struct Reply: Decodable { let payload, proof: String }
     struct State: Decodable { let offset, phase, build: Int; let trial: Bool }
-    private let host, id: String
+    typealias Transport = (String, Data) async throws -> Data
+    private let id: String
     private let key: SymmetricKey
+    private let post: Transport
 
     init(device: SavedDevice, host override: String? = nil) throws {
         let address = (override ?? device.host).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -16,9 +18,17 @@ struct LocalFirmwareLAN {
               let bytes = LANSession.bytes(saved), DieselPilotAPI.allowedHost(address) else {
             throw URLError(.userAuthenticationRequired)
         }
-        self.host = address
         self.id = id
         self.key = SymmetricKey(data: bytes)
+        self.post = { path, body in
+            try await CloudProvisioner.request(moduleHost: address, path: path, method: "POST", body: body, port: 8081)
+        }
+    }
+
+    init(id: String, key: SymmetricKey, transport: @escaping Transport) {
+        self.id = id
+        self.key = key
+        self.post = transport
     }
 
     private func tag(_ text: String) -> String {
@@ -32,8 +42,7 @@ struct LocalFirmwareLAN {
     func request(_ operation: String, payload: String = "") async throws -> State {
         let nonce = UUID().uuidString
         let challengeBody = try JSONEncoder().encode(["nonce": nonce])
-        let challengeData = try await CloudProvisioner.request(moduleHost: host, path: "/api/ota/challenge",
-            method: "POST", body: challengeBody, port: 8081)
+        let challengeData = try await post("/api/ota/challenge", challengeBody)
         let challenge = try JSONDecoder().decode(Challenge.self, from: challengeData)
         guard challenge.id == id, LANSession.bytes(challenge.challenge) != nil,
               valid(challenge.proof, "ota-challenge|\(nonce)|\(challenge.challenge)") else {
@@ -42,8 +51,7 @@ struct LocalFirmwareLAN {
         let message = "ota|\(challenge.challenge)|\(operation)|\(payload)"
         let body = try JSONEncoder().encode(["challenge": challenge.challenge, "operation": operation,
                                               "payload": payload, "proof": tag(message)])
-        let replyData = try await CloudProvisioner.request(moduleHost: host, path: "/api/ota/request",
-            method: "POST", body: body, port: 8081)
+        let replyData = try await post("/api/ota/request", body)
         let reply = try JSONDecoder().decode(Reply.self, from: replyData)
         guard valid(reply.proof, "ota-reply|\(challenge.challenge)|\(reply.payload)") else {
             throw URLError(.userAuthenticationRequired)
